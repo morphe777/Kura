@@ -1,0 +1,8 @@
+# Contexte de build minimal : seuls pyproject.toml, uv.lock, README.md et src/ sont utilisés.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__
+**/*.pyc

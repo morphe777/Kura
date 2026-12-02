@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Repli natif (docs/specs/06 « Repli natif ») : uniquement si le test T-FS échoue avec Docker Desktop ET OrbStack.
+  Même code, lancé par launchd sous un utilisateur dédié. Config hôte : watch = true, chemins hôte.
+  Installation (LaunchAgent de l'utilisateur dédié, qui a une session ouverte pour iCloud) :
+    cp fr.kura.mcp.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/fr.kura.mcp.plist
+  Aucun secret dans ce fichier : le mot de passe admin se définit par `kura admin set-password`.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>fr.kura.mcp</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/kura/kura/.venv/bin/kura</string>
+    <string>serve</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KURA_CONFIG</key><string>/Users/kura/kura/config/config.toml</string>
+  </dict>
+  <key>WorkingDirectory</key><string>/Users/kura/kura</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>/Users/kura/kura/logs/kura.log</string>
+  <key>StandardErrorPath</key><string>/Users/kura/kura/logs/kura.log</string>
+</dict>
+</plist>

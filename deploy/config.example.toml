@@ -1,0 +1,49 @@
+# Kura — configuration (montée en lecture seule sur /config/config.toml).
+# AUCUN secret ici : mot de passe admin (CLI), TOTP et jetons vivent dans la base (/data).
+# Toute valeur est surchargeable par KURA_<SECTION>__<CLÉ> (ex. KURA_SERVER__PORT=9443).
+
+[vault]
+path = "/vault"
+inbox_dir = "0. Inbox-Agents"
+guide_file = "_Agents.md"
+exclude = [".obsidian/**", ".trash/**", ".git/**", "Templates/**", "Excalidraw/**", "**/.*"]
+watch = false              # conteneur : rescan seulement
+rescan_seconds = 60
+
+[git]
+enabled = true
+git_dir = "/git"
+sweep_minutes = 60         # commit horaire des changements humains
+sweep_author = "mehdi <mehdi@kura.local>"
+
+[server]
+host = "0.0.0.0"           # dans le conteneur ; restriction LAN = publication Docker + pf
+port = 8443
+public_hostnames = ["kura.lan", "198.51.100.8"]
+tls_cert = "/config/tls/server.pem"
+tls_key = "/config/tls/server-key.pem"
+trust_source_ip = false    # true seulement après test (cf. docs/specs/02)
+agent_allowed_cidrs = ["198.51.100.0/24"]
+admin_allowed_cidrs = ["198.51.100.0/24"]
+
+[storage]
+data_dir = "/data"
+backup_dir = "/backups"
+
+[limits]
+rate_per_min = 60
+rate_per_day = 2000
+bytes_per_hour = 5_000_000
+breaker_notes = 150
+breaker_window_min = 15
+audit_retention_days = 365
+
+[backup]
+enabled = true
+time = "03:00"             # heure du CONTENEUR = UTC (image sans tzdata) : 03:00 UTC = 04:00/05:00 Paris
+keep_days = 14
+# Clé(s) PUBLIQUE(S) age ("age1…"). La clé privée reste hors du Mac mini (gestionnaire de mots de passe).
+# Sans destinataire, aucune sauvegarde n'est écrite (alerte backup_failure).
+age_recipients = []
+allow_unencrypted = false
+include_config = true

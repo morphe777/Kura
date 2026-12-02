@@ -21,7 +21,7 @@ pytest:
 	$(UV) run python tests/check_coverage.py .coverage.json
 
 image:
-	docker build -t kura:dev .
+	docker build -f deploy/Dockerfile -t kura:dev .
 
 test-container: image
 	KURA_TEST_IMAGE=kura:dev $(UV) run pytest -m container -p no:cacheprovider tests/container

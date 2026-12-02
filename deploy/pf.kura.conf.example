@@ -1,0 +1,18 @@
+# Règles pf d'exemple pour le Mac mini (docs/specs/02 et 06). À adapter : sous-réseaux, IP Portainer.
+# Installation : copier dans /etc/pf.anchors/kura, ajouter à /etc/pf.conf :
+#     anchor "kura"
+#     load anchor "kura" from "/etc/pf.anchors/kura"
+# puis : sudo pfctl -nf /etc/pf.conf && sudo pfctl -f /etc/pf.conf && sudo pfctl -e
+#
+# Docker Desktop publie 198.51.100.8:8443 via com.docker.backend : pf filtre AVANT, sur l'IP source réelle.
+
+table <homelab_agents> const { 198.51.100.0/24 }
+table <portainer>      const { 198.51.100.20 }
+
+# Kura (MCP + admin) : seulement depuis les sous-réseaux homelab.
+pass in quick proto tcp from <homelab_agents> to 198.51.100.8 port 8443 flags S/SA keep state
+block in quick proto tcp from any to any port 8443
+
+# Agent Portainer (mode standard) : seulement depuis le serveur Portainer.
+pass in quick proto tcp from <portainer> to 198.51.100.8 port 9001 flags S/SA keep state
+block in quick proto tcp from any to any port 9001

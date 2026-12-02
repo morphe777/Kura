@@ -1,0 +1,16 @@
+# Repli natif : mêmes clés que deploy/config.example.toml, chemins HÔTE et watcher actif.
+[vault]
+path = "/Users/kura/Library/Mobile Documents/iCloud~md~obsidian/Documents/Perso"
+watch = true
+[git]
+git_dir = "/Users/kura/.kb-history.git"
+[server]
+host = "198.51.100.8"      # écoute sur l'IP LAN seulement
+port = 8443
+public_hostnames = ["kura.lan", "198.51.100.8"]
+tls_cert = "/Users/kura/kura/config/tls/server.pem"
+tls_key = "/Users/kura/kura/config/tls/server-key.pem"
+trust_source_ip = false    # natif : IP source a priori fiable (pas de relais Docker) ; true après vérification
+[storage]
+data_dir = "/Users/kura/kura/data"
+backup_dir = "/Users/kura/kura/backups"
