@@ -82,6 +82,11 @@ footer { text-align: center; color: var(--muted); padding: var(--s-5) var(--s-4)
 .theme-toggle { width: var(--ctl-h-sm); height: var(--ctl-h-sm); padding: 0; border-radius: 50%; font-size: 1rem; line-height: 1;
   background: transparent; color: var(--fg); border: 1px solid var(--line-strong); }
 .theme-toggle:hover { background: var(--surface-2); color: var(--fg); }
+@media (max-width: 1000px) {
+  .top { column-gap: var(--s-3); }
+  .top nav { gap: 0; }
+  .top nav a { padding: 0 8px; }
+}
 @media (max-width: 760px) {
   .top { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-4); }
   .top nav { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
@@ -118,9 +123,18 @@ form.inline { display: inline; }
 /* ---- Champs ------------------------------------------------------------------------------- */
 input, select, textarea { font: inherit; color: inherit; }
 input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea {
-  min-height: var(--ctl-h); padding: 0 10px; max-width: 100%;
-  background: var(--surface); color: var(--fg); border: 1px solid var(--line-strong); border-radius: var(--r);
+  min-height: var(--ctl-h); padding: 0 10px; max-width: 100%; min-width: 0; margin: 0;
+  background-color: var(--surface); color: var(--fg); border: 1px solid var(--line-strong); border-radius: var(--r);
+  -webkit-appearance: none; appearance: none; box-shadow: none;
 }
+/* Hauteur unique pour tout contrôle d'une ligne : iPadOS/Safari dessine sinon dates et listes
+   à sa façon (hauteurs différentes). :where() = spécificité nulle, input.otp peut surcharger. */
+:where(input:not([type=checkbox], [type=radio], [type=hidden]), select:not([multiple])) { height: var(--ctl-h); line-height: normal; }
+input[type=date], input[type=datetime-local], input[type=time] { display: block; text-align: left; }
+input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input::-webkit-datetime-edit { padding: 0; }
+select:not([multiple]) { padding-right: 32px; background-image: url("/admin/static/chevron.svg");
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 12px; text-overflow: ellipsis; }
 textarea { padding: 8px 10px; line-height: 1.45; resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); }
 select[multiple] { padding: 4px; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -133,21 +147,26 @@ input.otp { width: 12ch; height: 44px; font-family: var(--mono); font-size: var(
 input.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* Formulaire empilé : label au-dessus du champ, largeur bornée. */
-.form { max-width: var(--form-max); }
-.form-wide { max-width: none; }
 .field, .form label:not(.check) { display: grid; gap: 6px; margin: 0 0 var(--s-4); font-weight: 500; font-size: var(--fs-sm); }
 .field > :is(input, textarea, select), .form label:not(.check) > :is(input, textarea, select) { width: 100%; font-weight: 400; font-size: var(--fs-base); }
 .form label:not(.check) > input[inputmode=numeric] { width: 14ch; }
-.form label:not(.check) > input[type=datetime-local] { width: auto; }
+.form label:not(.check) > input[type=datetime-local] { width: 100%; max-width: 26ch; }
 .form label:not(.check) > textarea { font-size: var(--fs-sm); }
 .hint { font-weight: 400; font-size: var(--fs-sm); color: var(--muted); }
 label.check { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--ctl-h-sm);
   margin: 0 var(--s-5) var(--s-2) 0; font-weight: 400; font-size: var(--fs-base); cursor: pointer; }
 .checks { display: flex; flex-wrap: wrap; gap: 0 var(--s-2); margin-bottom: var(--s-3); }
 .checks.stack { flex-direction: column; }
-.form-grid { display: grid; gap: 0 var(--s-5); grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.form-grid { display: grid; gap: 0 var(--s-4); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.form .form-grid > label > input[inputmode=numeric], .form-grid > label > input[inputmode=numeric] { width: 100%; }
+.form-grid.cols-id { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.form-grid, .pair { align-items: end; }
 .pair { display: grid; gap: 0 var(--s-4); }
-@media (min-width: 1000px) { .pair { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 640px) { .pair { grid-template-columns: 1fr 1fr; } }
+/* Fieldsets côte à côte : une section par colonne quand la place le permet (moins de hauteur). */
+.fs-grid { display: grid; gap: var(--s-5) var(--s-6); grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.fs-grid > fieldset { border-top: 0; padding: 0; }
+.fs-grid > .wide, .pair > .wide { grid-column: 1 / -1; }
 .form-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; padding-top: var(--s-4); margin-top: var(--s-2); border-top: 1px solid var(--line); }
 .form-actions.sticky { position: sticky; bottom: 0; background: var(--surface); padding-bottom: var(--s-3); z-index: 2; }
 .row { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: flex-end; }
@@ -156,14 +175,9 @@ label.check { display: inline-flex; align-items: center; gap: var(--s-2); min-he
 /* Fieldsets : sections séparées par un filet (plus de double bordure dans la carte). */
 fieldset { border: 0; margin: 0; padding: var(--s-5) 0 var(--s-2); min-width: 0; border-top: 1px solid var(--line); }
 fieldset:first-of-type { border-top: 0; padding-top: 0; }
+.fs-grid + .form-actions, .fs-grid + fieldset { margin-top: var(--s-4); }
 legend { float: left; width: 100%; padding: 0; margin-bottom: var(--s-4); font-size: var(--fs-md); font-weight: 600; }
-legend + * { clear: both; }
-@media (min-width: 1000px) {
-  .form.split { max-width: 1000px; }
-  .form.split fieldset { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: var(--s-5); }
-  .form.split legend { float: none; grid-column: 1; grid-row: 1 / span 20; margin: 0; }
-  .form.split fieldset > :not(legend) { grid-column: 2; }
-}
+legend ~ * { clear: both; }
 
 /* ---- Cartes, en-tête de page, grilles ----------------------------------------------------- */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s-5); margin: 0 0 var(--s-5); box-shadow: var(--shadow-1); }
@@ -194,6 +208,12 @@ tbody tr:hover { background: var(--surface-2); }
 tbody tr:last-child td { border-bottom: 0; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 td.nowrap, th.nowrap { white-space: nowrap; }
+@media (max-width: 1000px) { th.opt, td.opt { display: none; } }  /* colonnes secondaires masquées sur tablette */
+/* Colonnes figées : mêmes largeurs d'un tableau à l'autre (Non classées). */
+table.fixed { table-layout: fixed; min-width: 640px; }
+table.fixed td { overflow-wrap: anywhere; }
+col.w-note { width: 40%; } col.w-title { width: 25%; } col.w-issue { width: 35%; }
+table.fixed .tag { white-space: normal; height: auto; line-height: 1.35; padding-top: 2px; padding-bottom: 2px; }
 td.trunc { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.empty { padding: var(--s-6) var(--s-4); text-align: center; color: var(--muted); }
 td.actions { white-space: nowrap; width: 1%; }
@@ -218,7 +238,7 @@ tr.status-revoked td:first-child { text-decoration: line-through; text-decoratio
 .tags.spaced { margin-bottom: var(--s-4); }
 
 /* ---- Bannières ---------------------------------------------------------------------------- */
-.banner { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; padding: var(--s-3) var(--s-4);
+.banner { display: block; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; padding: var(--s-3) var(--s-4);
   border-radius: var(--r); border: 1px solid transparent; border-left-width: 4px; margin: 0 0 var(--s-5); font-size: var(--fs-sm); }
 .banner.ok   { background: var(--ok-bg);   color: var(--ok-fg);   border-color: var(--ok-fg); }
 .banner.warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-fg); }
@@ -226,6 +246,7 @@ tr.status-revoked td:first-child { text-decoration: line-through; text-decoratio
 .banner.info { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-fg); }
 .banner code { background: rgb(0 0 0 / .06); }
 .banner > :last-child { margin-bottom: 0; }
+.banner:has(> form, > .button, > button) { display: flex; }  /* texte + action : côte à côte */
 .banner .button, .banner form { margin-left: auto; }
 
 /* ---- Listes de définitions ---------------------------------------------------------------- */
@@ -264,6 +285,8 @@ details > summary { cursor: pointer; color: var(--accent); font-size: var(--fs-s
 details[open] > summary { margin-bottom: var(--s-3); }
 
 /* ---- Pagination, onglets, filtres, états vides -------------------------------------------- */
+.per-page { display: inline-flex; align-items: center; gap: var(--s-2); }
+.segmented.small a { padding: 4px 10px; font-size: var(--fs-xs); }
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); }
 .segmented { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); }
 .segmented a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 4px;
@@ -274,6 +297,7 @@ details[open] > summary { margin-bottom: var(--s-3); }
 .filters .field { margin: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .filters .field > * { width: 100%; text-transform: none; letter-spacing: 0; color: var(--fg); font-weight: 400; font-size: var(--fs-sm); }
 .filters .btn-row { flex-wrap: nowrap; grid-column: -2 / -1; justify-content: flex-end; }
+.filters .btn-row > * { flex: 1; min-width: 0; padding: 0 10px; }
 .empty-state { text-align: center; padding: var(--s-6) var(--s-4); color: var(--muted); }
 .empty-state strong { display: block; color: var(--fg); font-size: var(--fs-base); margin-bottom: var(--s-2); }
 

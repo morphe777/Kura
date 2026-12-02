@@ -45,6 +45,7 @@ from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, parse_iso, utcnow
 
 PAGE = 100
+PAGE_SIZES = (25, 50, 100, 250, 500)  # choix « Lignes par page » de l'audit
 ACTIONS = {
     "revoke": ("Révoquer définitivement", "Le jeton ne pourra plus jamais être utilisé."),
     "suspend": ("Suspendre", "Le jeton est refusé jusqu'à réactivation."),
@@ -698,11 +699,13 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         where, params = audit_query(q)
         total = svc.db.scalar(f"SELECT COUNT(*) FROM audit_log WHERE {where}", params)  # noqa: S608
         page = int(q.get("page")) if (q.get("page") or "").isdigit() and int(q.get("page")) > 0 else 1
+        size = int(q.get("n")) if (q.get("n") or "").isdigit() and int(q.get("n")) in PAGE_SIZES else PAGE
         rows = svc.db.fetchall(
             f"SELECT * FROM audit_log WHERE {where} ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
-            [*params, PAGE, (page - 1) * PAGE],
+            [*params, size, (page - 1) * size],
         )
         filters = {k: q.get(k) or "" for k in ("since", "until", "token", "kind", "tool", "status", "path")}
+        qs = urlencode({k: v for k, v in filters.items() if v})
         return A.render(
             request,
             "audit.html",
@@ -710,9 +713,11 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             rows=[dict(r) for r in rows],
             total=total,
             page=page,
-            pages=max(1, math.ceil(total / PAGE)),
+            pages=max(1, math.ceil(total / size)),
+            size=size,
+            sizes=PAGE_SIZES,
             f=filters,
-            qs=urlencode({k: v for k, v in filters.items() if v}),
+            qs=qs,
             tokens=svc.tokens.list(),
         )
 

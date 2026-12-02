@@ -3,32 +3,20 @@
 {% set s = spec %}
 <div class="page-head"><div><a class="back" href="/admin/tokens">← Jetons</a>
 <h1>{% if token %}Modifier le jeton « {{ token.name }} »{% else %}Nouveau jeton{% endif %}</h1></div></div>
-<form method="post" class="card form split">
+<form method="post" class="card form">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<fieldset><legend>Identité</legend>
+<div class="fs-grid">
+<fieldset class="wide"><legend>Identité</legend>
+<div class="form-grid cols-id">
 <label>Nom <span class="hint">Lettres, chiffres, . _ @ + - (64 max). Ex. : ava@claude-sonnet</span>
 <input name="name" value="{{ s.name if s else '' }}" required placeholder="ava@claude-sonnet" pattern="[A-Za-z0-9][A-Za-z0-9._@+\-]{0,63}" title="Lettres, chiffres, . _ @ + -"></label>
 <label>Agent <input name="agent" value="{{ s.agent if s else '' }}" required></label>
 <label>LLM <span class="hint">Déclaratif, non vérifié.</span><input name="llm" value="{{ s.llm if s else '' }}"></label>
 <label>Description <input name="description" value="{{ s.description if s else '' }}"></label>
+</div>
 </fieldset>
 <fieldset><legend>Sensibilités</legend>
 <div class="checks">{% for sv in SENSITIVITIES %}<label class="check"><input type="checkbox" name="sensitivities" value="{{ sv }}" {% if s and sv in s.sensitivities %}checked{% endif %}> {{ sv }}</label>{% endfor %}</div>
-</fieldset>
-<fieldset><legend>Sources</legend>
-<input type="hidden" name="sources_shown" value="1">
-{% set token_sources = s.sources if s else ['vault'] %}
-<div class="checks stack">{% for src in sources %}<label class="check"><input type="checkbox" name="sources" value="{{ src.name }}" {% if src.name in token_sources %}checked{% endif %}> <code>{{ src.name }}</code>{% if src.description %} {{ src.description }}{% endif %} <span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></label>{% endfor %}</div>
-<p class="hint">Deny by default : une source non cochée est invisible. Chemins d'une source annexe : <code>nom:dossier/note.md</code>.</p>
-</fieldset>
-<fieldset><legend>Dossiers</legend>
-<div class="pair">
-<label>Dossiers autorisés <span class="hint">Globs, un par ligne (<code>path_allow</code>). Vide = tout. Sans préfixe : le vault ; <code>docs:…</code> : la source docs.</span><textarea name="path_allow" rows="4">{{ (s.path_allow if s else [])|join('\n') }}</textarea></label>
-<label>Ajouter des dossiers autorisés <span class="hint">Cmd/Ctrl-clic pour plusieurs ; ajoutés aux globs à l'enregistrement.</span><select name="allow_folders" multiple size="5">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
-<label>Dossiers interdits <span class="hint">Prioritaires (<code>path_deny</code>).</span><textarea name="path_deny" rows="4">{{ (s.path_deny if s else [])|join('\n') }}</textarea></label>
-<label>Ajouter des dossiers interdits <span class="hint">Cmd/Ctrl-clic pour plusieurs.</span><select name="deny_folders" multiple size="5">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
-</div>
-<label>Projets autorisés <span class="hint">Séparés par des virgules (<code>projects_allow</code>). Vide = pas de filtre.</span><input name="projects_allow" value="{{ (s.projects_allow or [])|join(', ') if s else '' }}"></label>
 </fieldset>
 <fieldset><legend>Droits</legend>
 <div class="checks stack">
@@ -37,20 +25,37 @@
 <label class="check"><input type="checkbox" name="can_create" {% if s and s.can_create %}checked{% endif %}> Création <span class="meta">Inbox</span> <span class="tag warn">T-FS requis</span></label>
 </div>
 </fieldset>
+<fieldset><legend>Sources</legend>
+{% set token_sources = s.sources if s else ['vault'] %}
+<div class="checks stack"><input type="hidden" name="sources_shown" value="1">{% for src in sources %}<label class="check"><input type="checkbox" name="sources" value="{{ src.name }}" {% if src.name in token_sources %}checked{% endif %}> <code>{{ src.name }}</code>{% if src.description %} {{ src.description }}{% endif %} <span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></label>{% endfor %}</div>
+<p class="hint">Deny by default : une source non cochée est invisible. Chemins d'une source annexe : <code>nom:dossier/note.md</code>.</p>
+</fieldset>
 <fieldset><legend>Réseau et expiration</legend>
+<div class="pair">
 <label>CIDR autorisés <span class="hint">Un par ligne.{% if not trust_source_ip %} <span class="tag warn">ignorés : trust_source_ip = false</span>{% endif %}</span><textarea name="allowed_cidrs" rows="2">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
 <label>Expiration <span class="hint">Heure locale. Vide = jamais.</span><input type="datetime-local" name="expires_at" value="{{ (s.expires_at or '')[:16] if s else '' }}"></label>
+</div>
 </fieldset>
-<fieldset><legend>Quotas</legend>
+<fieldset class="wide"><legend>Dossiers</legend>
+<div class="pair">
+<label>Dossiers autorisés <span class="hint">Globs, un par ligne (<code>path_allow</code>). Vide = tout. Sans préfixe : le vault ; <code>docs:…</code> : la source docs.</span><textarea name="path_allow" rows="4">{{ (s.path_allow if s else [])|join('\n') }}</textarea></label>
+<label>Ajouter des dossiers autorisés <span class="hint">Cmd/Ctrl-clic pour plusieurs ; ajoutés aux globs à l'enregistrement.</span><select name="allow_folders" multiple size="5">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
+<label>Dossiers interdits <span class="hint">Prioritaires (<code>path_deny</code>).</span><textarea name="path_deny" rows="4">{{ (s.path_deny if s else [])|join('\n') }}</textarea></label>
+<label>Ajouter des dossiers interdits <span class="hint">Cmd/Ctrl-clic pour plusieurs.</span><select name="deny_folders" multiple size="5">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
+</div>
+<label>Projets autorisés <span class="hint">Séparés par des virgules (<code>projects_allow</code>). Vide = pas de filtre.</span><input name="projects_allow" value="{{ (s.projects_allow or [])|join(', ') if s else '' }}"></label>
+</fieldset>
+<fieldset class="wide"><legend>Quotas</legend>
 <p class="hint">Vide = défaut global (indiqué en gris).</p>
 <div class="form-grid">
 <label>Requêtes / min <input name="rate_per_min" inputmode="numeric" value="{{ s.rate_per_min or '' if s else '' }}" placeholder="{{ defaults.rate_per_min }}"></label>
 <label>Requêtes / jour <input name="rate_per_day" inputmode="numeric" value="{{ s.rate_per_day or '' if s else '' }}" placeholder="{{ defaults.rate_per_day }}"></label>
 <label>Octets / heure <input name="bytes_per_hour" inputmode="numeric" value="{{ s.bytes_per_hour or '' if s else '' }}" placeholder="{{ defaults.bytes_per_hour }}"></label>
 <label>Coupe-circuit : notes <input name="breaker_notes" inputmode="numeric" value="{{ s.breaker_notes or '' if s else '' }}" placeholder="{{ defaults.breaker_notes }}"></label>
-<label>Coupe-circuit : fenêtre (min) <input name="breaker_window_min" inputmode="numeric" value="{{ s.breaker_window_min or '' if s else '' }}" placeholder="{{ defaults.breaker_window_min }}"></label>
+<label>Fenêtre (min) <input name="breaker_window_min" inputmode="numeric" value="{{ s.breaker_window_min or '' if s else '' }}" placeholder="{{ defaults.breaker_window_min }}"></label>
 </div>
 </fieldset>
+</div>
 <div class="form-actions sticky"><button>{% if token %}Enregistrer{% else %}Créer le jeton{% endif %}</button><a class="button secondary" href="/admin/tokens">Annuler</a></div>
 </form>
 {% endblock %}

@@ -16,7 +16,7 @@
 name: kura
 services:
   kura:
-    image: morphe777/kura:0.3.0
+    image: morphe777/kura:0.3.1
     platform: linux/arm64
     container_name: kura-mcp
     restart: unless-stopped

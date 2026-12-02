@@ -1,9 +1,11 @@
 {# Valeur technique brute (anglais), colorée selon son ton. #}
 {% macro status(v) -%}<span class="tag dot {{ TONES.get(v, '') }}">{{ v }}</span>{%- endmacro %}
 {% macro alert_kind(k) -%}<span class="tag {{ ALERT_TONES.get(k, 'err') }}">{{ k }}</span>{%- endmacro %}
-{% macro pager(total, page, pages, href) -%}
+{% macro pager(total, page, pages, href, size=None, size_href=None, sizes=()) -%}
 <nav class="pager" aria-label="Pagination">
   <span class="meta">{{ total }} entrée{{ 's' if total != 1 }} · page {{ page }} / {{ pages }}</span>
+  {% if sizes %}<span class="per-page"><span class="meta">Lignes par page</span>
+  <span class="segmented small">{% for n in sizes %}<a href="{{ size_href }}{{ n }}"{% if n == size %} aria-current="true"{% endif %}>{{ n }}</a>{% endfor %}</span></span>{% endif %}
   <span class="btn-row">
   {% if page > 1 %}<a class="button secondary small" href="{{ href }}{{ page - 1 }}" rel="prev">← Précédente</a>{% else %}<span class="button secondary small" aria-disabled="true">← Précédente</span>{% endif %}
   {% if page < pages %}<a class="button secondary small" href="{{ href }}{{ page + 1 }}" rel="next">Suivante →</a>{% else %}<span class="button secondary small" aria-disabled="true">Suivante →</span>{% endif %}

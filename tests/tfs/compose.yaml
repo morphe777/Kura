@@ -13,7 +13,7 @@
 name: kura-tfs
 services:
   kura-tfs:
-    image: morphe777/kura:0.3.0
+    image: morphe777/kura:0.3.1
     platform: linux/arm64
     container_name: kura-tfs
     restart: "no"

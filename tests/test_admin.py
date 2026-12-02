@@ -430,6 +430,13 @@ async def test_audit_screen_filters_detail_csv_commit(env):
         assert r.status_code == 200 and "KB-Tool: append_to_note" in r.text
         r = await c.get("/admin/commit/zzz")
         assert r.status_code == 404
+        # lignes par page : valeur autorisée conservée dans la pagination, sinon défaut (100)
+        r = await c.get("/admin/audit", params={"n": "25", "page": "1"})
+        assert 'aria-current="true">25<' in r.text and 'name="n" value="25"' in r.text
+        r = await c.get("/admin/audit", params={"n": "7"})
+        assert 'aria-current="true">100<' in r.text
+        r = await c.get("/admin/audit", params={"n": "1", "page": "2"})  # 1 hors liste : défaut
+        assert "page 2 / 1" in r.text
         await c.aclose()
 
 
