@@ -26,7 +26,8 @@ SENSITIVE_KEYS = re.compile(
 )
 REDACTED = "[REDACTED]"
 
-_STD_ATTRS = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime"}
+# color_message : doublon ANSI ajouté par uvicorn, sans intérêt en JSON.
+_STD_ATTRS = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime", "color_message"}
 
 
 def redact_text(s: str) -> str:

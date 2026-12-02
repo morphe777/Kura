@@ -12,6 +12,7 @@ import datetime as dt
 import hmac
 import io
 import json
+import logging
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +37,7 @@ from kura.admin.security import (
 )
 from kura.httpsec import client_ip, host_allowed, origin_allowed
 from kura.indexer import note_row_facts_sql
+from kura.logs import redact_text
 from kura.services import Services
 from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, utcnow
@@ -59,6 +61,7 @@ MESSAGES = {
     "session_revoked": "Session révoquée.",
     "conflict": "Conflit mis à jour.",
 }
+log = logging.getLogger("kura.admin")
 
 
 def _env() -> Environment:
@@ -90,7 +93,12 @@ class AdminApp:
     def precheck(self, request: Request) -> Response | None:
         ip = client_ip(request.scope)
         if not host_allowed(request.headers.get("host"), self.hosts):
-            return PlainTextResponse("Hôte non autorisé.", status_code=421)
+            got = redact_text(str(request.headers.get("host")))[:200]
+            log.warning("admin_host_rejected", extra={"host": got})
+            return PlainTextResponse(
+                f"Hôte non autorisé : {got}\nAcceptés (admin_hostnames + ports) : {', '.join(self.hosts)}",
+                status_code=421,
+            )
         if request.headers.get("authorization"):
             self.svc.audit.security("admin_bearer_rejected", "forbidden", ip=ip)
             return PlainTextResponse("Les jetons d'agent n'ouvrent pas l'administration.", status_code=403)
@@ -99,7 +107,13 @@ class AdminApp:
             self.svc.audit.security("admin_ip_rejected", "forbidden", ip=ip)
             return PlainTextResponse("Adresse source non autorisée.", status_code=403)
         if request.method == "POST" and not origin_allowed(request.headers.get("origin"), self.origins):
-            return PlainTextResponse("Origine non autorisée.", status_code=403)
+            got = redact_text(str(request.headers.get("origin")))[:200]
+            log.warning("admin_origin_rejected", extra={"origin": got})
+            return PlainTextResponse(
+                f"Origine non autorisée : {got}\nAcceptées (admin_hostnames + admin_public_port) : "
+                f"{', '.join(self.origins)}",
+                status_code=403,
+            )
         return None
 
     def _login_redirect(self, request: Request) -> Response:
