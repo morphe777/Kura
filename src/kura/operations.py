@@ -102,6 +102,17 @@ def safe_filename(title: str) -> str:
     return s or "note"
 
 
+# Chemin du vault principal : pas de « : » dans le premier composant.
+PRIMARY_ONLY_SQL = "(instr(n.path, ':') = 0 OR (instr(n.path, '/') > 0 AND instr(n.path, '/') < instr(n.path, ':')))"
+
+
+def _folder_prefix(folder: str) -> str:
+    """Préfixe SQL d'un dossier : 'a/b' → 'a/b/', 'docs:' (racine de source) → 'docs:'."""
+    if not folder:
+        return ""
+    return folder if folder.endswith(":") else folder + "/"
+
+
 def _clamp(value: object, default: int, lo: int, hi: int, name: str) -> int:
     if value is None:
         return default
@@ -163,6 +174,22 @@ class Operations:
             [*sens, p.scope.to_json()],
         )
 
+    def _sources_of(self, p: Principal) -> list[dict[str, Any]]:
+        out = []
+        for v in self.svc.vault.all():
+            if v.name not in p.scope.sources:
+                continue
+            out.append(
+                {
+                    "name": v.name,
+                    "prefix": "" if v.name == paths.PRIMARY_SOURCE else f"{v.name}:",
+                    "description": v.description
+                    or ("vault Obsidian principal" if v.name == paths.PRIMARY_SOURCE else ""),
+                    "writable": v.writable and p.scope.can_write,
+                }
+            )
+        return out
+
     # -- lecture ------------------------------------------------------------------------
     def whoami(self, p: Principal) -> OpResult:
         rem = self.svc.limiter.remaining(
@@ -181,6 +208,9 @@ class Operations:
                 "rights": {"read": s.can_read, "write": s.can_write, "create": s.can_create},
                 "tools": sorted(policy.allowed_tools(s)),
                 "inbox_dir": self.svc.runtime.inbox_dir(),
+                "sources": self._sources_of(p),
+                "path_syntax": "Vault principal : chemin nu ('Dossier/Note.md'). "
+                "Autre source : 'source:Dossier/Note.md' (liste ci-dessus).",
                 "limits": {
                     "requests_per_minute": p.limits.rate_per_min,
                     "requests_per_day": p.limits.rate_per_day,
@@ -264,8 +294,9 @@ class Operations:
                 prefix = paths.validate_rel(_str_arg("path_prefix", path_prefix, max_len=512).rstrip("/"))
             except paths.InvalidPath as e:
                 raise OpError("invalid_path", f"Préfixe invalide : {e.reason}.") from None
+            prefix = _folder_prefix(prefix)
             extra.append("substr(n.path, 1, ?) = ?")
-            eparams += [len(prefix) + 1, prefix + "/"]
+            eparams += [len(prefix), prefix]
         if type is not None:
             extra.append("n.type = ?")
             eparams.append(_str_arg("type", type, max_len=50))
@@ -320,7 +351,7 @@ class Operations:
         l'indexation, on le réindexe et on écarte le résultat s'il n'est plus visible."""
         rel = row["path"]
         try:
-            disk = paths.safe_resolve(self.svc.vault.root, rel, expect="file")
+            disk = self.svc.vault.disk_of(rel)
             st = os.lstat(disk)
         except (paths.PathError, OSError):
             self.svc.indexer.index_path(rel)
@@ -339,7 +370,11 @@ class Operations:
             folder_s = paths.validate_rel(folder_s, allow_empty=True)
         except paths.InvalidPath as e:
             raise OpError("invalid_path", f"Dossier invalide : {e.reason}.") from None
-        if folder_s and paths.dir_excluded(folder_s, p.scope.exclude):
+        try:
+            _src, folder_local = paths.split_source(folder_s)
+        except paths.InvalidPath as e:
+            raise OpError("invalid_path", f"Dossier invalide : {e.reason}.") from None
+        if folder_local and paths.dir_excluded(folder_local, p.scope.exclude):
             raise OpError("invalid_path", "Dossier exclu.")
         if not isinstance(recursive, bool):
             raise OpError("invalid_argument", "recursive doit être un booléen.")
@@ -354,13 +389,15 @@ class Operations:
                 paths.validate_rel(after)
             except (binascii.Error, UnicodeDecodeError, ValueError, paths.InvalidPath):
                 raise OpError("invalid_argument", "Curseur invalide.") from None
-        prefix = folder_s + "/" if folder_s else ""
+        prefix = _folder_prefix(folder_s)
         where, params = self._scope_sql(p)
         cond = [where]
         cparams: list[Any] = list(params)
         if prefix:
             cond.append("substr(n.path, 1, ?) = ?")
             cparams += [len(prefix), prefix]
+        else:  # racine = vault principal seul (les sources se listent avec 'nom:')
+            cond.append(PRIMARY_ONLY_SQL)
         direct = "instr(substr(n.path, ?), '/') = 0"
         sql_items = (
             f"SELECT n.path, n.title, n.type, n.updated FROM notes n WHERE {' AND '.join(cond)}"  # noqa: S608 - fragments SQL constants, valeurs paramétrées
@@ -381,6 +418,8 @@ class Operations:
             )
             seen = {prefix + r[0][len(prefix) :].split("/", 1)[0] for r in deep}
             folders = sorted(seen)
+            if not prefix:  # racine : les sources annexes visibles apparaissent comme dossiers
+                folders += [f"{v.name}:" for v in self.svc.vault.all()[1:] if v.name in p.scope.sources]
         return OpResult({"folder": folder_s, "items": items, "folders": folders, "next_cursor": next_cursor})
 
     # -- écriture -------------------------------------------------------------------------
@@ -410,6 +449,8 @@ class Operations:
                 if d.code is policy.Code.NOT_FOUND:
                     raise not_found()
                 raise OpError("forbidden", d.reason[:1].upper() + d.reason[1:] + ".")
+            if not self.svc.vault.is_writable(rel):
+                raise OpError("forbidden", "Source en lecture seule.")
             if check_etag and nf.etag != expected_etag:
                 raise OpError("conflict", "La note a changé depuis la lecture : relire puis refaire la modification.")
             new_text = mutate(nf)
@@ -424,7 +465,7 @@ class Operations:
             self.svc.vault.atomic_write(disk, data)
             written = self.svc.vault.read_disk(rel, disk)
             self.svc.indexer.index_note(written)
-            sha, warning = self.svc.git.commit_agent_write(
+            sha, warning = self.svc.git_for(rel).commit_agent_write(
                 disk, token_name=p.name, token_id=p.token_id, tool=tool, request_id=request_id
             )
         out: dict[str, Any] = {"path": rel, "etag": written.etag, "commit": sha}
@@ -531,6 +572,7 @@ class Operations:
         domain: object,
         tags: object,
         request_id: str,
+        source: object = None,
     ) -> OpResult:
         d = policy.create_access(p.scope, sensitivity)
         if not d.allowed:
@@ -548,8 +590,14 @@ class Operations:
         projs = list(fields_check["projects"])  # type: ignore[call-overload]
         if p.scope.projects_allow is not None and not set(projs) & p.scope.projects_allow:
             raise OpError("invalid_argument", "projects doit contenir un projet autorisé pour ce jeton.")
+        src = _str_arg("source", source, max_len=32, required=False) or paths.PRIMARY_SOURCE
+        target = self.svc.vault.get(src)
+        if target is None or src not in p.scope.sources:
+            raise OpError("invalid_argument", "Source inconnue ou non autorisée (voir whoami).")
+        if not target.writable:
+            raise OpError("forbidden", "Source en lecture seule.")
         try:
-            inbox_rel, inbox_disk = self.svc.vault.ensure_inbox()
+            inbox_rel, inbox_disk = self.svc.vault.ensure_inbox(src)
         except paths.PathError:
             raise OpError("internal", "Dossier Inbox indisponible.") from None
         note_id = new_id()
@@ -571,10 +619,9 @@ class Operations:
         base = safe_filename(t)
         for n in range(1, 101):
             name = f"{base}.md" if n == 1 else f"{base}-{n}.md"
-            rel = f"{inbox_rel}/{name}"
             try:
-                rel = paths.check_note_path(rel, p.scope.exclude)
-            except paths.InvalidPath:
+                rel = target.canon(paths.check_note_path(f"{target.local(inbox_rel)}/{name}", p.scope.exclude))
+            except paths.PathError:
                 raise OpError("invalid_argument", "Titre inutilisable comme nom de fichier.") from None
             if not policy.inbox_path_allowed(p.scope, rel).allowed:
                 raise OpError("forbidden", "L'Inbox des agents est hors des dossiers autorisés de ce jeton.")
@@ -585,7 +632,7 @@ class Operations:
                     continue
                 written = self.svc.vault.read_disk(rel, disk)
                 self.svc.indexer.index_note(written)
-                sha, warning = self.svc.git.commit_agent_write(
+                sha, warning = self.svc.git_for(rel).commit_agent_write(
                     disk, token_name=p.name, token_id=p.token_id, tool="create_note", request_id=request_id
                 )
             out: dict[str, Any] = {"path": rel, "id": note_id, "etag": written.etag, "commit": sha}
@@ -600,7 +647,7 @@ class Operations:
         desc = _str_arg("description", description, max_len=1000)
         ev = _str_arg("evidence", evidence, max_len=2000, required=False) or None
         nf = self._visible(p, path)
-        writable = policy.write_access(p.scope, nf.facts()).allowed
+        writable = policy.write_access(p.scope, nf.facts()).allowed and self.svc.vault.is_writable(nf.rel)
         commit = None
         warning = None
         etag = nf.etag

@@ -1,15 +1,25 @@
 {% extends "base.html" %}{% block title %}Audit #{{ e.id }}{% endblock %}
 {% block content %}
-<h1>Audit #{{ e.id }}</h1>
-<section class="card"><dl>
-<dt>Date (UTC)</dt><dd>{{ e.ts }}</dd><dt>Type</dt><dd>{{ e.kind }}</dd>
-<dt>Jeton</dt><dd>{{ e.token_name or "—" }} {% if e.token_id %}<code>{{ e.token_id }}</code>{% endif %}</dd>
-<dt>IP (vue par le conteneur)</dt><dd>{{ e.ip or "—" }}</dd><dt>Outil / action</dt><dd>{{ e.tool_or_action }}</dd>
-<dt>Statut</dt><dd>{{ e.status }}</dd><dt>Requête</dt><dd><code>{{ e.request_id or "—" }}</code></dd>
-<dt>Octets renvoyés</dt><dd>{{ e.bytes_out }}</dd><dt>Durée</dt><dd>{{ e.duration_ms }} ms</dd>
-<dt>Arguments (sans contenu)</dt><dd><pre>{{ e.args|tojson(indent=2) }}</pre></dd>
-<dt>Notes touchées</dt><dd>{% for n in e.notes %}<div class="path">{{ n }}{% if e.commit_sha %} — <a href="/admin/commit/{{ e.commit_sha }}?path={{ n|urlencode }}">diff</a>{% endif %}</div>{% else %}—{% endfor %}</dd>
-<dt>Commit</dt><dd>{% if e.commit_sha %}<a href="/admin/commit/{{ e.commit_sha }}"><code>{{ e.commit_sha }}</code></a>{% else %}—{% endif %}</dd>
+{% from "_macros.html" import status %}
+<div class="page-head"><div><a class="back" href="/admin/audit">← Journal d'audit</a>
+<h1>Événement #{{ e.id }} {{ status(e.status) }}</h1><p class="meta">{{ e.ts|dt("full") }}</p></div></div>
+<div class="grid">
+<section class="card"><h2>Requête</h2><dl class="rows">
+<dt>Date</dt><dd>{{ e.ts|dt("full") }}</dd>
+<dt>Type</dt><dd><span class="tag {{ TONES.get(e.kind, '') }}">{{ e.kind }}</span></dd>
+<dt>Jeton</dt><dd>{{ e.token_name or "—" }}{% if e.token_id %}<div class="meta"><code>{{ e.token_id }}</code></div>{% endif %}</dd>
+<dt>IP</dt><dd>{{ e.ip or "—" }}{% if not trust_source_ip %}<div class="meta">vue par le conteneur (trust_source_ip = false)</div>{% endif %}</dd>
+<dt>Outil / action</dt><dd><code>{{ e.tool_or_action }}</code></dd>
+<dt>Statut</dt><dd>{{ status(e.status) }}</dd>
+<dt>request_id</dt><dd><code>{{ e.request_id or "—" }}</code></dd>
+<dt>Octets renvoyés</dt><dd title="{{ e.bytes_out }} octets">{{ e.bytes_out|bytes }}</dd>
+<dt>Durée</dt><dd>{{ e.duration_ms }} ms</dd>
 </dl></section>
-<p><a href="/admin/audit">Retour au journal</a></p>
+<section class="card"><h2>Effets</h2><dl class="rows">
+<dt>Notes touchées</dt><dd>{% if e.notes %}<ul class="plain">{% for n in e.notes %}<li><span class="path">{{ n }}</span>{% if e.commit_sha %} <a class="button small secondary" href="/admin/commit/{{ e.commit_sha }}?path={{ n|urlencode }}">Voir le diff</a>{% endif %}</li>{% endfor %}</ul>{% else %}—{% endif %}</dd>
+<dt>Commit</dt><dd>{% if e.commit_sha %}<a href="/admin/commit/{{ e.commit_sha }}"><code>{{ e.commit_sha }}</code></a>{% else %}—{% endif %}</dd>
+</dl>
+<details open><summary>Arguments (sans contenu)</summary><pre>{{ e.args|tojson(indent=2) }}</pre></details>
+</section>
+</div>
 {% endblock %}

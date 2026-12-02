@@ -4,6 +4,8 @@
 
 - ``kura.db.age``      : API ``backup`` de SQLite (jamais de copie brute du volume) ;
 - ``git.bundle.age``   : ``git bundle create --all`` de l'historique ;
+- ``git-<source>.bundle.age`` : idem pour chaque source annexe en écriture (restauration manuelle :
+  ``git clone --bare``) ;
 - ``config.tar.age``   : copie du dossier de config (config.toml + tls/) ;
 - ``manifest.json``    : version, schéma, empreintes SHA-256 des fichiers chiffrés (pas de contenu).
 
@@ -87,12 +89,13 @@ def _tar_config(src: Path, dest: Path) -> None:
             tar.add(p, arcname=str(p.relative_to(src)), recursive=False)
 
 
-def _git_bundle(svc: Services, dest: Path) -> bool:
-    if not svc.git.enabled:
+def _git_bundle(svc: Services, dest: Path, source: str = "vault") -> bool:
+    git = svc.gits.get(source, svc.git)
+    if not git.enabled:
         return False
-    if svc.git._run("rev-parse", "--verify", "-q", "HEAD", check=False).returncode != 0:
+    if git._run("rev-parse", "--verify", "-q", "HEAD", check=False).returncode != 0:
         return False  # dépôt vide : rien à empaqueter
-    svc.git.bundle(dest)
+    git.bundle(dest)
     return True
 
 
@@ -137,6 +140,10 @@ def run_backup(svc: Services, *, today: dt.date | None = None) -> BackupResult:
         items.append(("kura.db", plain / "kura.db"))
         if _git_bundle(svc, plain / "git.bundle"):
             items.append(("git.bundle", plain / "git.bundle"))
+        for source in [n for n in svc.gits if n != "vault"]:  # sources annexes en écriture
+            name = f"git-{source}.bundle"
+            if _git_bundle(svc, plain / name, source):
+                items.append((name, plain / name))
         cdir = config_dir(settings)
         if cfg.include_config and cdir is not None and cdir.is_dir():
             _tar_config(cdir, plain / "config.tar")

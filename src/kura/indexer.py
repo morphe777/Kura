@@ -21,7 +21,7 @@ from kura.alerts import Alerts
 from kura.db import Database
 from kura.frontmatter import jsonable
 from kura.util import dumps, iso
-from kura.vault import FileTooLarge, NoteFile, Vault
+from kura.vault import FileTooLarge, NoteFile, Sources, Vault
 
 log = logging.getLogger("kura.indexer")
 
@@ -55,7 +55,7 @@ def _str_or_none(v: object) -> str | None:
 
 
 class Indexer:
-    def __init__(self, db: Database, vault: Vault, alerts: Alerts | None = None) -> None:
+    def __init__(self, db: Database, vault: Vault | Sources, alerts: Alerts | None = None) -> None:
         self.db = db
         self.vault = vault
         self.alerts = alerts
@@ -165,9 +165,7 @@ class Indexer:
     def index_path(self, rel: str) -> None:
         """(Ré)indexe un chemin, ou le retire de l'index s'il n'est plus une note valide."""
         try:
-            disk = paths.safe_resolve(self.vault.root, rel, expect="file")
-            if paths.excluded_reason(rel, self.vault.excludes()):
-                raise paths.PathNotFound("exclu")
+            disk = self.vault.disk_of(rel)
             nf = self.vault.read_disk(rel, disk)
         except paths.PathError:
             self.remove(rel)

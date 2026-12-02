@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
-from kura.paths import excluded_reason, glob_any
+from kura.paths import PRIMARY_SOURCE, InvalidPath, excluded_reason, glob_any, source_patterns, split_source
 
 
 class Sensitivity(StrEnum):
@@ -79,6 +79,8 @@ class Scope:
     can_write: bool = False
     can_create: bool = False
     exclude: tuple[str, ...] = field(default=())
+    # Sources visibles (deny by default : une source annexe n'est visible que si elle est listée).
+    sources: frozenset[str] = frozenset({PRIMARY_SOURCE})
 
     def to_json(self) -> str:
         return json.dumps(
@@ -91,6 +93,7 @@ class Scope:
                 "w": self.can_write,
                 "c": self.can_create,
                 "x": list(self.exclude),
+                "src": sorted(self.sources),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -113,6 +116,7 @@ def _scope_from_json(raw: str) -> Scope:
         can_write=bool(d["w"]),
         can_create=bool(d["c"]),
         exclude=tuple(str(x) for x in d["x"]),
+        sources=frozenset(str(x) for x in d.get("src", [PRIMARY_SOURCE])),
     )
 
 
@@ -154,12 +158,23 @@ def is_agent_editable(value: object) -> bool:
 
 
 def path_in_scope(scope: Scope, path: str) -> Decision:
-    reason = excluded_reason(path, scope.exclude)
+    """Source autorisée, exclusions (sur le chemin dans la source), puis ``path_allow`` /
+    ``path_deny`` : seuls les globs qui visent la source de la note comptent (un glob sans
+    préfixe vise le vault principal ; ``docs:**`` vise la source ``docs``)."""
+    try:
+        source, rel = split_source(path)
+    except InvalidPath:
+        return Decision.deny(Code.NOT_FOUND, "invisible : préfixe de source invalide")
+    if source not in scope.sources:
+        return Decision.deny(Code.NOT_FOUND, f"invisible : source {source!r} non autorisée pour ce jeton")
+    reason = excluded_reason(rel, scope.exclude)
     if reason:
         return Decision.deny(Code.NOT_FOUND, f"invisible : {reason}")
-    if scope.path_allow and not glob_any(path, scope.path_allow):
+    allow = source_patterns(source, scope.path_allow)
+    if allow and not glob_any(rel, allow):
         return Decision.deny(Code.NOT_FOUND, "invisible : chemin hors de path_allow")
-    if scope.path_deny and glob_any(path, scope.path_deny, ignore_case=True):
+    deny = source_patterns(source, scope.path_deny)
+    if deny and glob_any(rel, deny, ignore_case=True):
         return Decision.deny(Code.NOT_FOUND, "invisible : chemin dans path_deny")
     return Decision.ok()
 

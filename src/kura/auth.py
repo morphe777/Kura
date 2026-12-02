@@ -195,6 +195,7 @@ def evaluate(
         can_write=bool(row.get("can_write")),
         can_create=bool(row.get("can_create")),
         exclude=excludes,
+        sources=frozenset(_json_list(row.get("sources", '["vault"]'))),
     )
     limits = Limits(
         rate_per_min=_opt_int(row.get("rate_per_min"), default_limits.rate_per_min),

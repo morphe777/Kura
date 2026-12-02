@@ -1,2 +1,10 @@
 {% extends "base.html" %}{% block title %}Erreur{% endblock %}
-{% block content %}<p><a href="/admin/">Retour</a></p>{% endblock %}
+{% block flash %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+<h1>{{ {404: "Introuvable", 400: "Requête invalide", 403: "Accès refusé"}.get(status_code, "Erreur") }}</h1>
+<p class="meta">HTTP {{ status_code }}</p>
+{% include "_flash.html" %}
+<div class="form-actions"><a class="button" href="/admin/">Retour au tableau de bord</a></div>
+</section>
+{% endblock %}

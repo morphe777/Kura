@@ -1,34 +1,89 @@
 {% extends "base.html" %}{% block title %}Tableau de bord{% endblock %}
 {% block content %}
-<h1>Tableau de bord</h1>
-<section class="card">
-<h2>Alertes non acquittées ({{ alerts|length }})</h2>
+{% from "_macros.html" import alert_kind %}
+<div class="page-head">
+  <h1>Tableau de bord</h1>
+  <nav class="segmented" aria-label="Période">
+  {% for p in periods %}<a href="/admin/?p={{ p.key }}"{% if p.key == period.key %} aria-current="true"{% endif %}>{{ p.label }}</a>{% endfor %}
+  </nav>
+</div>
+
 {% if alerts %}
-<table><thead><tr><th>Date</th><th>Type</th><th>Détail</th><th></th></tr></thead><tbody>
+<section class="card flush alerting">
+<div class="card-head"><h2>Alertes non acquittées</h2><span class="tag err">{{ alerts|length }}</span></div>
+<div class="scroll"><table><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Détail</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead><tbody>
 {% for a in alerts %}
-<tr class="alert-{{ a.kind }}"><td>{{ a.ts }}</td><td><span class="tag">{{ a.kind }}</span></td><td>{{ a.detail }}</td>
-<td><form method="post" action="/admin/alerts/{{ a.id }}/ack" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small">Acquitter</button></form></td></tr>
-{% endfor %}</tbody></table>
-{% else %}<p class="muted">Aucune alerte.</p>{% endif %}
+<tr><td>{{ a.ts|dt }}</td><td>{{ alert_kind(a.kind) }}</td><td>{{ a.detail }}</td>
+<td class="actions"><form method="post" action="/admin/alerts/{{ a.id }}/ack" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small secondary">Acquitter</button></form></td></tr>
+{% endfor %}</tbody></table></div>
 </section>
+{% endif %}
+
+<section class="kpis" aria-label="Indicateurs sur {{ period.label }}">
+{% for t in tiles %}
+<div class="kpi{% if t.alert %} kpi-alert{% endif %}">
+  <div class="kpi-label">{{ t.label }}</div>
+  <div class="kpi-value">{{ t.value }}{% if t.label == "Agents actifs" %}<span class="kpi-of"> / {{ active_tokens }}</span>{% endif %}</div>
+  <div class="kpi-sub">
+  {% if t.delta %}<span class="delta">{{ "▲" if t.delta.sign == "up" else "▼" if t.delta.sign == "down" else "=" }} {{ t.delta.pct|abs }} %</span> vs {{ period.label }} préc.
+  {% elif t.sub %}{{ t.sub }}{% if t.hint %} · <span title="{{ t.hint }}">{{ t.hint }}</span>{% endif %}
+  {% elif t.label == "Agents actifs" %}jetons actifs ayant appelé
+  {% else %}&nbsp;{% endif %}
+  </div>
+</div>
+{% endfor %}
+</section>
+
 <section class="card">
-<h2>Activité 24 h par jeton</h2>
-{% if per_token %}
-<table><thead><tr><th>Jeton</th><th>Requêtes</th><th>Erreurs</th><th>Refus</th><th>Écritures</th><th>Notes distinctes lues</th></tr></thead><tbody>
-{% for t in per_token %}<tr><td>{{ t.name }}</td><td>{{ t.requests }}</td><td>{{ t.errors }}</td><td>{{ t.refusals }}</td><td>{{ t.writes }}</td><td>{{ t.distinct }}</td></tr>{% endfor %}
-</tbody></table>
-{% else %}<p class="muted">Aucune requête sur 24 h.</p>{% endif %}
+<div class="card-head"><h2>Activité ({{ period.label }}, heure {{ tz_name }})</h2>
+<span class="legend"><span class="sw sw-ok"></span>succès <span class="sw sw-ko"></span>échecs</span></div>
+{% if chart.empty %}<div class="empty-state"><strong>Aucune requête sur la période</strong></div>{% else %}
+<svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="Requêtes MCP par tranche, succès et échecs">
+  {% for t in chart.ticks %}<line class="grid" x1="{{ chart.pad_l }}" x2="{{ chart.w }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+  <text class="axis" x="{{ chart.pad_l - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
+  {% for b in chart.bars %}<g><title>{{ b.title }}</title>
+    <rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ chart.base_y }}"/>
+    {% if b.ok_h %}<rect class="bar-ok" x="{{ b.x }}" y="{{ b.ok_y }}" width="{{ b.w }}" height="{{ b.ok_h }}" rx="1.5"/>{% endif %}
+    {% if b.ko_h %}<rect class="bar-ko" x="{{ b.x }}" y="{{ b.ko_y }}" width="{{ b.w }}" height="{{ b.ko_h }}" rx="1.5"/>{% endif %}
+  </g>{% endfor %}
+  {% for l in chart.xlabels %}<text class="axis" x="{{ l.x }}" y="{{ chart.h - 4 }}" text-anchor="middle">{{ l.label }}</text>{% endfor %}
+</svg>
+{% endif %}
 </section>
+
+<section class="card flush">
+<div class="card-head"><h2>Qui appelle ({{ period.label }})</h2>{% if not alerts %}<span class="tag ok dot">Aucune alerte</span>{% endif %}</div>
+{% if callers %}
+<div class="scroll"><table class="callers"><thead><tr><th scope="col">Jeton</th><th scope="col" class="col-bar">Part des requêtes</th><th scope="col" class="num">Requêtes</th><th scope="col" class="num">Échecs</th><th scope="col" class="num">Écritures</th><th scope="col" class="num" title="Notes distinctes lues">Notes lues</th><th scope="col" class="num">Dernier appel</th></tr></thead><tbody>
+{% for t in callers %}<tr><td class="cell-main">{{ t.name }}</td>
+<td class="col-bar"><svg class="hbar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8" rx="2"/><rect class="fill" width="{{ t.w }}" height="8" rx="2"/></svg><span class="meta">{{ t.share }} %</span></td>
+<td class="num">{{ t.requests }}</td><td class="num{% if t.failed %} warn-text{% endif %}">{{ t.failed }}</td><td class="num">{{ t.writes }}</td><td class="num">{{ t.distinct }}</td><td class="num">{{ t.last_ts|dt }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty-state"><strong>Aucune requête sur la période</strong>Les appels MCP des agents apparaîtront ici.</div>{% endif %}
+</section>
+
+<section class="grid">
+<div class="card"><h2>Outils les plus appelés</h2>
+{% if tools %}<ul class="barlist">{% for b in tools %}<li><code>{{ b.label }}</code><svg class="hbar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="fill" width="{{ b.w }}" height="8" rx="2"/></svg><span class="num">{{ b.value }}</span></li>{% endfor %}</ul>
+{% else %}<p class="muted">—</p>{% endif %}</div>
+<div class="card"><h2>Notes les plus lues</h2>
+{% if top_notes %}<ul class="barlist">{% for b in top_notes %}<li><span class="path" title="{{ b.label }}">{{ b.label }}</span><svg class="hbar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="fill" width="{{ b.w }}" height="8" rx="2"/></svg><span class="num">{{ b.value }}</span></li>{% endfor %}</ul>
+{% else %}<p class="muted">—</p>{% endif %}</div>
+</section>
+
 <section class="grid">
 <div class="card"><h2>Index</h2>
-<dl><dt>Notes</dt><dd>{{ counts.notes }}</dd><dt>Visibles par ≥ 1 jeton actif</dt><dd>{{ visible_any }}</dd>
-<dt>Non classées</dt><dd><a href="/admin/unclassified">{{ counts.unclassified }}</a></dd><dt>Chunks</dt><dd>{{ counts.chunks }}</dd>
-<dt>Dernier scan</dt><dd>{{ last_scan or "—" }}{% if last_stats %} ({{ last_stats.duration_s }} s){% endif %}</dd></dl></div>
+<dl class="rows"><dt>Notes</dt><dd>{{ counts.notes }}</dd><dt>Visibles par ≥ 1 jeton actif</dt><dd>{{ visible_any }}</dd>
+<dt>Non classées</dt><dd>{% if counts.unclassified %}<a href="/admin/unclassified"><span class="tag warn">{{ counts.unclassified }}</span></a>{% else %}<span class="tag ok">0</span>{% endif %}</dd>
+<dt>Chunks</dt><dd>{{ counts.chunks }}</dd>
+<dt>Sources</dt><dd><div class="tags">{% for src in sources %}<span class="tag{{ ' accent' if src.writable else '' }}" title="{{ src.description or src.root }} ({{ 'read-write' if src.writable else 'read-only' }})">{{ src.name }}</span>{% endfor %}</div></dd>
+<dt>Dernier scan</dt><dd>{{ last_scan|dt }}{% if last_stats %} <span class="meta">({{ last_stats.duration_s }} s)</span>{% endif %}</dd></dl></div>
 <div class="card"><h2>Git</h2>
-<dl><dt>Dernier commit</dt><dd>{% if git_last %}<a href="/admin/commit/{{ git_last.sha }}"><code>{{ git_last.sha[:10] }}</code></a> {{ git_last.author }} — {{ git_last.subject }}{% else %}—{% endif %}</dd>
-<dt>Commits en attente</dt><dd>{{ git_pending }}</dd><dt>Dernière erreur</dt><dd>{{ git_error or "aucune" }}</dd></dl></div>
+<dl class="rows"><dt>Dernier commit</dt><dd>{% if git_last %}<a href="/admin/commit/{{ git_last.sha }}"><code>{{ git_last.sha[:10] }}</code></a><div class="meta">{{ git_last.author }} · {{ git_last.subject }}</div>{% else %}—{% endif %}</dd>
+<dt>Commits en attente</dt><dd>{% if git_pending %}<span class="tag warn">{{ git_pending }}</span>{% else %}<span class="tag ok">0</span>{% endif %}</dd>
+<dt>Dernière erreur</dt><dd>{% if git_error %}<span class="tag err">{{ git_error }}</span>{% else %}<span class="tag ok">aucune</span>{% endif %}</dd></dl></div>
 <div class="card"><h2>Serveur</h2>
-<dl><dt>Version</dt><dd>{{ version }}</dd><dt>Uptime</dt><dd>{{ uptime }}</dd>
-<dt>Contrôles IP applicatifs</dt><dd>{% if trust_source_ip %}actifs{% else %}<strong>désactivés</strong> (trust_source_ip = false){% endif %}</dd></dl></div>
+<dl class="rows"><dt>Version</dt><dd>{{ version }}</dd><dt>Uptime</dt><dd>{{ uptime }}</dd>
+<dt>Contrôles IP applicatifs</dt><dd>{% if trust_source_ip %}<span class="tag ok">actifs</span>{% else %}<span class="tag">désactivés</span> <a href="/admin/settings" class="meta">détails</a>{% endif %}</dd></dl></div>
 </section>
 {% endblock %}

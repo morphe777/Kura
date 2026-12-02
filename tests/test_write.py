@@ -420,8 +420,10 @@ async def test_readonly_token_cannot_write_via_flag_conflict(env):
         assert (env.vault / env.files["genki"]).read_text() == before
 
 
-@pytest.mark.parametrize("name", ["a*.md", "[x].md", ":(top)x.md"])
+@pytest.mark.parametrize("name", ["a*.md", "[x].md", "d/:(top)x.md"])
 async def test_git_literal_pathspecs(env, name):
+    # « : » en tête de chemin désigne une source (docs:…) : la magie git est testée plus bas.
+    (env.vault / name).parent.mkdir(exist_ok=True)
     (env.vault / name).write_text("---\nsensitivity: technical\n---\ncorps\n")
     (env.vault / "autre.md").write_text("---\nsensitivity: technical\n---\nautre\n")
     async with running_app(make_settings(env)) as app:

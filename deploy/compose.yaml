@@ -16,7 +16,7 @@
 name: kura
 services:
   kura:
-    image: morphe777/kura:0.2.1
+    image: morphe777/kura:0.3.0
     platform: linux/arm64
     container_name: kura-mcp
     restart: unless-stopped
@@ -38,6 +38,12 @@ services:
         source: ${KURA_BACKUP_DIR}
         target: /backups
       - kura-data:/data
+      # Sources annexes (docs/ECARTS.md E46) : un montage par source déclarée dans config.toml
+      # ([[sources]], path = "/sources/<nom>"). En lecture seule : read_only: true. Exemple :
+      # - type: bind
+      #   source: /Users/<vous>/Documents/Docs-techniques
+      #   target: /sources/docs
+      #   read_only: true
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -49,5 +55,6 @@ services:
       options: { max-size: "10m", max-file: "5" }
     environment:
       KURA_CONFIG: /config/config.toml   # aucun secret ici
+      TZ: Europe/Paris                   # heure locale : sauvegarde 03:00, graphiques du tableau de bord
 volumes:
   kura-data:

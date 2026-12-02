@@ -24,9 +24,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, PackageLoader
+from markupsafe import Markup
 from starlette.templating import Jinja2Templates
 
 from kura import __version__, auth, paths, policy
+from kura.admin import kpi
 from kura.admin.security import (
     LOGIN_NONCE_COOKIE,
     SESSION_COOKIE,
@@ -40,7 +42,7 @@ from kura.indexer import note_row_facts_sql
 from kura.logs import redact_text
 from kura.services import Services
 from kura.tokens import TokenError, TokenSpec
-from kura.util import iso, utcnow
+from kura.util import iso, parse_iso, utcnow
 
 PAGE = 100
 ACTIONS = {
@@ -64,9 +66,42 @@ MESSAGES = {
 log = logging.getLogger("kura.admin")
 
 
+# Ton (couleur) des valeurs techniques, affichées telles quelles (en anglais : ce sont celles des
+# logs, de l'audit et de l'export CSV).
+TONES = {
+    "ok": "ok", "active": "ok", "resolved": "ok",
+    "suspended": "warn", "open": "warn", "rate_limited": "warn", "invalid_argument": "warn",
+    "conflict": "warn", "invalid_path": "warn", "not_found": "warn",
+    "revoked": "err", "forbidden": "err", "internal": "err", "failed": "err", "locked": "err",
+    "mcp": "info", "security": "err",
+}  # fmt: skip
+ALERT_TONES = {"icloud_placeholder": "warn", "breaker": "warn"}  # défaut : err
+
+
+def fmt_dt(value: Any, mode: str = "short") -> Markup:
+    """Date ISO UTC → ``<time>`` à l'heure locale du serveur (TZ du conteneur, cf. E47).
+    ``short`` : 02/12 21:12 (année ajoutée si ≠ année courante) ; ``full`` : 2026-12-02 21:12:03.
+    Infobulle : valeur UTC exacte."""
+    d = parse_iso(str(value)) if value else None
+    if d is None:
+        return Markup("—")
+    local = d.astimezone()
+    if mode == "full":
+        txt = local.strftime("%Y-%m-%d %H:%M:%S")
+    elif local.year != dt.datetime.now().year:
+        txt = local.strftime("%d/%m/%Y %H:%M")
+    else:
+        txt = local.strftime("%d/%m %H:%M")
+    return Markup('<time datetime="{}" title="{} UTC">{}</time>').format(value, d.strftime("%Y-%m-%d %H:%M:%S"), txt)
+
+
 def _env() -> Environment:
     env = Environment(loader=PackageLoader("kura.admin", "templates"), autoescape=True)
     env.filters["fromjson"] = lambda s: json.loads(s) if s else None
+    env.filters["dt"] = fmt_dt
+    env.filters["bytes"] = kpi.human_bytes
+    env.globals["TONES"] = TONES
+    env.globals["ALERT_TONES"] = ALERT_TONES
     env.globals["SENSITIVITIES"] = policy.SENSITIVITIES
     env.globals["version"] = __version__
     return env
@@ -144,6 +179,8 @@ class AdminApp:
             "msg": MESSAGES.get(str(request.query_params.get("ok", ""))),
             "trust_source_ip": self.svc.runtime.trust_source_ip,
             "nav": name,
+            "theme": _theme(request),
+            "status_code": status,
             **kw,
         }
         return self.templates.TemplateResponse(request, name, data, status_code=status)
@@ -152,27 +189,8 @@ class AdminApp:
         self.svc.audit.admin(action, status, ip=ctx.ip if ctx else None, **args)
 
     # -- données ------------------------------------------------------------------------
-    def dashboard_data(self) -> dict[str, Any]:
+    def dashboard_data(self, period: str | None = None) -> dict[str, Any]:
         db = self.svc.db
-        since = iso(utcnow() - dt.timedelta(hours=24))
-        writes = sorted(policy.WRITE_TOOLS | policy.CREATE_TOOLS | {"flag_conflict"})
-        marks = ",".join("?" for _ in writes)
-        per_token = db.fetchall(
-            "SELECT COALESCE(token_name, '(inconnu)') AS name, COUNT(*) AS requests, "  # noqa: S608
-            "SUM(status <> 'ok') AS errors, SUM(status IN ('not_found','forbidden')) AS refusals, "
-            f"SUM(status = 'ok' AND tool_or_action IN ({marks})) AS writes "
-            "FROM audit_log WHERE kind='mcp' AND ts >= ? GROUP BY token_name ORDER BY requests DESC",
-            [*writes, since],
-        )
-        distinct = {
-            r[0]: r[1]
-            for r in db.fetchall(
-                "SELECT a.token_name, COUNT(DISTINCT j.value) FROM audit_log a, json_each(a.notes_json) j "
-                "WHERE a.kind='mcp' AND a.ts >= ? AND a.status='ok' AND a.tool_or_action='read_note' "
-                "GROUP BY a.token_name",
-                (since,),
-            )
-        }
         counts = self.svc.indexer.counts()
         visible_any: set[str] = set()
         for t in self.svc.tokens.list():
@@ -180,7 +198,9 @@ class AdminApp:
                 visible_any |= set(self.visible_paths(t))
         git = self.svc.git
         return {
-            "per_token": [dict(r) | {"distinct": distinct.get(r["name"], 0)} for r in per_token],
+            **kpi.compute(db, kpi.period_of(period), utcnow()),
+            "active_tokens": sum(1 for t in self.svc.tokens.list() if t["status"] == "active"),
+            "sources": self.sources(),
             "alerts": self.svc.alerts.open_alerts(),
             "counts": counts,
             "visible_any": len(visible_any),
@@ -215,6 +235,25 @@ class AdminApp:
         )
         return [r[0] for r in rows]
 
+    def git_show(self, sha: str, path: str | None) -> str:
+        """``git show`` dans le dépôt de la source du chemin, sinon dans le premier qui connaît le SHA."""
+        if path:
+            source, local = paths.split_source(path)
+            return self.svc.gits[source].show(sha, local)
+        last: Exception = KeyError(sha)
+        for g in self.svc.gits.values():
+            try:
+                return g.show(sha)
+            except Exception as e:
+                last = e
+        raise last
+
+    def sources(self) -> list[dict[str, Any]]:
+        return [
+            {"name": v.name, "writable": v.writable, "description": v.description, "root": str(v.root)}
+            for v in self.svc.vault.all()
+        ]
+
     def folders(self) -> list[str]:
         out: set[str] = set()
         for (p,) in self.svc.db.fetchall("SELECT path FROM notes"):
@@ -224,6 +263,15 @@ class AdminApp:
             if len(parts) >= 2:
                 out.add("/".join(parts[:2]))
         return sorted(out)
+
+
+THEME_COOKIE = "kura_theme"
+
+
+def _theme(request: Request) -> str:
+    """Thème choisi (cookie non sensible posé par admin.js) : auto, light ou dark."""
+    value = request.cookies.get(THEME_COOKIE, "auto")
+    return value if value in ("light", "dark") else "auto"
 
 
 def _lines(value: Any) -> list[str]:
@@ -272,6 +320,8 @@ def spec_from_form(form: Any) -> TokenSpec:
         bytes_per_hour=_opt_int(form.get("bytes_per_hour")),
         breaker_notes=_opt_int(form.get("breaker_notes")),
         breaker_window_min=_opt_int(form.get("breaker_window_min")),
+        # Formulaire sans le bloc Sources (anciens clients) : vault principal seul.
+        sources=[x for x in form.getlist("sources") if x] if form.get("sources_shown") else [paths.PRIMARY_SOURCE],
     )
 
 
@@ -384,7 +434,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             A.sec.destroy(sess.sid_hash)
             svc.audit.security("admin_totp", "locked", ip=ip)
             return RedirectResponse("/admin/login", status_code=303)
-        if not A.sec.verify_totp(str(form.get("code") or "")):
+        if not A.sec.verify_totp(str(form.get("totp") or "")):
             locked = A.sec.record_attempt(ip, False)
             svc.audit.security("admin_totp", "failed", ip=ip)
             if locked:
@@ -417,7 +467,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         c = await A.ctx(request)
         if isinstance(c, Response):
             return c
-        data = await anyio.to_thread.run_sync(A.dashboard_data)
+        data = await anyio.to_thread.run_sync(A.dashboard_data, request.query_params.get("p"))
         return A.render(request, "dashboard.html", c, **data)
 
     @app.post("/admin/alerts/{alert_id}/ack", include_in_schema=False)
@@ -454,6 +504,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             spec=TokenSpec(name="", agent=""),
             token=None,
             folders=A.folders(),
+            sources=A.sources(),
             defaults=svc.runtime.default_limits(),
         )
 
@@ -476,6 +527,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 spec=locals().get("spec"),
                 token=None,
                 folders=A.folders(),
+                sources=A.sources(),
                 defaults=svc.runtime.default_limits(),
             )
         A.audit(c, "token_create", token_id=tid, name=spec.name)
@@ -503,6 +555,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             spec=svc.tokens.spec_from_row(row),
             token=row,
             folders=A.folders(),
+            sources=A.sources(),
             defaults=svc.runtime.default_limits(),
         )
 
@@ -526,6 +579,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 spec=locals().get("spec"),
                 token=row,
                 folders=A.folders(),
+                sources=A.sources(),
                 defaults=svc.runtime.default_limits(),
             )
         A.audit(c, "token_update", token_id=tid, name=spec.name)
@@ -612,6 +666,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             folder=folder,
             sens=sens,
             folders=A.folders(),
+            sources=A.sources(),
             test_path=test_path,
             explain=explain,
         )
@@ -718,7 +773,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         try:
             if path:
                 paths.validate_rel(path)
-            text = await anyio.to_thread.run_sync(lambda: svc.git.show(sha, path))
+            text = await anyio.to_thread.run_sync(lambda: A.git_show(sha, path))
         except Exception:
             return A.render(request, "error.html", c, status=404, error="Commit introuvable.")
         A.audit(c, "commit_view", sha=sha)
@@ -781,6 +836,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             "settings.html",
             c,
             status=status,
+            sources=A.sources(),
             extra_excludes="\n".join(rt.get("extra_excludes", [])),
             builtin_excludes=svc.settings.effective_excludes(),
             inbox_dir=rt.inbox_dir(),

@@ -1,11 +1,21 @@
 {% extends "base.html" %}{% block title %}Code TOTP{% endblock %}
+{% block flash %}{% endblock %}
 {% block content %}
-<section class="card narrow">
-<h1>Code à usage unique</h1>
-<form method="post" action="/admin/totp">
+<section class="card narrow auth">
+<div class="auth-brand"><img src="/admin/static/icon.svg" alt="" width="40" height="40">Kura</div>
+<h1>Vérification en deux étapes</h1>
+{% include "_flash.html" %}
+<form method="post" action="/admin/totp" class="form" id="totp-form">
   <input type="hidden" name="csrf_token" value="{{ csrf }}">
-  <label>Code TOTP <input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" required autofocus></label>
-  <button>Valider</button>
+  {# Reconnu par les gestionnaires de mots de passe (StrongBox, trousseau…) :
+     autocomplete=one-time-code + id/name « totp » ; identifiant fixe pour rattacher l'entrée. #}
+  <input type="text" name="username" value="admin" autocomplete="username" class="pm-only" tabindex="-1" aria-hidden="true" readonly>
+  <div class="field">
+    <label for="totp">Code à 6 chiffres <span class="hint">De votre application d'authentification.</span></label>
+    <input id="totp" name="totp" type="text" class="otp" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required autofocus>
+  </div>
+  <button class="block">Valider</button>
 </form>
+<p class="center"><a href="/admin/login">Revenir à la connexion</a></p>
 </section>
 {% endblock %}

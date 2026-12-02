@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% block title %}Notes non classées{% endblock %}
 {% block content %}
-<h1>Notes non classées ({{ total }})</h1>
-<p class="muted">Invisibles pour tous les agents (deny by default) : front matter absent ou invalide, ou <code>sensitivity</code> absente / hors liste. À classer dans Obsidian.</p>
+<div class="page-head"><h1>Notes non classées <span class="tag {{ 'warn' if total else 'ok' }}">{{ total }}</span></h1></div>
+<p class="banner info">Invisibles pour tous les agents (deny by default) : front matter absent ou invalide, ou <code>sensitivity</code> absente / hors liste. À classer dans Obsidian.</p>
 {% for folder, notes in groups.items() %}
-<section class="card"><h2 class="path">{{ folder }} <small>({{ notes|length }})</small></h2>
-<table><thead><tr><th>Note</th><th>Titre</th><th>Problème</th></tr></thead><tbody>
-{% for n in notes %}<tr><td class="path">{{ n.path }}</td><td>{{ n.title }}</td><td>{{ n.parse_error or ("sensitivity absente" if n.sensitivity is none else "sensitivity inconnue : " ~ n.sensitivity) }}</td></tr>{% endfor %}
-</tbody></table></section>
-{% else %}<p>Toutes les notes sont classées.</p>{% endfor %}
+<section class="card flush"><div class="card-head"><h2 class="path">{{ folder }}</h2><span class="tag">{{ notes|length }}</span></div>
+<div class="scroll"><table><thead><tr><th scope="col">Note</th><th scope="col">Titre</th><th scope="col">Problème</th></tr></thead><tbody>
+{% for n in notes %}<tr><td class="path" title="{{ n.path }}">{{ n.path[folder|length + 1:] if n.path.startswith(folder ~ '/') else n.path }}</td><td>{{ n.title }}</td>
+<td>{% if n.parse_error %}<span class="tag err">{{ n.parse_error }}</span>{% elif n.sensitivity is none %}<span class="tag warn">sensitivity absente</span>{% else %}<span class="tag warn">sensitivity inconnue : {{ n.sensitivity }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% else %}<p class="banner ok">Toutes les notes sont classées.</p>{% endfor %}
 {% endblock %}

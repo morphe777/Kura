@@ -53,10 +53,31 @@ audit_retention_days = 365
 
 [backup]
 enabled = true
-time = "03:00"             # heure du CONTENEUR = UTC (image sans tzdata) : 03:00 UTC = 04:00/05:00 Paris
+time = "03:00"             # heure locale du conteneur (TZ=Europe/Paris dans le compose)
 keep_days = 14
 # Clé(s) PUBLIQUE(S) age ("age1…"). La clé privée reste hors du Mac mini (gestionnaire de mots de passe).
 # Sans destinataire, aucune sauvegarde n'est écrite (alerte backup_failure).
 age_recipients = []
 allow_unencrypted = false
 include_config = true
+
+# --- Sources annexes (optionnel) -------------------------------------------------------------
+# Dossiers de la machine, en plus du vault. Chaque source est montée dans le conteneur (compose :
+# /sources/<nom>, :ro si lecture seule) et adressée « nom:chemin » par les agents
+# (ex. docs:guides/install.md). Deny by default : un jeton ne voit une source que si elle est
+# cochée dans son formulaire (admin › Jetons).
+#
+# [[sources]]
+# name = "docs"                         # minuscules, chiffres, - _ (2-32) ; « vault » est réservé
+# path = "/sources/docs"
+# description = "Documentation technique"
+# writable = false                      # défaut : lecture seule
+# default_sensitivity = "technical"     # lecture seule uniquement : classe les .md sans sensitivity
+# exclude = ["Archives/**"]             # en plus des exclusions intégrées
+#
+# [[sources]]
+# name = "lab"
+# path = "/sources/lab"
+# writable = true                       # exige un dépôt git dédié (chaque écriture est commitée)
+# git_dir = "/git-sources/lab"          # dépôt dédié, à monter aussi dans le compose
+# inbox_dir = "0. Inbox-Agents"         # où create_note(source="lab") crée les notes

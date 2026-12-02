@@ -52,5 +52,8 @@ def make_settings(env: Env, **over):
         },
     }
     for k, v in over.items():
-        base.setdefault(k, {}).update(v)
+        if isinstance(v, list):  # ex. sources = [{...}, ...]
+            base[k] = v
+        else:
+            base.setdefault(k, {}).update(v)
     return load_settings(**base)

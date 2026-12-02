@@ -51,11 +51,20 @@ def token_ident(token_name: str) -> tuple[str, str]:
 
 class GitWriter:
     def __init__(
-        self, cfg: GitConfig, work_tree: Path, lock_path: Path, db: Database | None, alerts: Alerts | None
+        self,
+        cfg: GitConfig,
+        work_tree: Path,
+        lock_path: Path,
+        db: Database | None,
+        alerts: Alerts | None,
+        *,
+        source: str = "vault",
+        git_dir: Path | None = None,
     ) -> None:
         self.cfg = cfg
         self.enabled = cfg.enabled
-        self.git_dir = Path(cfg.git_dir)
+        self.source = source
+        self.git_dir = Path(git_dir or cfg.git_dir)
         self.work_tree = Path(work_tree)
         self.lock_path = Path(lock_path)
         self.db = db
@@ -186,12 +195,23 @@ class GitWriter:
             log.error("git_commit_failed", extra={"tool": tool, "request_id": request_id})
             if self.db is not None:
                 self.db.execute(
-                    "INSERT INTO git_pending (ts, path, token_id, token_name, tool, request_id, last_error) "
-                    "VALUES (?,?,?,?,?,?,?)",
-                    (iso(), self.disk_rel(disk_path), token_id, token_name, tool, request_id, str(e)[:500]),
+                    "INSERT INTO git_pending (ts, path, token_id, token_name, tool, request_id, last_error, source) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        iso(),
+                        self.disk_rel(disk_path),
+                        token_id,
+                        token_name,
+                        tool,
+                        request_id,
+                        str(e)[:500],
+                        self.source,
+                    ),
                 )
             if self.alerts is not None:
-                self.alerts.raise_alert("git_failure", f"commit en échec ({tool}, requête {request_id})", dedupe=False)
+                self.alerts.raise_alert(
+                    "git_failure", f"commit en échec ({self.source}, {tool}, requête {request_id})", dedupe=False
+                )
             return None, "écriture faite mais commit git en échec (réessai automatique au prochain cycle)"
 
     def retry_pending(self) -> int:
@@ -199,7 +219,7 @@ class GitWriter:
         if not self.enabled or self.db is None:
             return 0
         done = 0
-        for row in self.db.fetchall("SELECT * FROM git_pending ORDER BY id"):
+        for row in self.db.fetchall("SELECT * FROM git_pending WHERE source = ? ORDER BY id", (self.source,)):
             path = Path(os.path.realpath(self.work_tree)) / row["path"]
             try:
                 if path.exists():

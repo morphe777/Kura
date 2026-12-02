@@ -54,6 +54,39 @@ class VaultConfig(BaseModel):
     rescan_seconds: int = Field(default=60, ge=5)
 
 
+# Noms de source : minuscules, chiffres, - et _ (2 à 32 caractères). « vault » = vault principal.
+_SOURCE_NAME = r"^[a-z][a-z0-9_-]{1,31}$"
+_SENSITIVITIES = ("technical", "security-sensitive", "personal", "finance", "health")
+
+
+class SourceConfig(BaseModel):
+    """Source annexe (dossier de la machine monté dans le conteneur), adressée ``nom:chemin``.
+
+    Lecture seule par défaut. En écriture, un dépôt git dédié (``git_dir``) est exigé : chaque
+    écriture est commitée, comme pour le vault. ``default_sensitivity`` (lecture seule
+    uniquement) classe les notes sans ``sensitivity`` — sinon elles restent invisibles."""
+
+    name: str = Field(pattern=_SOURCE_NAME)
+    path: Path
+    description: str = Field(default="", max_length=200)
+    writable: bool = False
+    git_dir: Path | None = None
+    inbox_dir: str = "0. Inbox-Agents"
+    exclude: list[str] = Field(default_factory=list)
+    default_sensitivity: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> SourceConfig:
+        if self.name == "vault":
+            raise ValueError("source : le nom « vault » est réservé au vault principal")
+        if self.default_sensitivity is not None:
+            if self.default_sensitivity not in _SENSITIVITIES:
+                raise ValueError(f"source {self.name} : default_sensitivity inconnue")
+            if self.writable:
+                raise ValueError(f"source {self.name} : default_sensitivity réservé aux sources en lecture seule")
+        return self
+
+
 class GitConfig(BaseModel):
     enabled: bool = True
     git_dir: Path = Path("/git")
@@ -191,7 +224,23 @@ class Settings(BaseSettings):
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     admin: AdminConfig = Field(default_factory=AdminConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
+    sources: list[SourceConfig] = Field(default_factory=list)
     config_file: Path | None = None
+
+    @model_validator(mode="after")
+    def _check_sources(self) -> Settings:
+        names = [s.name for s in self.sources]
+        if len(names) != len(set(names)):
+            raise ValueError("sources : noms en double")
+        gits = [Path(self.git.git_dir)]
+        for src in self.sources:
+            if src.writable and self.git.enabled:
+                if src.git_dir is None:
+                    raise ValueError(f"source {src.name} : writable = true exige git_dir")
+                if Path(src.git_dir) in gits:
+                    raise ValueError(f"source {src.name} : git_dir déjà utilisé")
+                gits.append(Path(src.git_dir))
+        return self
 
     @classmethod
     def settings_customise_sources(
@@ -208,10 +257,12 @@ class Settings(BaseSettings):
             sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_path))
         return tuple(sources)
 
-    def effective_excludes(self, extra: list[str] | None = None) -> tuple[str, ...]:
-        """Exclusions intégrées + configurées (+ ajoutées par l'admin), sans doublon."""
+    def effective_excludes(self, extra: list[str] | None = None, source: str | None = None) -> tuple[str, ...]:
+        """Exclusions intégrées + configurées (+ ajoutées par l'admin), sans doublon.
+        Avec ``source`` : celles de la source annexe en plus."""
         out: list[str] = []
-        for p in (*BUILTIN_EXCLUDES, *self.vault.exclude, *(extra or [])):
+        own = next((s.exclude for s in self.sources if s.name == source), [])
+        for p in (*BUILTIN_EXCLUDES, *self.vault.exclude, *own, *(extra or [])):
             if p and p not in out:
                 out.append(p)
         return tuple(out)

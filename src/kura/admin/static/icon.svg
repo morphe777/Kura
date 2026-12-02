@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Kura</title>
+  <rect width="64" height="64" rx="14" fill="#c2581f"/>
+  <!-- faîtage -->
+  <rect x="21" y="9" width="22" height="3.5" rx="1.2" fill="#3b1c0d"/>
+  <!-- toit épais, avant-toits relevés -->
+  <path d="M7 24.5 Q10 24 13 21 L20 12.5 L44 12.5 L51 21 Q54 24 57 24.5 Z" fill="#3b1c0d"/>
+  <!-- murs blancs -->
+  <rect x="14" y="24.5" width="36" height="31" fill="#fbf6f1"/>
+  <!-- soubassement namako : treillis en losanges -->
+  <rect x="14" y="41" width="36" height="14.5" fill="#3b1c0d"/>
+  <path d="M14.00 50.00L19.50 55.50M14.00 46.50L19.50 41.00M14.00 43.00L26.50 55.50M14.00 53.50L26.50 41.00M19.00 41.00L33.50 55.50M19.00 55.50L33.50 41.00M26.00 41.00L40.50 55.50M26.00 55.50L40.50 41.00M33.00 41.00L47.50 55.50M33.00 55.50L47.50 41.00M40.00 41.00L50.00 51.00M40.00 55.50L50.00 45.50M47.00 41.00L50.00 44.00M47.00 55.50L50.00 52.50" stroke="#fbf6f1" stroke-width="1.4" fill="none"/>
+  <!-- porte -->
+  <rect x="26.5" y="31" width="11" height="24.5" fill="#c2581f" stroke="#3b1c0d" stroke-width="2"/>
+  <!-- lucarne -->
+  <rect x="29" y="16.5" width="6" height="4.5" fill="#fbf6f1"/>
+</svg>

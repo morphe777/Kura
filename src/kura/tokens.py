@@ -12,7 +12,7 @@ from typing import Any
 
 from kura import auth
 from kura.db import Database
-from kura.paths import InvalidPath, validate_rel
+from kura.paths import PRIMARY_SOURCE, SOURCE_NAME_RE, InvalidPath, split_source, validate_rel
 from kura.policy import SENSITIVITIES
 from kura.util import iso, new_id, parse_iso
 
@@ -43,6 +43,7 @@ class TokenSpec:
     bytes_per_hour: int | None = None
     breaker_notes: int | None = None
     breaker_window_min: int | None = None
+    sources: list[str] = field(default_factory=lambda: [PRIMARY_SOURCE])
 
     def validate(self) -> None:
         if not NAME_RE.match(self.name or ""):
@@ -54,7 +55,14 @@ class TokenSpec:
         bad = [s for s in self.sensitivities if s not in SENSITIVITIES]
         if bad:
             raise TokenError(f"sensibilité inconnue : {', '.join(bad)}")
+        if not self.sources or not all(isinstance(x, str) and SOURCE_NAME_RE.match(x) for x in self.sources):
+            raise TokenError("au moins une source, noms valides")
+        self.sources = sorted(set(self.sources))
         for g in [*self.path_allow, *self.path_deny]:
+            try:
+                split_source(g)
+            except InvalidPath as e:
+                raise TokenError(f"glob invalide (préfixe de source) : {g!r}") from e
             if len(g) > 512 or "\x00" in g or "\\" in g or ".." in g.split("/"):
                 raise TokenError(f"glob invalide : {g!r}")
             core = g.replace("**", "x").replace("*", "x").replace("?", "x").rstrip("/")
@@ -107,6 +115,7 @@ class TokenStore:
             "bytes_per_hour": spec.bytes_per_hour,
             "breaker_notes": spec.breaker_notes,
             "breaker_window_min": spec.breaker_window_min,
+            "sources": json.dumps(sorted(set(spec.sources))),
         }
 
     def create(self, spec: TokenSpec) -> tuple[str, str]:
@@ -120,10 +129,10 @@ class TokenStore:
                 "INSERT INTO tokens (id, name, agent, llm, description, token_hash, token_prefix, sensitivities, "
                 "path_allow, path_deny, projects_allow, can_read, can_write, can_create, allowed_cidrs, "
                 "rate_per_min, rate_per_day, bytes_per_hour, breaker_notes, breaker_window_min, created_at, "
-                "expires_at) VALUES (:id, :name, :agent, :llm, :description, :token_hash, :token_prefix, "
+                "expires_at, sources) VALUES (:id, :name, :agent, :llm, :description, :token_hash, :token_prefix, "
                 ":sensitivities, :path_allow, :path_deny, :projects_allow, :can_read, :can_write, :can_create, "
                 ":allowed_cidrs, :rate_per_min, :rate_per_day, :bytes_per_hour, :breaker_notes, "
-                ":breaker_window_min, :created_at, :expires_at)",
+                ":breaker_window_min, :created_at, :expires_at, :sources)",
                 p,
             )
         except sqlite3.IntegrityError as e:
@@ -140,7 +149,7 @@ class TokenStore:
                 "projects_allow=:projects_allow, can_read=:can_read, can_write=:can_write, can_create=:can_create, "
                 "allowed_cidrs=:allowed_cidrs, expires_at=:expires_at, rate_per_min=:rate_per_min, "
                 "rate_per_day=:rate_per_day, bytes_per_hour=:bytes_per_hour, breaker_notes=:breaker_notes, "
-                "breaker_window_min=:breaker_window_min WHERE id=:id AND status <> 'revoked'",
+                "breaker_window_min=:breaker_window_min, sources=:sources WHERE id=:id AND status <> 'revoked'",
                 p,
             )
         except sqlite3.IntegrityError as e:
@@ -222,4 +231,5 @@ class TokenStore:
             bytes_per_hour=row["bytes_per_hour"],
             breaker_notes=row["breaker_notes"],
             breaker_window_min=row["breaker_window_min"],
+            sources=jl(row.get("sources")) or [PRIMARY_SOURCE],
         )

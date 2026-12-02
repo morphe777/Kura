@@ -90,6 +90,35 @@ def check_vault(settings: Settings) -> list[Finding]:
     return out
 
 
+def check_sources(settings: Settings) -> list[Finding]:
+    out: list[Finding] = []
+    for src in settings.sources:
+        root = Path(src.path)
+        tag = f"source {src.name}"
+        if not root.is_dir():
+            out.append(Finding(FAIL, tag, f"{root} introuvable (montage manquant ?)"))
+            continue
+        mode = "read-write" if src.writable else "read-only"
+        out.append(Finding(OK, tag, f"{root} lisible ({mode})"))
+        if src.writable and not os.access(root, os.W_OK):
+            out.append(Finding(FAIL, tag, "writable = true mais dossier non inscriptible"))
+        if not src.writable and os.access(root, os.W_OK):
+            out.append(Finding(WARN, tag, "lecture seule côté Kura : monter le dossier en :ro dans le compose"))
+        if src.writable and settings.git.enabled and src.git_dir is not None:
+            gw = GitWriter(
+                settings.git,
+                src.path,
+                settings.storage.data_dir / f"git-{src.name}.lock",
+                None,
+                None,
+                source=src.name,
+                git_dir=src.git_dir,
+            )
+            ok, detail = gw.check()
+            out.append(Finding(OK if ok else FAIL, tag, f"git {src.git_dir} : {detail}"))
+    return out
+
+
 def check_storage(settings: Settings) -> list[Finding]:
     out: list[Finding] = []
     data = Path(settings.storage.data_dir)
@@ -176,7 +205,7 @@ def check_git(settings: Settings) -> list[Finding]:
 
 def run_checks(settings: Settings) -> list[Finding]:
     out: list[Finding] = []
-    for fn in (check_config, check_tls, check_vault, check_storage, check_git):
+    for fn in (check_config, check_tls, check_vault, check_sources, check_storage, check_git):
         try:
             out += fn(settings)
         except Exception as e:  # un contrôle cassé ne masque pas les autres

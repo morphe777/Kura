@@ -13,3 +13,19 @@ document.addEventListener("click", function (ev) {
 document.addEventListener("keydown", function (ev) {
   if (ev.key === "Escape") { var m = document.getElementById("modal"); if (m) m.innerHTML = ""; }
 });
+// Bascule de thème : auto → clair → sombre. Choix mémorisé dans un cookie non sensible
+// (lu côté serveur pour poser data-theme dès le rendu, donc sans flash).
+var THEMES = { auto: ["◐", "automatique"], light: ["☀", "clair"], dark: ["☾", "sombre"] };
+var NEXT = { auto: "light", light: "dark", dark: "auto" };
+document.addEventListener("click", function (ev) {
+  var btn = ev.target.closest("[data-theme-toggle]");
+  if (!btn) return;
+  var next = NEXT[btn.getAttribute("data-theme-current")] || "auto";
+  var root = document.documentElement;
+  if (next === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", next);
+  document.cookie = "kura_theme=" + next + "; Path=/admin; Max-Age=31536000; SameSite=Strict; Secure";
+  btn.setAttribute("data-theme-current", next);
+  btn.textContent = THEMES[next][0];
+  btn.title = "Thème : " + THEMES[next][1] + " (cliquer pour changer)";
+  btn.setAttribute("aria-label", "Thème : " + THEMES[next][1]);
+});

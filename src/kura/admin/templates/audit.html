@@ -1,25 +1,32 @@
 {% extends "base.html" %}{% block title %}Audit{% endblock %}
 {% block content %}
-<h1>Journal d'audit</h1>
-<form method="get" class="row card">
-<label>Depuis <input type="date" name="since" value="{{ f.since }}"></label>
-<label>Jusqu'au <input type="date" name="until" value="{{ f.until }}"></label>
-<label>Jeton <select name="token"><option value="">(tous)</option>{% for t in tokens %}<option value="{{ t.id }}" {% if t.id == f.token %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
-<label>Type <select name="kind"><option value="">(tous)</option>{% for k in ('mcp','admin','security') %}<option {% if k == f.kind %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
-<label>Outil / action <input name="tool" value="{{ f.tool }}" size="14"></label>
-<label>Statut <input name="status" value="{{ f.status }}" size="10"></label>
-<label>Chemin contient <input name="path" value="{{ f.path }}"></label>
-<button>Filtrer</button> <a href="/admin/audit/export.csv?{{ qs }}">Export CSV</a>
+{% from "_macros.html" import status, pager %}
+<div class="page-head">
+  <div><h1>Journal d'audit</h1><p class="meta">Append-only. Arguments sans contenu de note.</p></div>
+  <div class="btn-row"><a class="button secondary" href="/admin/audit/export.csv?{{ qs }}">Export CSV</a></div>
+</div>
+<form method="get" class="card filters">
+<label class="field">Depuis<input type="date" name="since" value="{{ f.since }}"></label>
+<label class="field">Jusqu'au<input type="date" name="until" value="{{ f.until }}"></label>
+<label class="field">Jeton<select name="token"><option value="">(tous)</option>{% for t in tokens %}<option value="{{ t.id }}" {% if t.id == f.token %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
+<label class="field">Type<select name="kind"><option value="">(tous)</option>{% for k in ('mcp','admin','security') %}<option {% if k == f.kind %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+<label class="field">Outil / action<input name="tool" value="{{ f.tool }}" placeholder="read_note"></label>
+<label class="field">Statut<select name="status"><option value="">(tous)</option>{% for st in ('ok','not_found','forbidden','invalid_path','invalid_argument','rate_limited','conflict','internal','failed','locked') %}<option {% if st == f.status %}selected{% endif %}>{{ st }}</option>{% endfor %}{% if f.status and f.status not in ('ok','not_found','forbidden','invalid_path','invalid_argument','rate_limited','conflict','internal','failed','locked') %}<option selected>{{ f.status }}</option>{% endif %}</select></label>
+<label class="field">Chemin contient<input name="path" value="{{ f.path }}"></label>
+<div class="btn-row"><button>Filtrer</button><a class="button secondary" href="/admin/audit">Réinitialiser</a></div>
 </form>
-<div class="scroll"><table><thead><tr><th>#</th><th>Date (UTC)</th><th>Type</th><th>Jeton</th><th>IP (vue par le conteneur)</th><th>Outil / action</th><th>Statut</th><th>Notes</th><th>Octets</th><th>ms</th><th>Commit</th></tr></thead><tbody>
+<section class="card flush">
+<div class="scroll"><table><thead><tr><th scope="col" class="num">#</th><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Jeton</th>{% if trust_source_ip %}<th scope="col">IP</th>{% endif %}<th scope="col">Outil / action</th><th scope="col">Statut</th><th scope="col">Notes</th><th scope="col" class="num">Octets</th><th scope="col" class="num">Durée</th><th scope="col">Commit</th></tr></thead><tbody>
 {% for r in rows %}
-<tr><td><a href="/admin/audit/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.ts }}</td><td>{{ r.kind }}</td><td>{{ r.token_name or "—" }}</td><td>{{ r.ip or "—" }}</td>
-<td>{{ r.tool_or_action }}</td><td><span class="tag st-{{ r.status }}">{{ r.status }}</span></td>
-<td class="path">{% for n in (r.notes_json|fromjson)[:3] %}{{ n }}<br>{% endfor %}</td><td>{{ r.bytes_out }}</td><td>{{ r.duration_ms }}</td>
+{% set notes = r.notes_json|fromjson or [] %}
+<tr><td class="num"><a href="/admin/audit/{{ r.id }}">{{ r.id }}</a></td><td><a class="row-link" href="/admin/audit/{{ r.id }}">{{ r.ts|dt }}</a></td>
+<td><span class="tag {{ TONES.get(r.kind, '') }}">{{ r.kind }}</span></td><td>{{ r.token_name or "—" }}</td>{% if trust_source_ip %}<td>{{ r.ip or "—" }}</td>{% endif %}
+<td><code>{{ r.tool_or_action }}</code></td><td>{{ status(r.status) }}</td>
+<td class="path trunc" title="{{ notes|join('\n') }}">{% if notes %}{{ notes[0] }}{% if notes|length > 1 %} <span class="meta">+{{ notes|length - 1 }}</span>{% endif %}{% endif %}</td>
+<td class="num" title="{{ r.bytes_out }} octets">{{ r.bytes_out|bytes }}</td><td class="num">{{ r.duration_ms }} ms</td>
 <td>{% if r.commit_sha %}<a href="/admin/commit/{{ r.commit_sha }}"><code>{{ r.commit_sha[:8] }}</code></a>{% endif %}</td></tr>
-{% else %}<tr><td colspan="11" class="muted">Aucune entrée.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="11"><div class="empty-state"><strong>Aucune entrée pour ces filtres</strong><a href="/admin/audit">Réinitialiser</a></div></td></tr>{% endfor %}
 </tbody></table></div>
-<p>{{ total }} entrée(s) — page {{ page }} / {{ pages }}
-{% if page > 1 %}<a href="?{{ qs }}&page={{ page - 1 }}">précédente</a>{% endif %}
-{% if page < pages %}<a href="?{{ qs }}&page={{ page + 1 }}">suivante</a>{% endif %}</p>
+{{ pager(total, page, pages, "?" ~ qs ~ "&page=") }}
+</section>
 {% endblock %}

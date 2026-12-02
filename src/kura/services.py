@@ -21,11 +21,11 @@ from kura.config import Settings
 from kura.db import Database
 from kura.gitwriter import GitWriter
 from kura.indexer import Indexer
-from kura.paths import InvalidPath, dir_excluded, validate_rel
+from kura.paths import PRIMARY_SOURCE, InvalidPath, dir_excluded, validate_rel
 from kura.ratelimit import RateLimiter
 from kura.tokens import TokenStore
 from kura.util import parse_iso, utcnow
-from kura.vault import Vault
+from kura.vault import Sources, Vault
 
 # Clés éditables depuis l'admin (écran Paramètres).
 EDITABLE_SETTINGS = (
@@ -59,8 +59,8 @@ class Runtime:
     def get(self, key: str, default: Any) -> Any:
         return self._over.get(key, default)
 
-    def excludes(self) -> tuple[str, ...]:
-        return self.settings.effective_excludes(list(self.get("extra_excludes", [])))
+    def excludes(self, source: str | None = None) -> tuple[str, ...]:
+        return self.settings.effective_excludes(list(self.get("extra_excludes", [])), source)
 
     def inbox_dir(self) -> str:
         return str(self.get("inbox_dir", self.settings.vault.inbox_dir))
@@ -130,14 +130,19 @@ class Services:
     runtime: Runtime
     alerts: Alerts
     audit: Audit
-    vault: Vault
+    vault: Sources
     indexer: Indexer
-    git: GitWriter
+    git: GitWriter  # dépôt du vault principal
     tokens: TokenStore
     limiter: RateLimiter
     breaker: CircuitBreaker
+    gits: dict[str, GitWriter] = field(default_factory=dict)  # tous les dépôts, par source
     started_at: float = field(default_factory=time.time)
     http_limiter: RateLimiter = field(default_factory=RateLimiter)
+
+    def git_for(self, path: str) -> GitWriter:
+        """Dépôt git de la source d'un chemin canonique (le principal par défaut)."""
+        return self.gits.get(self.vault.of(path).name, self.git)
 
     def warm_counters(self) -> None:
         """Reconstruit débit / quotas / coupe-circuit depuis l'audit (redémarrage)."""
@@ -170,14 +175,39 @@ def build_services(settings: Settings) -> Services:
     runtime = Runtime(settings, db)
     alerts = Alerts(db)
     audit = Audit(db)
-    vault = Vault(
+    primary = Vault(
         settings.vault.path,
         excludes=runtime.excludes,
         inbox_dir=runtime.inbox_dir,
         guide_file=settings.vault.guide_file,
     )
-    indexer = Indexer(db, vault, alerts)
+    vaults = [primary]
     git = GitWriter(settings.git, settings.vault.path, settings.storage.data_dir / "git.lock", db, alerts)
+    gits = {PRIMARY_SOURCE: git}
+    for src in settings.sources:
+        vaults.append(
+            Vault(
+                src.path,
+                excludes=lambda name=src.name: runtime.excludes(name),
+                inbox_dir=lambda d=src.inbox_dir: d,
+                name=src.name,
+                writable=src.writable,
+                default_sensitivity=src.default_sensitivity,
+                description=src.description,
+            )
+        )
+        if src.writable:
+            gits[src.name] = GitWriter(
+                settings.git,
+                src.path,
+                settings.storage.data_dir / f"git-{src.name}.lock",
+                db,
+                alerts,
+                source=src.name,
+                git_dir=src.git_dir,
+            )
+    vault = Sources(vaults)
+    indexer = Indexer(db, vault, alerts)
     return Services(
         settings=settings,
         db=db,
@@ -187,6 +217,7 @@ def build_services(settings: Settings) -> Services:
         vault=vault,
         indexer=indexer,
         git=git,
+        gits=gits,
         tokens=TokenStore(db),
         limiter=RateLimiter(),
         breaker=CircuitBreaker(snippet_weight=settings.limits.search_snippet_weight),

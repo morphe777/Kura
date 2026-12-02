@@ -79,6 +79,17 @@ cp deploy/config.example.toml ~/kura/config/config.toml && chmod 600 ~/kura/conf
 
 La config ne contient **aucun secret**. Le mot de passe admin, le TOTP et les jetons vivent dans la base (volume `kura-data`).
 
+### Sources annexes (optionnel)
+
+En plus du vault, Kura peut servir d'autres dossiers du Mac (« sources »). Pour chacune :
+
+1. déclarer un bloc `[[sources]]` dans `config.toml` (modèle commenté à la fin de `config.example.toml`) ;
+2. ajouter le montage dans la stack (bloc commenté dans `compose.yaml`) : `target: /sources/<nom>`, avec `read_only: true` pour une source en lecture seule ;
+3. pour une source **en écriture** : créer son dépôt git dédié (même procédure que `KURA_GIT_DIR`, §1) et le monter sur le `git_dir` déclaré (ex. `/git-sources/lab`) ;
+4. redémarrer la stack, lancer `docker exec -it kura-mcp kura check` (ligne `source <nom>`), puis cocher la source dans les jetons concernés (admin › Jetons) : **une source non cochée est invisible**.
+
+Les agents l'adressent `nom:chemin` (ex. `docs:guides/install.md`) ; `whoami` liste leurs sources. Une note sans `sensitivity` reste invisible, sauf `default_sensitivity` sur une source en lecture seule.
+
 ## 4. Test T-FS — BLOQUANT
 
 À faire **avant toute mise en service**. Le pas à pas est dans **`tests/tfs/README.md`** : un coffre Obsidian de test dans iCloud, le script `tfs-host.sh` dans le Terminal du Mac, la stack Portainer `kura-tfs` (`tests/tfs/compose.yaml`).

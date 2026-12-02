@@ -9,6 +9,10 @@ Deux familles d'erreurs :
 - :class:`PathNotFound` (code ``not_found``) : refus qui dépend du disque (absent, symlink,
   casse différente, type de fichier inattendu). Indiscernable d'une note invisible.
 
+Sources : le vault principal (source ``vault``) garde des chemins nus (``Projets/x.md``) ; une
+source annexe préfixe son nom (``docs:guides/x.md``). Le premier composant d'un chemin ne peut
+donc contenir ``:`` que pour désigner une source (cf. :func:`split_source`).
+
 Normalisation : NFC des deux côtés (APFS conserve souvent des noms NFD). Le chemin canonique
 d'une note est le NFC des noms **réels** des entrées de répertoire ; la correspondance de casse est
 exacte, même sur un système de fichiers insensible à la casse (sinon ``finance/x.md`` pourrait
@@ -32,6 +36,10 @@ _PCT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _DRIVE = re.compile(r"^[A-Za-z]:")
 # Caractères de formatage bidirectionnels / séparateurs de ligne Unicode : refusés.
 _FORBIDDEN_FORMAT = frozenset("  ‪‫‬‭‮⁦⁧⁨⁩‎‏﻿")
+
+
+PRIMARY_SOURCE = "vault"
+SOURCE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
 class PathError(Exception):
@@ -93,6 +101,45 @@ def validate_rel(path: object, *, allow_empty: bool = False) -> str:
         if part in ("", ".", ".."):
             raise InvalidPath("composant de chemin invalide")
     return p
+
+
+# --- sources -----------------------------------------------------------------------------
+
+
+def split_source(path: object) -> tuple[str, str]:
+    """``docs:a/b.md`` → (``docs``, ``a/b.md``) ; ``a/b.md`` → (``vault``, ``a/b.md``).
+
+    Le reste n'est PAS validé ici (il peut être vide : racine de la source). ``vault:x`` est
+    accepté et équivaut à ``x``. Un ``:`` dans le premier composant hors préfixe de source
+    valide est refusé (ambigu)."""
+    if not isinstance(path, str):
+        raise InvalidPath("chemin non textuel")
+    first = path.split("/", 1)[0]
+    if ":" not in first:
+        return PRIMARY_SOURCE, path
+    name, rest = path.split(":", 1)
+    if not SOURCE_NAME_RE.match(name):
+        raise InvalidPath("préfixe de source invalide")
+    return name, rest
+
+
+def join_source(source: str, rel: str) -> str:
+    """Chemin canonique : nu pour le vault principal, ``source:rel`` sinon."""
+    return rel if source == PRIMARY_SOURCE else f"{source}:{rel}"
+
+
+def source_patterns(source: str, patterns: Iterable[str]) -> tuple[str, ...]:
+    """Globs qui visent ``source``, préfixe retiré (un glob sans préfixe vise le vault principal).
+    Un glob au préfixe invalide est ignoré (il ne vise aucune source)."""
+    out = []
+    for pat in patterns:
+        try:
+            src, rest = split_source(pat.strip())
+        except InvalidPath:
+            continue
+        if src == source:
+            out.append(rest if rest else "**")
+    return tuple(out)
 
 
 # --- globs -------------------------------------------------------------------------------

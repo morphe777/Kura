@@ -22,16 +22,16 @@ LABEL org.opencontainers.image.title="kura" \
       org.opencontainers.image.description="Kura — passerelle MCP sécurisée vers un vault Obsidian" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}"
-# Paquets runtime : git, tini, ca-certificates. Rien d'autre.
+# Paquets runtime : git, tini, ca-certificates, tzdata (fuseaux horaires, cf. E47). Rien d'autre.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git tini ca-certificates \
+ && apt-get install -y --no-install-recommends git tini ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
  # Limité au conteneur : les fichiers montés de l'hôte n'appartiennent pas à l'uid 10001.
  && git config --system safe.directory '*' \
  && groupadd --system --gid 10001 kura \
  && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /data --shell /usr/sbin/nologin kura \
  # /data appartient à 10001 : le volume nommé kura-data hérite de ces droits au premier montage.
- && mkdir -p /data /vault /git /config /backups \
+ && mkdir -p /data /vault /git /config /backups /sources /git-sources \
  && chown 10001:10001 /data /backups \
  && chmod 0700 /data
 COPY --from=build /app/.venv /app/.venv

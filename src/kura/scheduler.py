@@ -71,12 +71,16 @@ class Scheduler:
             self._tasks.append(asyncio.create_task(self._loop(name, iv, fn), name=f"kura-{name}"))
 
     def _sweep(self) -> None:
-        try:
-            self.svc.git.sweep()
-        except Exception as e:
-            self.svc.git.last_error = str(e)
-            self.svc.alerts.raise_alert("git_failure", "balayage horaire en échec")
-            raise
+        failed: list[str] = []
+        for name, g in self.svc.gits.items():
+            try:
+                g.sweep()
+            except Exception as e:
+                g.last_error = str(e)
+                failed.append(name)
+        if failed:
+            self.svc.alerts.raise_alert("git_failure", f"balayage horaire en échec ({', '.join(failed)})")
+            raise RuntimeError("git sweep")
 
     async def stop(self) -> None:
         for t in self._tasks:

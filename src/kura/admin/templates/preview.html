@@ -1,26 +1,32 @@
 {% extends "base.html" %}{% block title %}Aperçu de visibilité{% endblock %}
 {% block content %}
-<h1>Aperçu de visibilité — « {{ token.name }} »</h1>
-<p>Calculé avec le même moteur de politique que le serveur : <strong id="visible-count">{{ total }}</strong> notes visibles, <strong id="writable-count">{{ writable_count }}</strong> inscriptibles.</p>
+{% from "_macros.html" import pager %}
+<div class="page-head"><div><a class="back" href="/admin/tokens">← Jetons</a>
+<h1>Visibilité de « {{ token.name }} »</h1><p class="meta">Calculé avec le même moteur de politique que le serveur.</p></div></div>
+<section class="kpis">
+<div class="kpi"><div class="kpi-label">Notes visibles</div><div class="kpi-value" id="visible-count">{{ total }}</div></div>
+<div class="kpi"><div class="kpi-label">Inscriptibles</div><div class="kpi-value" id="writable-count">{{ writable_count }}</div></div>
+</section>
 <section class="card">
 <h2>Tester un chemin</h2>
 <form method="get" class="row">
-<input name="test_path" value="{{ test_path }}" placeholder="2. Perso/Santé/Bilan.md" size="50">
-<button>Tester</button>
+<label class="field grow">Chemin à tester<input name="test_path" class="mono" value="{{ test_path }}" placeholder="2. Perso/Santé/Bilan.md ou docs:guides/x.md"></label>
+<button class="secondary">Tester</button>
 </form>
 {% if explain %}
-<p class="decision {{ 'ok' if explain.visible else 'no' }}"><code>{{ explain.path }}</code> : {{ explain.reason }}{% if explain.visible %} — {{ "inscriptible" if explain.writable else explain.write_reason }}{% endif %}</p>
+<p class="banner {{ 'ok' if explain.visible else 'err' }}" role="status"><code>{{ explain.path }}</code> : {{ explain.reason }}{% if explain.visible %} — {% if explain.writable %}<span class="tag warn">inscriptible</span>{% else %}<span class="meta">{{ explain.write_reason }}</span>{% endif %}{% endif %}</p>
 {% endif %}
 </section>
-<form method="get" class="row card">
-<label>Dossier <select name="folder"><option value="">(tous)</option>{% for f in folders %}<option value="{{ f }}" {% if f == folder %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
-<label>Sensibilité <select name="sensitivity"><option value="">(toutes)</option>{% for sv in SENSITIVITIES %}<option {% if sv == sens %}selected{% endif %}>{{ sv }}</option>{% endfor %}</select></label>
-<button>Filtrer</button>
+<form method="get" class="card filters">
+<label class="field">Dossier<select name="folder"><option value="">(tous)</option>{% for f in folders %}<option value="{{ f }}" {% if f == folder %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+<label class="field">Sensibilité<select name="sensitivity"><option value="">(toutes)</option>{% for sv in SENSITIVITIES %}<option {% if sv == sens %}selected{% endif %}>{{ sv }}</option>{% endfor %}</select></label>
+<div class="btn-row"><button class="secondary">Filtrer</button></div>
 </form>
-<table id="preview"><thead><tr><th>Chemin</th><th>Sensibilité</th><th>Inscriptible</th></tr></thead><tbody>
-{% for p in items %}<tr><td class="path">{{ p }}</td><td>{{ meta[p] }}</td><td>{{ "oui" if p in writable else "non" }}</td></tr>{% endfor %}
-</tbody></table>
-<p>{{ filtered }} résultat(s) — page {{ page }} / {{ pages }}
-{% if page > 1 %}<a href="?folder={{ folder|urlencode }}&sensitivity={{ sens|urlencode }}&page={{ page - 1 }}">précédente</a>{% endif %}
-{% if page < pages %}<a href="?folder={{ folder|urlencode }}&sensitivity={{ sens|urlencode }}&page={{ page + 1 }}">suivante</a>{% endif %}</p>
+<section class="card flush">
+<div class="scroll"><table id="preview"><thead><tr><th scope="col">Chemin</th><th scope="col">Sensibilité</th><th scope="col">Inscriptible</th></tr></thead><tbody>
+{% for p in items %}<tr><td class="path">{{ p }}</td><td><span class="tag">{{ meta[p] }}</span></td><td>{% if p in writable %}<span class="tag warn">oui</span>{% else %}<span class="muted">non</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="3"><div class="empty-state"><strong>Aucune note visible pour ces filtres</strong></div></td></tr>{% endfor %}
+</tbody></table></div>
+{{ pager(filtered, page, pages, "?folder=" ~ (folder|urlencode) ~ "&sensitivity=" ~ (sens|urlencode) ~ "&page=") }}
+</section>
 {% endblock %}

@@ -125,7 +125,7 @@ def test_vault_guide_missing_and_atomic_new_file(env, monkeypatch):
     def boom(*a, **k):
         raise OSError("disque plein")
 
-    monkeypatch.setattr(svc.vault, "atomic_write", boom)
+    monkeypatch.setattr(svc.vault.primary, "atomic_write", boom)
     with pytest.raises(OSError):
         svc.vault.create_exclusive(env.vault, "reserve.md", b"x")
     assert not (env.vault / "reserve.md").exists()

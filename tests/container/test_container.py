@@ -417,7 +417,8 @@ def test_compose_file_is_valid(tmp_path):
     env_vars = svc.get("environment") or {}
     if isinstance(env_vars, list):
         env_vars = dict(x.split("=", 1) for x in env_vars)
-    assert env_vars == {"KURA_CONFIG": "/config/config.toml"}  # aucun secret dans l'environnement
+    # aucun secret dans l'environnement : la config et le fuseau horaire (E47)
+    assert env_vars == {"KURA_CONFIG": "/config/config.toml", "TZ": "Europe/Paris"}
     # deux portes, publiées sur les IP fournies (obligatoires, jamais toutes les interfaces)
     pub = {}
     for p in svc["ports"]:
@@ -458,7 +459,7 @@ def test_rescan_without_watcher_and_trust_source_ip_false(stack):
     # trust_source_ip=false : les CIDR (192.0.2.0/24) ne sont pas appliqués, et l'admin l'affiche
     err, me = _call(stack, tok, "whoami")
     assert not err
-    r = c.get("/admin/")
+    r = c.get("/admin/settings")  # bandeau sur la page Administration (E42)
     assert r.status_code == 200 and "trust_source_ip = false" in r.text and "désactivés" in r.text
     # modification externe d'une note du vault monté → visible en recherche ≤ rescan_seconds + 5 s
     note = stack["vault"] / stack["files"]["n03"]  # note jamais écrite par le conteneur

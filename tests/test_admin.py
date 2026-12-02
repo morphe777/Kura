@@ -126,11 +126,11 @@ async def test_totp_flow(env):
         csrf = await page_csrf(c, "/admin/settings")
         r = await c.post("/admin/settings/totp/start", data={"csrf_token": csrf})
         assert r.status_code == 200 and "<svg" in r.text
-        secret = re.search(r"Clé manuelle : <code>([A-Z2-7]+)</code>", r.text).group(1)
+        secret = re.search(r'id="totp-secret">([A-Z2-7]+)<', r.text).group(1)
         r = await c.post("/admin/settings/totp/confirm", data={"csrf_token": csrf, "code": "000000"})
         assert r.status_code == 400
         r = await c.post("/admin/settings/totp/start", data={"csrf_token": csrf})
-        secret = re.search(r"Clé manuelle : <code>([A-Z2-7]+)</code>", r.text).group(1)
+        secret = re.search(r'id="totp-secret">([A-Z2-7]+)<', r.text).group(1)
         r = await c.post("/admin/settings/totp/confirm", data={"csrf_token": csrf, "code": pyotp.TOTP(secret).now()})
         assert r.status_code == 303 and sec(app).totp_enabled()
         await c.aclose()
@@ -141,11 +141,13 @@ async def test_totp_flow(env):
             r = await c2.get("/admin/")  # session « totp » ≠ session complète
             assert r.status_code == 303
             r = await c2.get("/admin/totp")
+            # champ reconnu par les gestionnaires de mots de passe (StrongBox…)
+            assert 'id="totp" name="totp"' in r.text and 'autocomplete="one-time-code"' in r.text
             tcsrf = csrf_of(r.text)
-            r = await c2.post("/admin/totp", data={"csrf_token": tcsrf, "code": "123456"})
+            r = await c2.post("/admin/totp", data={"csrf_token": tcsrf, "totp": "123456"})
             assert "Code invalide" in r.text
             code = pyotp.TOTP(secret).now()
-            r = await c2.post("/admin/totp", data={"csrf_token": tcsrf, "code": code})
+            r = await c2.post("/admin/totp", data={"csrf_token": tcsrf, "totp": code})
             assert r.status_code == 303 and r.headers["location"] == "/admin/"
             assert (await c2.get("/admin/")).status_code == 200
         # rejeu du même code refusé
@@ -338,7 +340,7 @@ async def test_preview_equals_server_policy(env):
             if "suivante" not in r.text:
                 break
             page += 1
-        total = int(re.search(r'<strong id="visible-count">(\d+)</strong>', r.text).group(1))
+        total = int(re.search(r'id="visible-count">(\d+)<', r.text).group(1))
         import html as h
 
         preview = {h.unescape(p) for p in preview_paths}
@@ -656,3 +658,49 @@ async def test_browser_form_post_sends_real_origin(env):
                 "/admin/login", data={"csrf_token": csrf_of(r.text), "password": PASSWORD}, headers={"Origin": "null"}
             )
             assert r.status_code == 403
+
+
+async def test_dashboard_kpis_theme_and_icons(env):
+    async with running_app(make_settings(env)) as app:
+        _tid, tok = make_token(app)
+        async with mcp_client(app, tok) as m:
+            await call(m, "read_note", path=env.files["genki"])
+            await call(m, "read_note", path=env.files["genki"])
+            await call(m, "search_notes", query="genki")
+        c = await logged_in(app)
+        for period in ("24h", "7d", "n_importe_quoi"):
+            r = await c.get("/admin/", params={"p": period})
+            assert r.status_code == 200
+            assert 'class="kpi-value">3<' in r.text  # 3 requêtes MCP
+            assert "agent@test" in r.text and "read_note" in r.text and env.files["genki"] in r.text
+            assert 'class="bar-ok"' in r.text and "<title>" in r.text
+            assert "style=" not in r.text  # CSP : aucun style inline
+        # bandeau trust_source_ip : plus en haut de chaque page, seulement sur « Administration »
+        assert 'class="banner warn">Contrôles IP' not in r.text
+        r = await c.get("/admin/settings")
+        assert "<h1>Administration</h1>" in r.text and 'class="banner warn">Contrôles IP' in r.text
+        # thème : auto par défaut, sinon posé côté serveur (pas de flash)
+        assert "data-theme=" not in r.text.split(">", 2)[1] and 'data-theme-current="auto"' in r.text
+        c.cookies.set("kura_theme", "dark")
+        r = await c.get("/admin/settings")
+        assert '<html lang="fr" data-theme="dark">' in r.text and 'data-theme-current="dark"' in r.text
+        c.cookies.set("kura_theme", "<script>")
+        r = await c.get("/admin/settings")
+        assert '<html lang="fr">' in r.text
+        for icon in ("icon.svg", "favicon.ico", "apple-touch-icon.png"):
+            r = await c.get(f"/admin/static/{icon}")
+            assert r.status_code == 200 and int(r.headers["content-length"]) > 500, icon
+        await c.aclose()
+
+
+def test_kpi_helpers():
+    from kura.admin import kpi
+
+    assert kpi.human_bytes(10) == "10 o" and kpi.human_bytes(2048) == "2,0 Ko"
+    assert kpi.human_bytes(5 * 1024**3) == "5,0 Go"
+    assert kpi._delta(5, 0) is None
+    assert kpi._delta(15, 10) == {"pct": 50, "sign": "up"} and kpi._delta(10, 10)["sign"] == "flat"
+    assert kpi._delta(5, 10)["sign"] == "down"
+    assert kpi._percentile([], 0.95) == 0 and kpi._percentile([3, 1, 2], 0.5) == 2
+    assert kpi._nice_max(0) == 4 and kpi._nice_max(7) == 10 and kpi._nice_max(12345) == 20000
+    assert kpi.period_of("7d").key == "7d" and kpi.period_of(None).key == "24h"

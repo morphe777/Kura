@@ -1,6 +1,9 @@
 """I/O du vault : lecture, etag, écriture atomique, création exclusive, parcours.
 
-Seul module (avec :mod:`kura.paths`) qui touche aux fichiers du vault. Tous les chemins venant
+Seul module (avec :mod:`kura.paths`) qui touche aux fichiers du vault et des sources annexes.
+Une :class:`Vault` par source ; les chemins qu'elle expose sont CANONIQUES (``docs:x.md`` pour
+une source annexe, nu pour le vault principal). :class:`Sources` les regroupe derrière la même
+interface et aiguille chaque chemin vers sa source. Tous les chemins venant
 d'un agent passent par :func:`kura.paths.resolve_note` ; les ouvertures se font ensuite avec
 ``O_NOFOLLOW`` (le dernier composant ne peut pas être devenu un symlink entre-temps).
 """
@@ -9,16 +12,19 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import stat
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from kura import frontmatter as fm
 from kura import paths
 from kura.policy import NoteFacts
+
+log = logging.getLogger("kura.vault")
 
 MAX_FILE_BYTES = 10_000_000  # au-delà : jamais lu (note considérée invalide)
 TMP_SUFFIX = ".kura.tmp"
@@ -82,7 +88,15 @@ class Vault:
         excludes: Callable[[], tuple[str, ...]],
         inbox_dir: Callable[[], str],
         guide_file: str = "_Agents.md",
+        name: str = paths.PRIMARY_SOURCE,
+        writable: bool = True,
+        default_sensitivity: str | None = None,
+        description: str = "",
     ) -> None:
+        self.name = name
+        self.writable = writable
+        self.default_sensitivity = default_sensitivity
+        self.description = description
         self.root = Path(root)
         self._excludes = excludes
         self._inbox_dir = inbox_dir
@@ -109,9 +123,41 @@ class Vault:
                 lk = self._locks[rel] = threading.Lock()
             return lk
 
+    # -- chemins -----------------------------------------------------------------------
+    def canon(self, rel: str) -> str:
+        return paths.join_source(self.name, rel)
+
+    def local(self, path: object) -> str:
+        """Chemin canonique → chemin dans la source (refus si autre source)."""
+        source, rel = paths.split_source(path)
+        if source != self.name:
+            raise paths.PathNotFound("autre source")
+        return rel
+
     # -- lecture ------------------------------------------------------------------------
     def resolve(self, path: object) -> tuple[str, Path]:
-        return paths.resolve_note(self.root, path, self.excludes())
+        rel, disk = paths.resolve_note(self.root, self.local(path), self.excludes())
+        return self.canon(rel), disk
+
+    def disk_of(self, path: str) -> Path:
+        """Fichier d'une note déjà indexée (canonique), exclusions comprises."""
+        rel = self.local(path)
+        if paths.excluded_reason(rel, self.excludes()):
+            raise paths.PathNotFound("exclu")
+        return paths.safe_resolve(self.root, rel, expect="file")
+
+    def _classify(self, parsed: fm.ParsedNote) -> fm.ParsedNote:
+        """Source en lecture seule avec ``default_sensitivity`` : une note sans front matter ou
+        sans ``sensitivity`` prend cette valeur (jamais écrite : la source n'est pas modifiable).
+        Un front matter invalide reste invalide (deny by default)."""
+        if self.default_sensitivity is None or self.writable:
+            return parsed
+        if not parsed.has_frontmatter:
+            return fm.ParsedNote(True, {"sensitivity": self.default_sensitivity}, None, "", "", parsed.body)
+        if parsed.ok and parsed.frontmatter is not None and "sensitivity" not in parsed.frontmatter:
+            data = dict(parsed.frontmatter) | {"sensitivity": self.default_sensitivity}
+            return fm.ParsedNote(True, data, None, parsed.fm_block, parsed.fm_yaml, parsed.body)
+        return parsed
 
     def read_disk(self, rel: str, disk: Path) -> NoteFile:
         fd = os.open(disk, os.O_RDONLY | _O_NOFOLLOW | _O_CLOEXEC)
@@ -137,6 +183,8 @@ class Vault:
         finally:
             os.close(fd)
         text, parsed = parse_raw(raw)
+        if text is not None:
+            parsed = self._classify(parsed)
         return NoteFile(rel, disk, raw, etag_of(raw), text, parsed, st.st_mtime_ns, len(raw))
 
     def read(self, path: object) -> NoteFile:
@@ -205,7 +253,7 @@ class Vault:
         return target
 
     def ensure_inbox(self) -> tuple[str, Path]:
-        """Dossier d'Inbox des agents (créé s'il manque). Renvoie (chemin NFC, chemin disque)."""
+        """Dossier d'Inbox des agents (créé s'il manque). Renvoie (chemin canonique, chemin disque)."""
         rel = paths.validate_rel(self.inbox_dir())
         if paths.dir_excluded(rel, self.excludes()):
             raise paths.InvalidPath("dossier Inbox exclu")
@@ -220,11 +268,12 @@ class Vault:
                 if os.path.lexists(target):
                     raise
                 os.mkdir(target, 0o755)
-        return rel, paths.safe_resolve(self.root, rel, expect="dir")
+        return self.canon(rel), paths.safe_resolve(self.root, rel, expect="dir")
 
     # -- parcours -----------------------------------------------------------------------
     def walk(self, placeholders: list[str] | None = None) -> Iterator[tuple[str, Path, os.stat_result]]:
-        """Toutes les notes candidates (.md hors exclusions, sans symlink), chemins NFC."""
+        """Toutes les notes candidates (.md hors exclusions, sans symlink), chemins canoniques NFC.
+        Une entrée de premier niveau contenant « : » est ignorée (réservé au préfixe de source)."""
         excludes = self.excludes()
         root = self.root_real
         seen: set[str] = set()
@@ -235,15 +284,17 @@ class Vault:
             for d in dirnames:
                 rd = f"{rel_dir}/{paths.nfc(d)}" if rel_dir else paths.nfc(d)
                 full = Path(dirpath) / d
-                if os.path.islink(full) or paths.dir_excluded(rd, excludes):
+                if os.path.islink(full) or paths.dir_excluded(rd, excludes) or (not rel_dir and ":" in d):
                     continue
                 keep.append(d)
             dirnames[:] = sorted(keep)
             for f in sorted(filenames):
                 rel = f"{rel_dir}/{paths.nfc(f)}" if rel_dir else paths.nfc(f)
+                if not rel_dir and ":" in f:
+                    continue
                 if f.lower().endswith(".icloud"):
                     if placeholders is not None and not paths.dir_excluded(rel_dir, excludes):
-                        placeholders.append(rel)
+                        placeholders.append(self.canon(rel))
                     continue
                 if paths.excluded_reason(rel, excludes):
                     continue
@@ -257,4 +308,90 @@ class Vault:
                 if rel in seen:  # deux noms NFC identiques (NFC + NFD) : ambigu, ignoré
                     continue
                 seen.add(rel)
-                yield rel, full, st
+                yield self.canon(rel), full, st
+
+
+class Sources:
+    """Toutes les sources (vault principal en premier), avec l'interface de :class:`Vault` :
+    chaque chemin canonique est aiguillé vers sa source. Source inconnue → ``not_found``."""
+
+    def __init__(self, vaults: Iterable[Vault]) -> None:
+        self.by_name: dict[str, Vault] = {}
+        for v in vaults:
+            self.by_name[v.name] = v
+        self.primary = self.by_name[paths.PRIMARY_SOURCE]
+
+    # Compatibilité : racine, exclusions, guide et Inbox par défaut = vault principal.
+    @property
+    def root(self) -> Path:
+        return self.primary.root
+
+    @property
+    def root_real(self) -> Path:
+        return self.primary.root_real
+
+    @property
+    def guide_file(self) -> str:
+        return self.primary.guide_file
+
+    def excludes(self) -> tuple[str, ...]:
+        return self.primary.excludes()
+
+    def inbox_dir(self) -> str:
+        return self.primary.inbox_dir()
+
+    def all(self) -> list[Vault]:
+        return list(self.by_name.values())
+
+    def get(self, name: str) -> Vault | None:
+        return self.by_name.get(name)
+
+    def of(self, path: object) -> Vault:
+        source, _ = paths.split_source(path)
+        v = self.by_name.get(source)
+        if v is None:
+            raise paths.PathNotFound("source inconnue")
+        return v
+
+    def lock(self, rel: str) -> threading.Lock:
+        return self.of(rel).lock(rel)
+
+    def resolve(self, path: object) -> tuple[str, Path]:
+        return self.of(path).resolve(path)
+
+    def disk_of(self, path: str) -> Path:
+        return self.of(path).disk_of(path)
+
+    def read_disk(self, rel: str, disk: Path) -> NoteFile:
+        return self.of(rel).read_disk(rel, disk)
+
+    def read(self, path: object) -> NoteFile:
+        return self.of(path).read(path)
+
+    def read_guide(self) -> NoteFile | None:
+        return self.primary.read_guide()
+
+    def is_writable(self, path: object) -> bool:
+        try:
+            return self.of(path).writable
+        except paths.PathError:
+            return False
+
+    def atomic_write(self, disk: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
+        self.primary.atomic_write(disk, data, before_replace=before_replace)
+
+    def create_exclusive(self, directory: Path, filename: str, data: bytes) -> Path:
+        return self.primary.create_exclusive(directory, filename, data)
+
+    def ensure_inbox(self, source: str = paths.PRIMARY_SOURCE) -> tuple[str, Path]:
+        v = self.by_name.get(source)
+        if v is None:
+            raise paths.PathNotFound("source inconnue")
+        return v.ensure_inbox()
+
+    def walk(self, placeholders: list[str] | None = None) -> Iterator[tuple[str, Path, os.stat_result]]:
+        for v in self.by_name.values():
+            if not v.root.is_dir():
+                log.warning("source_missing", extra={"source": v.name})
+                continue
+            yield from v.walk(placeholders)
