@@ -77,7 +77,7 @@ async def test_login_cookie_flags_and_headers(env):
             r = await c.get("/admin/")
             assert r.status_code == 200 and "Tableau de bord" in r.text
             h = r.headers
-            assert h["x-frame-options"] == "DENY" and h["referrer-policy"] == "no-referrer"
+            assert h["x-frame-options"] == "DENY" and h["referrer-policy"] == "same-origin"
             assert "default-src 'self'" in h["content-security-policy"] and "unsafe" not in h["content-security-policy"]
             assert "max-age" in h["strict-transport-security"] and h["cache-control"] == "no-store"
             assert "<script>" not in r.text  # aucun script inline
@@ -634,3 +634,25 @@ def test_server_config_validation():
     with pytest.raises(ValidationError):
         ServerConfig(tls_cert="/x.pem")
     assert ServerConfig().tls_cert is None
+
+
+async def test_browser_form_post_sends_real_origin(env):
+    """Régression : avec Referrer-Policy no-referrer, un navigateur envoie « Origin: null » sur un POST de
+    formulaire (Fetch, « serializing a request origin ») → tout login refusé. same-origin garde la vraie origine."""
+    async with running_app(make_settings(env)) as app:
+        sec(app).set_password(PASSWORD)
+        async with http(app) as c:
+            r = await c.get("/admin/login")
+            assert r.headers["referrer-policy"] not in ("no-referrer", "")
+            r = await c.post(
+                "/admin/login",
+                data={"csrf_token": csrf_of(r.text), "password": PASSWORD},
+                headers={"Origin": ADMIN_BASE},
+            )
+            assert r.status_code == 303
+        async with http(app) as c:  # Origin: null reste refusée
+            r = await c.get("/admin/login")
+            r = await c.post(
+                "/admin/login", data={"csrf_token": csrf_of(r.text), "password": PASSWORD}, headers={"Origin": "null"}
+            )
+            assert r.status_code == 403

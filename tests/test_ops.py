@@ -277,7 +277,10 @@ backup_dir = "{env.backups}"
             if cert.exists():
                 try:
                     ctx = ssl.create_default_context(cafile=str(cert))
-                    ok = httpx.get(f"https://127.0.0.1:{adm_p}/healthz", verify=ctx).status_code == 200
+                    ok = all(
+                        httpx.get(f"https://127.0.0.1:{p}/healthz", verify=ctx).status_code == 200
+                        for p in (adm_p, mcp_p)
+                    )
                     if ok:
                         break
                 except (httpx.HTTPError, ssl.SSLError):
