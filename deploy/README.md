@@ -102,7 +102,7 @@ L'image arm64 est publiée sur Docker Hub, dans le dépôt public **`morphe777/k
 2. *Environment variables* : reprendre `deploy/stack.env.example`.
    - Ce sont des chemins, pas des secrets.
    - `KURA_VAULT_PATH` contient des espaces : la valeur se saisit telle quelle, sans guillemets.
-   - Un chemin manquant fait échouer le déploiement.
+   - Toutes les variables doivent être renseignées.
 3. *Deploy the stack*.
 4. Mot de passe admin (≥ 14 caractères) : Portainer › *Containers › kura-mcp › Console*, *Command* `/bin/sh`, puis :
    ```sh
