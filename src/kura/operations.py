@@ -77,6 +77,12 @@ def _str_arg(name: str, value: object, *, max_len: int, required: bool = True, s
     return value
 
 
+def _heading_text(h: str) -> str:
+    """« ## Titre », « ##Titre » ou « Titre » → « Titre » (« ## » seul → vide)."""
+    h = h.strip()
+    return h[2:].strip() if h.startswith("##") and not h.startswith("###") else h
+
+
 def _fts_query(query: str) -> str:
     """Requête utilisateur → termes FTS5 entre guillemets (aucun opérateur interprété)."""
     terms = [t for t in re.split(r"\s+", query) if t]
@@ -455,7 +461,9 @@ class Operations:
         self, p: Principal, path: object, heading: object, content: object, expected_etag: object, request_id: str
     ) -> OpResult:
         h = _str_arg("heading", heading, max_len=500, single_line=True).strip()
-        h = h[3:].strip() if h.startswith("## ") else h
+        h = _heading_text(h)
+        if not h:
+            raise OpError("invalid_argument", "heading vide.")
         c = _str_arg("content", content, max_len=MAX_INPUT_CHARS, required=False)
 
         def mutate(nf: NoteFile) -> str:
@@ -476,7 +484,7 @@ class Operations:
         h = None
         if heading is not None:
             h = _str_arg("heading", heading, max_len=500, single_line=True).strip()
-            h = h[3:].strip() if h.startswith("## ") else h
+            h = _heading_text(h)
             if not h:
                 raise OpError("invalid_argument", "heading vide.")
 

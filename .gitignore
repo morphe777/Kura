@@ -16,3 +16,4 @@ htmlcov/
 /kura-specs.zip
 /mcp-specs/
 .env
+.coverage.json

@@ -134,6 +134,7 @@ Démonter `/mnt/kb` sur ava-gui et **retirer l'accès SMB de `agents-share`**. S
 |---|---|
 | Révoquer un jeton sans l'UI | `docker exec kura-mcp kura token revoke <nom>` (aussi `list`, `suspend`, `reactivate`) |
 | Réinitialiser le TOTP | `docker exec -it kura-mcp kura admin reset-totp` |
+| Lever un verrouillage de connexion admin | `docker exec kura-mcp kura admin unlock` |
 | Reconstruire l'index | `docker exec kura-mcp kura index rebuild` |
 | Vérifier l'installation | `docker exec kura-mcp kura check` |
 | Sauvegarde immédiate | `docker exec kura-mcp kura backup` (planifiée chaque jour à `[backup] time`, heure UTC du conteneur) |

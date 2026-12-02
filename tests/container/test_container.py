@@ -67,8 +67,16 @@ def stack(tmp_path_factory):
     ident = pyrage.x25519.Identity.generate()
     (root / "age.txt").write_text(str(ident) + "\n")
     (cfg / "config.toml").write_text(f"""
+[vault]
+rescan_seconds = 5
+[git]
+sweep_minutes = 1
 [server]
 public_hostnames = ["kura.test", "127.0.0.1"]
+trust_source_ip = false
+# TEST-NET : n'inclut PAS l'adresse vue par le conteneur ; ignoré puisque trust_source_ip = false
+agent_allowed_cidrs = ["192.0.2.0/24"]
+admin_allowed_cidrs = ["192.0.2.0/24"]
 [backup]
 age_recipients = ["{ident.to_public()}"]
 """)
@@ -196,20 +204,22 @@ def test_tls_and_transport(stack):
             h.get(f"https://127.0.0.1:{stack['port']}/healthz")
 
 
-def _login_and_token(stack) -> str:
-    exec_(stack, "kura", "admin", "set-password", "--stdin", input_text=PASSWORD + "\n")
+def _login_and_token(stack, name: str = "ctr@test") -> str:
     c = stack["client"]
-    r = c.get("/admin/login")
-    csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
-    r = c.post("/admin/login", data={"csrf_token": csrf, "password": PASSWORD})
-    assert r.status_code == 303, r.text
+    if not stack.get("logged_in"):
+        exec_(stack, "kura", "admin", "set-password", "--stdin", input_text=PASSWORD + "\n")
+        r = c.get("/admin/login")
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
+        r = c.post("/admin/login", data={"csrf_token": csrf, "password": PASSWORD})
+        assert r.status_code == 303, r.text
+        stack["logged_in"] = True
     r = c.get("/admin/tokens/new")
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
     r = c.post(
         "/admin/tokens/new",
         data={
             "csrf_token": csrf,
-            "name": "ctr@test",
+            "name": name,
             "agent": "ctr",
             "sensitivities": ["technical"],
             "can_read": "on",
@@ -245,9 +255,9 @@ def _call(stack, token: str, tool: str, **args):
 
 
 def test_end_to_end_read_write_git_backup_check(stack):
-    tok = _login_and_token(stack)
+    tok = _login_and_token(stack, name="e2e@test")
     err, me = _call(stack, tok, "whoami")
-    assert not err and me["token"] == "ctr@test"
+    assert not err and me["token"] == "e2e@test"
     err, hits = _call(stack, tok, "search_notes", query="zorglubine")
     assert hits["count"] == 0  # santé invisible
     path = stack["files"]["genki"]
@@ -262,7 +272,7 @@ def test_end_to_end_read_write_git_backup_check(stack):
     log = subprocess.run(
         ["git", f"--git-dir={stack['git']}", "log", "-1", "--format=%an|%B"], capture_output=True, text=True, check=True
     ).stdout
-    assert log.startswith("ctr@test|") and "KB-Tool: append_to_note" in log
+    assert log.startswith("e2e@test|") and "KB-Tool: append_to_note" in log
     # aucun fichier temporaire laissé dans le vault
     assert not list(stack["vault"].rglob("*.kura.tmp"))
     # kura check, kura backup dans le conteneur
@@ -282,8 +292,8 @@ def test_end_to_end_read_write_git_backup_check(stack):
     out = run_restore(day, stack["root"] / "restored", stack["identity"])
     assert (out["data"] / "kura.db").exists() and (out["git"] / "HEAD").exists()
     # CLI de secours dans le conteneur
-    assert "ctr@test" in exec_(stack, "kura", "token", "list").stdout
-    exec_(stack, "kura", "token", "suspend", "ctr@test")
+    assert "e2e@test" in exec_(stack, "kura", "token", "list").stdout
+    exec_(stack, "kura", "token", "suspend", "e2e@test")
     r = stack["client"].post("/mcp", json={}, headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 401
     # logs JSON sans jeton ni contenu
@@ -373,6 +383,14 @@ def test_compose_file_is_valid(tmp_path):
     r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=env, check=False)
     assert r.returncode == 0, r.stderr
     assert "198.51.100.8" in r.stdout and "read_only: true" in r.stdout and "no-new-privileges:true" in r.stdout
+    import yaml
+
+    svc = yaml.safe_load(r.stdout)["services"]["kura"]
+    env_vars = svc.get("environment") or {}
+    if isinstance(env_vars, list):
+        env_vars = dict(x.split("=", 1) for x in env_vars)
+    assert env_vars == {"KURA_CONFIG": "/config/config.toml"}  # aucun secret dans l'environnement
+    assert svc["cap_drop"] == ["ALL"]
 
 
 def test_healthcheck_becomes_healthy(stack):
@@ -383,3 +401,73 @@ def test_healthcheck_becomes_healthy(stack):
             break
         time.sleep(1)
     assert status == "healthy", docker("inspect", "--format", "{{json .State.Health}}", stack["name"]).stdout
+
+
+def test_rescan_without_watcher_and_trust_source_ip_false(stack):
+    c = stack["client"]
+    tok = stack.get("token") or _login_and_token_cached(stack)
+    # trust_source_ip=false : les CIDR (192.0.2.0/24) ne sont pas appliqués, et l'admin l'affiche
+    err, me = _call(stack, tok, "whoami")
+    assert not err
+    r = c.get("/admin/")
+    assert r.status_code == 200 and "trust_source_ip = false" in r.text and "désactivés" in r.text
+    # modification externe d'une note du vault monté → visible en recherche ≤ rescan_seconds + 5 s
+    note = stack["vault"] / stack["files"]["n03"]  # note jamais écrite par le conteneur
+    note.write_text(note.read_text() + "\nMot témoin : ornithorynque.\n")
+    start = time.monotonic()
+    found = False
+    while time.monotonic() - start < 5 + 5:
+        err, hits = _call(stack, tok, "search_notes", query="ornithorynque")
+        if hits["count"] == 1:
+            found = True
+            break
+        time.sleep(0.5)
+    assert found, "modification non visible en ≤ rescan_seconds + 5 s"
+
+
+def test_git_sweep_in_container(stack):
+    tok = stack.get("token") or _login_and_token_cached(stack)
+    # écriture d'agent (commitée immédiatement) puis changement « humain » sur une autre note
+    path = stack["files"]["n01"]
+    err, note = _call(stack, tok, "read_note", path=path)
+    err, w = _call(
+        stack, tok, "append_to_note", path=path, content="Ajout agent avant balayage.", expected_etag=note["etag"]
+    )
+    assert not err and w["commit"]
+    human = stack["vault"] / stack["files"]["n02"]
+    human.write_text(human.read_text() + "\nÉdition humaine.\n")
+
+    def log():
+        return subprocess.run(
+            ["git", f"--git-dir={stack['git']}", "log", "--format=%H|%an", f"{w['commit']}..HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+
+    deadline = time.monotonic() + 90
+    sweep = None
+    while time.monotonic() < deadline:
+        for line in log():
+            sha, author = line.split("|", 1)
+            if author == "mehdi":
+                sweep = sha
+                break
+        if sweep:
+            break
+        time.sleep(2)
+    assert sweep, log()
+    files = subprocess.run(
+        ["git", f"--git-dir={stack['git']}", "show", "--name-only", "--format=", sweep],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")
+    assert stack["files"]["n02"] in files
+    assert path not in files  # le changement d'agent déjà commité n'est pas recommité
+
+
+def _login_and_token_cached(stack) -> str:
+    if "token" not in stack:
+        stack["token"] = _login_and_token(stack)
+    return stack["token"]

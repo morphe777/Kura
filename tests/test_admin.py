@@ -544,4 +544,8 @@ def test_cli_set_password_and_reset_totp(env, monkeypatch, capsys):
     db.execute("UPDATE admin SET totp_enabled=1, totp_secret='ABC'")
     assert cli.main(["admin", "reset-totp"]) == 0
     assert db.scalar("SELECT totp_enabled FROM admin WHERE id=1") == 0
-    assert {r[0] for r in db.fetchall("SELECT tool_or_action FROM audit_log")} >= {"password_set_cli", "totp_reset_cli"}
+    db.execute("INSERT INTO login_attempts (ip, ts, success) VALUES ('?', '2026-01-01T00:00:00.000Z', 0)")
+    assert cli.main(["admin", "unlock"]) == 0
+    assert db.scalar("SELECT COUNT(*) FROM login_attempts") == 0
+    actions = {r[0] for r in db.fetchall("SELECT tool_or_action FROM audit_log")}
+    assert actions >= {"password_set_cli", "totp_reset_cli", "login_unlock_cli"}

@@ -227,6 +227,15 @@ def cmd_selftest_fs(args: argparse.Namespace) -> int:
     return 1 if rep.failed else 0
 
 
+def cmd_admin_unlock(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    db = _db(settings)
+    n = db.execute("DELETE FROM login_attempts").rowcount
+    _audit_cli(settings, "login_unlock_cli", cleared=n)
+    print(f"Verrouillages de connexion levés ({n} tentative(s) effacée(s)).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kura", description="Kura — passerelle MCP du vault Perso")
     p.add_argument("--version", action="version", version=f"kura {__version__}")
@@ -250,6 +259,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_admin_set_password)
     sp = adm.add_parser("reset-totp", help="Désactive le TOTP (secours)")
     sp.set_defaults(func=cmd_admin_reset_totp)
+    sp = adm.add_parser("unlock", help="Lève le verrouillage de la connexion admin (secours)")
+    sp.set_defaults(func=cmd_admin_unlock)
 
     tok = sub.add_parser("token", help="Jetons (secours si l'UI est inaccessible)").add_subparsers(
         dest="token_cmd", required=True
