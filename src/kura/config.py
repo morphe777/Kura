@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -65,12 +65,20 @@ class GitConfig(BaseModel):
 
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"  # noqa: S104 - dans le conteneur ; la restriction LAN = publication Docker + pf
-    port: int = 8443
-    # Port vu par les clients. Derrière un reverse proxy HTTPS : 443 (défaut : port).
+    # Deux portes distinctes : MCP (agents) et administration. /admin n'existe pas sur le port MCP,
+    # /mcp n'existe pas sur le port admin : le filtrage réseau (Docker, pf, RP) se fait par port.
+    port: int = Field(default=8443, ge=1, le=65535)
+    admin_port: int = Field(default=8444, ge=1, le=65535)
+    # Ports vus par les clients. Derrière un reverse proxy HTTPS : 443 (défaut : port réel).
     public_port: int | None = Field(default=None, ge=1, le=65535)
+    admin_public_port: int | None = Field(default=None, ge=1, le=65535)
+    # Noms (et IP) acceptés dans Host/Origin. admin_hostnames vide = mêmes noms que public_hostnames.
     public_hostnames: list[str] = Field(default_factory=lambda: ["kura.lan", "198.51.100.8"])
-    tls_cert: Path = Path("/config/tls/server.pem")
-    tls_key: Path = Path("/config/tls/server-key.pem")
+    admin_hostnames: list[str] = Field(default_factory=list)
+    # Certificat fourni (PKI, mkcert…). Absents = certificat AUTO-SIGNÉ géré par Kura dans
+    # <data_dir>/tls, régénéré automatiquement avant expiration.
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
     trust_source_ip: bool = False
     agent_allowed_cidrs: list[str] = Field(default_factory=lambda: ["198.51.100.0/24"])
     admin_allowed_cidrs: list[str] = Field(default_factory=lambda: ["198.51.100.0/24"])
@@ -78,31 +86,53 @@ class ServerConfig(BaseModel):
 
     _v_agent = field_validator("agent_allowed_cidrs", "admin_allowed_cidrs")(_check_cidrs)
 
-    def _ports(self) -> list[int]:
-        return sorted({self.port, self.public_port or self.port})
+    @model_validator(mode="after")
+    def _check_ports_and_tls(self) -> ServerConfig:
+        if self.port == self.admin_port:
+            raise ValueError("server.port et server.admin_port doivent être différents")
+        if (self.tls_cert is None) != (self.tls_key is None):
+            raise ValueError("tls_cert et tls_key : les deux, ou aucun (certificat auto-signé)")
+        return self
 
-    def allowed_hosts(self) -> list[str]:
-        """Valeurs acceptées pour l'en-tête Host (sans port, et avec port interne ou public)."""
+    def hostnames(self, admin: bool = False) -> list[str]:
+        return (self.admin_hostnames or self.public_hostnames) if admin else self.public_hostnames
+
+    def _ports(self, admin: bool) -> list[int]:
+        real = self.admin_port if admin else self.port
+        public = self.admin_public_port if admin else self.public_port
+        return sorted({real, public or real})
+
+    def allowed_hosts(self, admin: bool = False) -> list[str]:
+        """Valeurs acceptées pour l'en-tête Host (sans port, et avec port réel ou public)."""
         hosts: list[str] = []
-        for h in self.public_hostnames:
+        for h in self.hostnames(admin):
             hh = f"[{h}]" if ":" in h else h
-            hosts += [hh, *(f"{hh}:{p}" for p in self._ports())]
+            hosts += [hh, *(f"{hh}:{p}" for p in self._ports(admin))]
         return hosts
 
-    def allowed_origins(self) -> list[str]:
+    def allowed_origins(self, admin: bool = False) -> list[str]:
         origins: list[str] = []
-        for h in self.public_hostnames:
+        for h in self.hostnames(admin):
             hh = f"[{h}]" if ":" in h else h
-            for p in self._ports():
+            for p in self._ports(admin):
                 origins.append(f"https://{hh}" if p == 443 else f"https://{hh}:{p}")
         return origins
 
-    def public_url(self, path: str = "") -> str:
-        """URL vue par les clients (premier nom public, port public)."""
-        h = self.public_hostnames[0] if self.public_hostnames else "localhost"
+    def public_url(self, path: str = "", admin: bool = False) -> str:
+        """URL vue par les clients (premier nom, port public)."""
+        names = self.hostnames(admin)
+        h = names[0] if names else "localhost"
         hh = f"[{h}]" if ":" in h else h
-        p = self.public_port or self.port
+        p = (self.admin_public_port or self.admin_port) if admin else (self.public_port or self.port)
         return f"https://{hh}{'' if p == 443 else f':{p}'}{path}"
+
+    def self_signed_names(self) -> list[str]:
+        """SAN du certificat auto-signé : tous les noms publics + accès local."""
+        out: list[str] = []
+        for h in [*self.public_hostnames, *self.admin_hostnames, "localhost", "127.0.0.1"]:
+            if h not in out:
+                out.append(h)
+        return out
 
 
 class StorageConfig(BaseModel):

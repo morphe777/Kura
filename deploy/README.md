@@ -24,41 +24,48 @@ Fichiers de ce dossier :
    ```
 3. Créer les dossiers, hors iCloud :
    ```sh
-   mkdir -p ~/kura/config/tls ~/kura/backups && chmod 700 ~/kura ~/kura/config ~/kura/backups
+   mkdir -p ~/kura/config ~/kura/backups && chmod 700 ~/kura ~/kura/backups && chmod 755 ~/kura/config
    ```
 
-## 2. TLS et reverse proxy
+## 2. Ports, TLS et reverse proxy
 
-Kura parle **toujours** HTTPS : jetons et notes ne circulent jamais en clair sur le LAN (menace T9). Deux montages :
+Kura ouvre **deux portes séparées**, toutes deux en HTTPS :
 
-**A. Derrière un reverse proxy HTTPS (ex. Nginx Proxy Manager) — recommandé**
+| Port | Sert | Publication par défaut (compose) |
+|---|---|---|
+| **8443** | `/mcp` (agents) et `/healthz` | `KURA_BIND_IP` (IP LAN du Mac mini) |
+| **8444** | `/admin` et `/healthz` | `KURA_ADMIN_BIND_IP`, par défaut `127.0.0.1` (Mac mini seulement) |
+
+`/admin` n'existe pas sur 8443 et `/mcp` n'existe pas sur 8444 (404). Le filtrage se fait donc **par port** (Docker, `pf`, RP), pas par chemin.
+
+**Certificat : rien à faire.** Sans `tls_cert`/`tls_key` dans la config, Kura génère un certificat **auto-signé** dans le volume `kura-data` (`/data/tls`) :
+- valable 1 an ;
+- vérifié chaque jour, régénéré automatiquement 30 jours avant expiration, ou si `public_hostnames` change ;
+- rechargé **sans redémarrage**.
+
+Les jetons et les notes ne circulent jamais en clair sur le LAN (menace T9).
+
+**Derrière un reverse proxy (ex. Nginx Proxy Manager)**
 
 ```
-agent ──HTTPS (certificat public du RP)──▶ RP ──HTTPS (certificat PKI)──▶ Kura 198.51.100.8:8443
+agents ──HTTPS (cert du RP)──▶ RP ──HTTPS (auto-signé)──▶ 198.51.100.8:8443  (MCP)
+admin  ──HTTPS (cert du RP)──▶ RP ──HTTPS (auto-signé)──▶ 198.51.100.8:8444  (admin, + liste d'accès du RP)
 ```
 
-1. Certificat **pour le tronçon RP → Kura**, émis par ta PKI. Son SAN couvre l'adresse que le RP utilise pour joindre Kura (ex. `198.51.100.8`, ou un nom interne). Le nom public n'a pas besoin d'y figurer.
-   - `config/tls/server.pem` : le certificat **suivi de la chaîne intermédiaire** ;
-   - `config/tls/server-key.pem` : la clé privée PEM, **sans phrase de passe**.
-2. `config.toml`, section `[server]` :
-   - `public_hostnames = ["kura.mondomaine.tld", "198.51.100.8"]` : le nom public **et** l'adresse interne ;
-   - `public_port = 443`.
-3. Proxy host dans le RP :
-   - domaine `kura.mondomaine.tld` ;
-   - schéma **`https`**, hôte `198.51.100.8`, port `8443` ;
-   - certificat SSL du RP et *Force SSL* activés ;
-   - websockets inutiles ;
-   - pas de cache.
-4. Optionnel, pour que le RP **vérifie** le certificat de Kura (avec NPM, onglet *Advanced*) :
-   ```nginx
-   proxy_ssl_verify on;
-   proxy_ssl_trusted_certificate /data/custom_ssl/ma-ca.pem;   # certificat de la CA de ta PKI
-   proxy_ssl_name 198.51.100.8;                                # nom présent dans le SAN
-   ```
-5. Pare-feu `pf` : le port 8443 du Mac mini n'est autorisé **que depuis l'IP du RP**.
-6. URL donnée aux agents : `https://kura.mondomaine.tld/mcp`. Admin : `https://kura.mondomaine.tld/admin/`.
+1. `config.toml`, section `[server]` :
+   - `public_hostnames = ["kura.mondomaine.tld", "198.51.100.8"]` et `public_port = 443` ;
+   - `admin_hostnames = ["kura-admin.mondomaine.tld", "198.51.100.8", "127.0.0.1", "localhost"]` et `admin_public_port = 443`.
+2. Variables de la stack : `KURA_ADMIN_BIND_IP=198.51.100.8`, pour que le RP atteigne 8444.
+3. Deux *proxy hosts* dans le RP, chacun en schéma **`https`**, avec le certificat du RP, *Force SSL*, sans cache ni websockets :
+   - `kura.mondomaine.tld` → `198.51.100.8:8443` ;
+   - `kura-admin.mondomaine.tld` → `198.51.100.8:8444`, avec une **liste d'accès** (IP d'administration et/ou authentification du RP).
+4. Le RP ne vérifie pas le certificat de Kura : c'est le comportement par défaut de NPM, et c'est requis avec un auto-signé.
+5. `pf` : 8443 et 8444 autorisés **seulement depuis l'IP du RP** (voir §7).
+6. URL des agents : `https://kura.mondomaine.tld/mcp`. Admin : `https://kura-admin.mondomaine.tld/admin/`.
 
-**B. Sans reverse proxy** : un certificat de ta PKI (ou mkcert), dont le SAN contient les `public_hostnames` (ex. `kura.lan`, `198.51.100.8`). La CA doit être installée sur chaque client : trust store Linux, et `NODE_EXTRA_CA_CERTS` pour Claude Code.
+**Sans reverse proxy** : agents sur `https://198.51.100.8:8443/mcp`, admin sur `https://127.0.0.1:8444/admin/` depuis le Mac mini. Chaque client doit alors faire confiance au certificat auto-signé de Kura (`docker exec kura-mcp cat /data/tls/server.pem`). À éviter : il change à chaque renouvellement.
+
+**Certificat de votre PKI (optionnel)** : le déposer dans `~/kura/config/tls/` (`server.pem` = certificat + chaîne ; `server-key.pem` = clé sans phrase de passe), puis décommenter `tls_cert`/`tls_key`. Un certificat remplacé sur disque est rechargé automatiquement dans les 24 h.
 
 ## 3. Configuration
 
@@ -67,7 +74,7 @@ cp deploy/config.example.toml ~/kura/config/config.toml && chmod 600 ~/kura/conf
 ```
 
 Éditer au minimum :
-- `public_hostnames`, et les CIDR de vos VLAN ;
+- `public_hostnames` (et `admin_hostnames`/`*_public_port` derrière un RP, cf. §2), et les CIDR de vos VLAN ;
 - `[backup] age_recipients` : clé **publique** `age1…`. Générer la paire **hors du Mac mini** avec `age-keygen -o kura-backup.key` et garder la clé privée dans le gestionnaire de mots de passe. Sans destinataire, aucune sauvegarde n'est écrite et une alerte `backup_failure` est levée.
 
 La config ne contient **aucun secret**. Le mot de passe admin, le TOTP et les jetons vivent dans la base (volume `kura-data`).
@@ -103,14 +110,14 @@ L'image arm64 est publiée sur Docker Hub, dans le dépôt public **`morphe777/k
    kura check
    ```
    `kura check` doit finir sur `OK`. Depuis un terminal sur le Mac, c'est l'équivalent de `docker exec -it kura-mcp kura admin set-password`.
-5. Ouvrir `https://kura.lan:8443/admin/`, se connecter, puis **activer le TOTP** (*Paramètres*).
+5. Ouvrir l'admin, **port 8444** : `https://kura-admin.mondomaine.tld/admin/` derrière le RP, ou `https://127.0.0.1:8444/admin/` depuis le Mac mini. Se connecter, puis **activer le TOTP** (*Paramètres*).
 6. **Mise à jour** : changer la version de l'image dans `compose.yaml` (dépôt Git), puis *Pull and redeploy*.
 
 Ne **pas** créer l'auto-commit launchd prévu sur l'hôte : Kura est le seul écrivain git et fait lui-même le commit horaire.
 
 ## 7. Pare-feu `pf`
 
-Adapter `deploy/pf.kura.conf.example` : 8443 depuis les sous-réseaux homelab seulement, 9001 (agent Portainer) depuis le serveur Portainer seulement.
+Adapter `deploy/pf.kura.conf.example` : 8443 (MCP) et 8444 (admin) depuis l'IP du reverse proxy seulement (ou 8443 depuis les sous-réseaux homelab sans RP), 9001 (agent Portainer) depuis le serveur Portainer seulement.
 
 `trust_source_ip` reste `false` : avec Docker Desktop, l'IP vue par le conteneur n'est pas fiable. La barrière IP, c'est `pf`, et l'admin affiche ce mode.
 

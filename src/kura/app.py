@@ -14,15 +14,18 @@ from starlette.routing import Route
 
 from kura import __version__
 from kura.config import Settings
-from kura.httpsec import BodySizeLimit, McpGate, SecurityHeaders
+from kura.httpsec import BodySizeLimit, McpGate, PortSplit, SecurityHeaders
 from kura.mcp_server import build_mcp
 from kura.scheduler import Scheduler
 from kura.services import Services, build_services
+from kura.tlsmanager import TlsManager
 
 log = logging.getLogger("kura.app")
 
 
-def create_app(settings: Settings, *, services: Services | None = None, background: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings, *, services: Services | None = None, background: bool = True, tls: TlsManager | None = None
+) -> FastAPI:
     """Construit l'application. Une instance MCP par application (``session_manager.run()``
     ne peut être appelé qu'une fois par instance)."""
     svc = services or build_services(settings)
@@ -45,7 +48,7 @@ def create_app(settings: Settings, *, services: Services | None = None, backgrou
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from kura.backup import scheduled_backup
 
-        scheduler = Scheduler(svc, backup=scheduled_backup)
+        scheduler = Scheduler(svc, backup=scheduled_backup, tls=tls)
         async with mcp.session_manager.run():
             await anyio.to_thread.run_sync(svc.indexer.scan)
             svc.warm_counters()
@@ -81,5 +84,6 @@ def create_app(settings: Settings, *, services: Services | None = None, backgrou
 
     mount_admin(app, svc)
     app.add_middleware(BodySizeLimit, max_bytes=server.max_request_bytes)
+    app.add_middleware(PortSplit, mcp_port=server.port, admin_port=server.admin_port)
     app.add_middleware(SecurityHeaders)
     return app

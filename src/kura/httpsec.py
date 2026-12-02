@@ -202,3 +202,35 @@ class BodySizeLimit:
             return msg
 
         await self.app(scope, limited, send)
+
+
+MCP_PATHS = ("/mcp", "/healthz")
+
+
+class PortSplit:
+    """Sépare les portes par PORT D'ÉCOUTE réel (``scope["server"]``, jamais un en-tête) :
+    le port MCP ne sert que ``/mcp`` et ``/healthz`` ; le port admin que ``/admin…`` et ``/healthz``.
+    Tout le reste → 404, sans indiquer que la route existe sur l'autre port."""
+
+    def __init__(self, app: ASGIApp, mcp_port: int, admin_port: int) -> None:
+        self.app = app
+        self.mcp_port = mcp_port
+        self.admin_port = admin_port
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        server = scope.get("server")
+        port = server[1] if server else None
+        path: str = scope.get("path", "")
+        if port == self.mcp_port:
+            allowed = path in MCP_PATHS or path.startswith("/mcp/")
+        elif port == self.admin_port:
+            allowed = path == "/healthz" or path == "/admin" or path.startswith("/admin/")
+        else:
+            allowed = False
+        if not allowed:
+            await send_json(send, 404, {"error": "not_found"})
+            return
+        await self.app(scope, receive, send)

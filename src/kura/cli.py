@@ -20,37 +20,74 @@ def _db(settings) -> Database:  # type: ignore[no-untyped-def]
     return db
 
 
-def cmd_serve(args: argparse.Namespace) -> int:
+def build_servers(settings, app, ctx, cert, key):  # type: ignore[no-untyped-def]
+    """Deux serveurs uvicorn dans le même processus : MCP (avec le lifespan) et admin (sans)."""
+    import contextlib
+
     import uvicorn
 
+    class _Server(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):  # type: ignore[no-untyped-def,override]
+            yield  # signaux gérés une seule fois pour les deux serveurs (voir run_servers)
+
+    servers = []
+    for port, lifespan in ((settings.server.port, "on"), (settings.server.admin_port, "off")):
+        config = uvicorn.Config(
+            app,
+            host=settings.server.host,
+            port=port,
+            ssl_certfile=str(cert),
+            ssl_keyfile=str(key),
+            workers=1,
+            lifespan=lifespan,
+            proxy_headers=False,
+            server_header=False,
+            date_header=True,
+            log_config=None,
+            access_log=True,
+            timeout_graceful_shutdown=10,
+        )
+        config.load()
+        config.ssl = ctx  # contexte partagé, durci et rechargeable à chaud (TlsManager)
+        servers.append(_Server(config))
+    return servers
+
+
+async def run_servers(servers) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+    import signal
+
+    loop = asyncio.get_running_loop()
+
+    def stop() -> None:
+        for s in servers:
+            if s.should_exit:
+                s.force_exit = True
+            s.should_exit = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop)
+    await asyncio.gather(*(s.serve() for s in servers))
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import asyncio
+
     from kura.app import create_app
-    from kura.tlsutil import harden_server_context
+    from kura.tlsmanager import TlsError, TlsManager
 
     settings = load_settings()
     setup_logging()
-    cert, key = settings.server.tls_cert, settings.server.tls_key
-    if not (Path(cert).is_file() and Path(key).is_file()):
-        print(f"TLS obligatoire : certificat ou clé introuvable ({cert}, {key})", file=sys.stderr)
+    tls = TlsManager(settings)
+    try:
+        cert, key = tls.ensure()
+        ctx = tls.context()
+    except TlsError as e:
+        print(f"TLS obligatoire : {e}", file=sys.stderr)
         return 2
-    config = uvicorn.Config(
-        create_app(settings),
-        host=settings.server.host,
-        port=settings.server.port,
-        ssl_certfile=str(cert),
-        ssl_keyfile=str(key),
-        workers=1,
-        proxy_headers=False,
-        server_header=False,
-        date_header=True,
-        log_config=None,
-        access_log=True,
-        timeout_graceful_shutdown=10,
-    )
-    config.load()
-    assert config.ssl is not None
-    harden_server_context(config.ssl)
-    server = uvicorn.Server(config)
-    server.run()
+    servers = build_servers(settings, create_app(settings, tls=tls), ctx, cert, key)
+    asyncio.run(run_servers(servers))
     return 0
 
 

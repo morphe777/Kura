@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 import anyio
 
 from kura.services import Services
+from kura.tlsmanager import TlsManager
 from kura.util import iso, utcnow
 
 log = logging.getLogger("kura.scheduler")
@@ -37,9 +38,12 @@ def purge_housekeeping(svc: Services) -> dict[str, int]:
 
 
 class Scheduler:
-    def __init__(self, svc: Services, backup: Callable[[Services], object] | None = None) -> None:
+    def __init__(
+        self, svc: Services, backup: Callable[[Services], object] | None = None, tls: TlsManager | None = None
+    ) -> None:
         self.svc = svc
         self.backup = backup
+        self.tls = tls
         self._tasks: list[asyncio.Task[None]] = []
 
     async def _loop(self, name: str, interval: Callable[[], float], fn: Callable[[], object]) -> None:
@@ -61,6 +65,8 @@ class Scheduler:
         if s.backup.enabled and self.backup is not None:
             backup = self.backup
             jobs.append(("backup", lambda: seconds_until(s.backup.time), lambda: backup(self.svc)))
+        if self.tls is not None:
+            jobs.append(("tls_renew", lambda: 24 * 3600.0, self.tls.maybe_renew))
         for name, iv, fn in jobs:
             self._tasks.append(asyncio.create_task(self._loop(name, iv, fn), name=f"kura-{name}"))
 

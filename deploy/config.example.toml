@@ -18,16 +18,23 @@ sweep_author = "mehdi <mehdi@kura.local>"
 
 [server]
 host = "0.0.0.0"           # dans le conteneur ; restriction LAN = publication Docker + pf
+# Deux portes séparées : 8443 ne sert que /mcp (agents), 8444 ne sert que /admin.
 port = 8443
-# Noms (et IP) par lesquels on joint Kura. Derrière un reverse proxy : le nom public du RP
-# (ex. "kura.mondomaine.tld") ET l'adresse que le RP utilise pour joindre Kura (ex. "198.51.100.8").
+admin_port = 8444
+# Noms (et IP) acceptés dans Host/Origin pour le port MCP. Derrière un reverse proxy : le nom
+# public du RP (ex. "kura.mondomaine.tld") ET l'adresse que le RP utilise (ex. "198.51.100.8").
 public_hostnames = ["kura.lan", "198.51.100.8"]
-# Port vu par les clients : 443 derrière un reverse proxy HTTPS (sinon, laisser commenté = port).
+# Port vu par les agents : 443 derrière un reverse proxy HTTPS (commenté = port).
 # public_port = 443
-# Certificat du tronçon RP → Kura (ou client → Kura sans RP) : émis par la PKI/CA locale.
-# server.pem = certificat + chaîne intermédiaire ; server-key.pem = clé privée PEM sans phrase de passe.
-tls_cert = "/config/tls/server.pem"
-tls_key = "/config/tls/server-key.pem"
+# Noms acceptés pour le port admin (vide = mêmes que public_hostnames). Ex. derrière le RP :
+# admin_hostnames = ["kura-admin.mondomaine.tld", "198.51.100.8", "127.0.0.1", "localhost"]
+# admin_public_port = 443
+#
+# TLS : par défaut, certificat AUTO-SIGNÉ généré par Kura dans /data/tls (volume interne),
+# valable 1 an, renouvelé automatiquement 30 j avant expiration, rechargé sans redémarrage.
+# Rien à faire. Pour un certificat de votre PKI à la place, décommenter les deux lignes :
+# tls_cert = "/config/tls/server.pem"       # certificat + chaîne intermédiaire
+# tls_key = "/config/tls/server-key.pem"    # clé privée PEM sans phrase de passe
 trust_source_ip = false    # true seulement après test (cf. docs/specs/02)
 agent_allowed_cidrs = ["198.51.100.0/24"]
 admin_allowed_cidrs = ["198.51.100.0/24"]

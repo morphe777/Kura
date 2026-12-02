@@ -21,13 +21,14 @@ import httpx
 import pyrage
 import pytest
 
-from kura.tlsutil import write_self_signed
+from kura.tlsutil import cert_info
 from tests.vaultgen import build_vault, init_git
 
 pytestmark = pytest.mark.container
 IMAGE = os.environ.get("KURA_TEST_IMAGE", "")
 REPO = Path(__file__).resolve().parents[2]
 HOST = "kura.test:8443"
+ADMIN_HOST = "kura.test:8444"
 PASSWORD = "mot de passe de test conteneur"
 
 if not IMAGE or shutil.which("docker") is None:
@@ -62,8 +63,7 @@ def stack(tmp_path_factory):
     vault, git_dir, cfg, backups, selftest = (root / n for n in ("vault", "history.git", "config", "backups", "st"))
     files = build_vault(vault, root / "outside")
     init_git(git_dir, vault)
-    (cfg / "tls").mkdir(parents=True)
-    write_self_signed(cfg / "tls", ["kura.test", "127.0.0.1"], days=7)
+    cfg.mkdir(parents=True)  # pas de tls/ : certificat auto-signé généré par Kura dans /data/tls
     ident = pyrage.x25519.Identity.generate()
     (root / "age.txt").write_text(str(ident) + "\n")
     (cfg / "config.toml").write_text(f"""
@@ -84,9 +84,7 @@ age_recipients = ["{ident.to_public()}"]
     selftest.mkdir()
     for p in (vault, git_dir, backups, selftest):
         open_up(p)
-    for f in (cfg / "tls").iterdir():
-        f.chmod(0o644)  # lisible par l'uid du conteneur (l'hôte Mac garde 600 côté utilisateur)
-    port = free_port()
+    port, admin_port = free_port(), free_port()
     name = f"kura-test-{uuid.uuid4().hex[:8]}"
     docker(
         "run",
@@ -106,6 +104,8 @@ age_recipients = ["{ident.to_public()}"]
         "1.0",
         "-p",
         f"127.0.0.1:{port}:8443",
+        "-p",
+        f"127.0.0.1:{admin_port}:8444",
         "--mount",
         f"type=bind,source={vault},target=/vault",
         "--mount",
@@ -120,22 +120,33 @@ age_recipients = ["{ident.to_public()}"]
         f"type=volume,source={name}-data,target=/data",
         IMAGE,
     )
-    ctx = ssl.create_default_context(cafile=str(cfg / "tls" / "server.pem"))
-    client = httpx.Client(base_url=f"https://127.0.0.1:{port}", verify=ctx, headers={"Host": HOST}, timeout=10)
+    probe = httpx.Client(base_url=f"https://127.0.0.1:{port}", verify=False, headers={"Host": HOST}, timeout=10)  # noqa: S501 - attente du démarrage seulement
+    client = admin = None
     try:
         # KURA_TEST_STARTUP_S : délai de démarrage (image arm64 émulée par qemu : ~90 s au lieu de ~2 s)
         for _ in range(int(float(os.environ.get("KURA_TEST_STARTUP_S", "30")) * 5)):
             try:
-                if client.get("/healthz").status_code == 200:
+                if probe.get("/healthz").status_code == 200:
                     break
             except httpx.HTTPError:
                 pass
             time.sleep(0.2)
         else:
             pytest.fail(docker("logs", name, check=False).stdout + docker("logs", name, check=False).stderr)
+        probe.close()
+        # le certificat auto-signé généré par Kura sert de CA de test : vérification TLS complète ensuite
+        ca = root / "kura-ca.pem"
+        ca.write_text(docker("exec", name, "cat", "/data/tls/server.pem").stdout)
+        ctx = ssl.create_default_context(cafile=str(ca))
+        client = httpx.Client(base_url=f"https://127.0.0.1:{port}", verify=ctx, headers={"Host": HOST}, timeout=10)
+        admin = httpx.Client(
+            base_url=f"https://127.0.0.1:{admin_port}", verify=ctx, headers={"Host": ADMIN_HOST}, timeout=10
+        )
         yield {
             "name": name,
             "client": client,
+            "admin": admin,
+            "ca": ca,
             "root": root,
             "files": files,
             "vault": vault,
@@ -143,11 +154,14 @@ age_recipients = ["{ident.to_public()}"]
             "backups": backups,
             "identity": root / "age.txt",
             "port": port,
+            "admin_port": admin_port,
             "selftest": selftest,
             "cfg": cfg,
         }
     finally:
-        client.close()
+        for h in (probe, client, admin):
+            if h is not None:
+                h.close()
         docker("rm", "-f", name, check=False)
         docker("volume", "rm", "-f", f"{name}-data", check=False)
         # rend à l'utilisateur hôte les fichiers créés par l'uid 10001 (nettoyage du dossier temporaire)
@@ -196,6 +210,17 @@ def test_tls_and_transport(stack):
     assert c.post("/mcp", json={}).status_code == 401
     assert c.post("/mcp", json={}, headers={"Host": "evil.example"}).status_code == 421
     assert c.get("/mcp?token=kura_x").status_code == 400
+    # portes séparées : /admin absent du port MCP, /mcp absent du port admin
+    a = stack["admin"]
+    assert c.get("/admin/login").status_code == 404
+    assert a.get("/admin/login").status_code == 200
+    assert a.post("/mcp", json={}).status_code == 404
+    assert a.get("/admin/login", headers={"Host": HOST}).status_code == 421  # Host du port MCP refusé
+    # certificat auto-signé généré dans le volume interne, clé privée 0600, valable ~1 an
+    info = cert_info(stack["ca"])
+    assert {"kura.test", "127.0.0.1"} <= set(info["san"])
+    mode = exec_(stack, "stat", "-c", "%a %u", "/data/tls/server-key.pem").stdout.split()
+    assert mode == ["600", "10001"]
     # TLS < 1.2 refusé
     old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     old.check_hostname, old.verify_mode = False, ssl.CERT_NONE
@@ -206,7 +231,7 @@ def test_tls_and_transport(stack):
 
 
 def _login_and_token(stack, name: str = "ctr@test") -> str:
-    c = stack["client"]
+    c = stack["admin"]
     if not stack.get("logged_in"):
         exec_(stack, "kura", "admin", "set-password", "--stdin", input_text=PASSWORD + "\n")
         r = c.get("/admin/login")
@@ -391,6 +416,15 @@ def test_compose_file_is_valid(tmp_path):
     if isinstance(env_vars, list):
         env_vars = dict(x.split("=", 1) for x in env_vars)
     assert env_vars == {"KURA_CONFIG": "/config/config.toml"}  # aucun secret dans l'environnement
+    # deux portes, jamais publiées sur toutes les interfaces ; admin sur 127.0.0.1 par défaut
+    pub = {}
+    for p in svc["ports"]:
+        if isinstance(p, str):  # compose v1 : "IP:HÔTE:CONTENEUR"
+            ip, _, target = p.rsplit(":", 2)
+            pub[int(target.split("/")[0])] = ip
+        else:
+            pub[int(p["target"])] = p.get("host_ip")
+    assert pub == {8443: "198.51.100.8", 8444: "127.0.0.1"}
     assert svc["cap_drop"] == ["ALL"]
     assert svc["image"].startswith("morphe777/kura:") and not svc["image"].endswith(":latest")
     # stack de test T-FS
@@ -421,7 +455,7 @@ def test_healthcheck_becomes_healthy(stack):
 
 
 def test_rescan_without_watcher_and_trust_source_ip_false(stack):
-    c = stack["client"]
+    c = stack["admin"]
     tok = stack.get("token") or _login_and_token_cached(stack)
     # trust_source_ip=false : les CIDR (192.0.2.0/24) ne sont pas appliqués, et l'admin l'affiche
     err, me = _call(stack, tok, "whoami")

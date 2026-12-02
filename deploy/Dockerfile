@@ -41,7 +41,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     KURA_CONFIG=/config/config.toml
 USER 10001:10001
 WORKDIR /data
-EXPOSE 8443
+EXPOSE 8443 8444
 # Appel local uniquement ; certificat ignoré pour ce seul appel (127.0.0.1 n'est pas forcément dans le SAN).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["python", "-c", "import ssl,urllib.request as u;c=ssl.create_default_context();c.check_hostname=False;c.verify_mode=ssl.CERT_NONE;u.urlopen('https://127.0.0.1:8443/healthz',context=c,timeout=4).read()"]

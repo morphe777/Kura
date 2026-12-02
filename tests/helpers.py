@@ -15,6 +15,18 @@ from kura.app import create_app
 from kura.tokens import TokenSpec
 
 BASE = "https://kura.test:8443"
+ADMIN_BASE = "https://kura.test:8444"
+
+
+def on_port(app, port: int):
+    """Simule le port d'ÉCOUTE réel (scope["server"]), indépendant de l'URL vue par le client (RP)."""
+
+    async def wrapped(scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            scope = dict(scope, server=("127.0.0.1", port))
+        await app(scope, receive, send)
+
+    return wrapped
 
 
 @contextlib.asynccontextmanager
@@ -25,13 +37,20 @@ async def running_app(settings) -> AsyncIterator[Any]:
 
 
 def http(
-    app, token: str | None = None, *, ip: str = "127.0.0.1", headers: dict | None = None, base: str = BASE
+    app,
+    token: str | None = None,
+    *,
+    ip: str = "127.0.0.1",
+    headers: dict | None = None,
+    base: str = BASE,
+    listen: int | None = None,
 ) -> httpx2.AsyncClient:
     h = dict(headers or {})
     if token:
         h["Authorization"] = f"Bearer {token}"
+    port = listen or httpx2.URL(base).port or 443
     return httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app, client=(ip, 40000)), base_url=base, headers=h, timeout=30
+        transport=httpx2.ASGITransport(app=on_port(app, port), client=(ip, 40000)), base_url=base, headers=h, timeout=30
     )
 
 

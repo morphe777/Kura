@@ -31,6 +31,7 @@ def cert_info(cert_path: Path) -> dict[str, object]:
         names = []
     return {
         "subject": cert.subject.rfc4514_string(),
+        "serial": format(cert.serial_number, "x"),
         "not_after": cert.not_valid_after_utc.isoformat(),
         "expired": cert.not_valid_after_utc < dt.datetime.now(dt.UTC),
         "san": names,

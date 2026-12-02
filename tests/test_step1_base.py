@@ -8,12 +8,11 @@ import time
 
 import httpx
 import pytest
-import uvicorn
 
 from kura.app import create_app
 from kura.config import BUILTIN_EXCLUDES, load_settings
 from kura.db import Database, latest_version
-from kura.tlsutil import cert_info, harden_server_context, write_self_signed
+from kura.tlsutil import cert_info
 
 
 def test_env_overrides_toml(tmp_path, monkeypatch):
@@ -87,41 +86,66 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_healthz_over_tls(tmp_path, monkeypatch):
+def _get(port: int, path: str, cafile) -> httpx.Response:
+    return httpx.get(f"https://127.0.0.1:{port}{path}", verify=ssl.create_default_context(cafile=str(cafile)))
+
+
+def test_serve_two_ports_auto_tls_and_hot_reload(tmp_path, monkeypatch):
+    """Chemin réel de `kura serve` : certificat auto-signé généré dans data/tls, deux portes séparées,
+    TLS >= 1.2, rechargement à chaud du certificat renouvelé sans redémarrage."""
+    import asyncio
+    import datetime as dt
+
+    from kura.cli import build_servers
+    from kura.tlsmanager import TlsManager
+
     monkeypatch.setenv("KURA_CONFIG", str(tmp_path / "absent.toml"))
-    cert, key = write_self_signed(tmp_path / "tls", ["localhost", "127.0.0.1"])
-    assert cert_info(cert)["expired"] is False
-    s = load_settings(storage={"data_dir": tmp_path / "data", "backup_dir": tmp_path / "b"})
-    port = _free_port()
-    config = uvicorn.Config(
-        create_app(s),
-        host="127.0.0.1",
-        port=port,
-        ssl_certfile=str(cert),
-        ssl_keyfile=str(key),
-        log_config=None,
-        lifespan="on",
+    mcp_port, admin_port = _free_port(), _free_port()
+    s = load_settings(
+        storage={"data_dir": tmp_path / "data", "backup_dir": tmp_path / "b"},
+        server={"host": "127.0.0.1", "port": mcp_port, "admin_port": admin_port, "public_hostnames": ["127.0.0.1"]},
     )
-    config.load()
-    harden_server_context(config.ssl)
-    server = uvicorn.Server(config)
-    t = threading.Thread(target=server.run, daemon=True)
+    tls = TlsManager(s)
+    cert, key = tls.ensure()
+    assert cert == tmp_path / "data" / "tls" / "server.pem" and (key.stat().st_mode & 0o077) == 0
+    assert tls.needs_renewal() is None
+    first_serial = cert_info(cert)["serial"]
+    servers = build_servers(s, create_app(s, tls=tls, background=False), tls.context(), cert, key)
+    loop = asyncio.new_event_loop()
+    t = threading.Thread(target=loop.run_until_complete, args=(run_servers_no_signals(servers),), daemon=True)
     t.start()
     try:
-        for _ in range(100):
-            if server.started:
+        for _ in range(200):
+            if all(x.started for x in servers):
                 break
             time.sleep(0.05)
-        r = httpx.get(f"https://127.0.0.1:{port}/healthz", verify=ssl.create_default_context(cafile=str(cert)))
-        assert r.status_code == 200 and r.json() == {"status": "ok"}
+        assert _get(mcp_port, "/healthz", cert).json() == {"status": "ok"}
+        assert _get(admin_port, "/healthz", cert).status_code == 200
+        assert _get(mcp_port, "/admin/login", cert).status_code == 404
+        assert _get(admin_port, "/admin/login", cert).status_code == 200
+        assert _get(admin_port, "/mcp", cert).status_code == 404
         # TLS < 1.2 refusé
         ctx = ssl.create_default_context(cafile=str(cert))
         ctx.maximum_version = ssl.TLSVersion.TLSv1_1
         ctx.minimum_version = ssl.TLSVersion.TLSv1
         with pytest.raises((ssl.SSLError, OSError)):
-            with socket.create_connection(("127.0.0.1", port)) as sock:
+            with socket.create_connection(("127.0.0.1", mcp_port)) as sock:
                 with ctx.wrap_socket(sock, server_hostname="127.0.0.1"):
                     pass
+        # renouvellement : expiration proche simulée → nouveau certificat servi sans redémarrage
+        soon = dt.datetime.now(dt.UTC) + dt.timedelta(days=400)
+        assert tls.needs_renewal(now=soon) == "expiration proche"
+        tls._generate()
+        assert tls.maybe_renew() is True and cert_info(cert)["serial"] != first_serial
+        assert _get(admin_port, "/healthz", cert).status_code == 200  # nouvelle CA = nouveau cert
+        assert tls.maybe_renew() is False  # rien à faire
     finally:
-        server.should_exit = True
-        t.join(timeout=10)
+        for x in servers:
+            x.should_exit = True
+        t.join(timeout=15)
+
+
+async def run_servers_no_signals(servers) -> None:
+    import asyncio
+
+    await asyncio.gather(*(x.serve() for x in servers))

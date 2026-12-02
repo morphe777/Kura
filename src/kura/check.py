@@ -33,8 +33,17 @@ def _mode(p: Path) -> int:
 
 
 def check_tls(settings: Settings) -> list[Finding]:
+    from kura.tlsmanager import RENEW_BEFORE_DAYS, TlsManager
+
     out: list[Finding] = []
-    cert, key = Path(settings.server.tls_cert), Path(settings.server.tls_key)
+    mgr = TlsManager(settings)
+    cert, key = mgr.cert, mgr.key
+    if mgr.auto:
+        if not cert.is_file():
+            return [Finding(OK, "tls", "auto-signé : sera généré au démarrage de kura serve")]
+        reason = mgr.needs_renewal()
+        detail = f"auto-signé ({cert}), renouvelé automatiquement {RENEW_BEFORE_DAYS} j avant expiration"
+        out.append(Finding(OK, "tls", detail + (f" — régénération au prochain passage : {reason}" if reason else "")))
     if not cert.is_file() or not key.is_file():
         return [Finding(FAIL, "tls", f"certificat ou clé introuvable ({cert}, {key})")]
     try:
@@ -45,7 +54,9 @@ def check_tls(settings: Settings) -> list[Finding]:
         return [Finding(FAIL, "tls", f"certificat/clé illisibles ou non appariés ({type(e).__name__})")]
     not_after = dt.datetime.fromisoformat(str(info["not_after"]))
     left = not_after - dt.datetime.now(dt.UTC)
-    if info["expired"]:
+    if mgr.auto:
+        pass  # expiration et SAN gérés par le renouvellement automatique
+    elif info["expired"]:
         out.append(Finding(FAIL, "tls", f"certificat expiré le {not_after:%Y-%m-%d}"))
     elif left < dt.timedelta(days=30):
         out.append(Finding(WARN, "tls", f"certificat expire dans {left.days} j"))
@@ -54,7 +65,7 @@ def check_tls(settings: Settings) -> list[Finding]:
     san = {str(s).lower() for s in info["san"]}  # type: ignore[union-attr]
     missing = [h for h in settings.server.public_hostnames if h.lower() not in san]
     behind_proxy = settings.server.public_port not in (None, settings.server.port)
-    if missing and not behind_proxy:  # derrière un RP, le certificat ne couvre que l'adresse interne
+    if missing and not behind_proxy and not mgr.auto:  # derrière un RP, le certificat ne couvre que l'adresse interne
         out.append(Finding(WARN, "tls", f"noms absents du SAN : {', '.join(missing)}"))
     if _mode(key) & 0o077:
         out.append(Finding(WARN, "tls", f"clé privée lisible par d'autres (mode {_mode(key):o})"))

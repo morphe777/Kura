@@ -6,18 +6,23 @@
 # Chaque chemin est obligatoire : le déploiement échoue s'il manque, plutôt que de monter un dossier vide.
 #   KURA_VAULT_PATH   vault Obsidian (iCloud), ex. /Users/<vous>/Library/Mobile Documents/iCloud~md~obsidian/Documents/Perso
 #   KURA_GIT_DIR      historique git du vault, ex. /Users/<vous>/.kb-history.git
-#   KURA_CONFIG_DIR   config.toml + tls/ (hors iCloud), ex. /Users/<vous>/kura/config
+#   KURA_CONFIG_DIR   config.toml (hors iCloud), ex. /Users/<vous>/kura/config
+#                     (certificat : auto-signé, généré et renouvelé par Kura dans le volume kura-data)
 #   KURA_BACKUP_DIR   sauvegardes chiffrées (hors iCloud), ex. /Users/<vous>/kura/backups
-#   KURA_BIND_IP      IP LAN du Mac mini (défaut 198.51.100.8) — jamais toutes les interfaces
+#   KURA_BIND_IP        IP où publier le port MCP 8443 (défaut 198.51.100.8) — jamais toutes les interfaces
+#   KURA_ADMIN_BIND_IP  IP où publier le port ADMIN 8444 (défaut 127.0.0.1 = Mac mini seulement).
+#                       Admin derrière un reverse proxy sur une autre machine : IP LAN du Mac mini,
+#                       et pf n'autorise 8444 que depuis l'IP du reverse proxy.
 name: kura
 services:
   kura:
-    image: morphe777/kura:0.1.1
+    image: morphe777/kura:0.2.0
     platform: linux/arm64
     container_name: kura-mcp
     restart: unless-stopped
     ports:
-      - "${KURA_BIND_IP:-198.51.100.8}:8443:8443"
+      - "${KURA_BIND_IP:-198.51.100.8}:8443:8443"            # MCP (agents) : /mcp uniquement
+      - "${KURA_ADMIN_BIND_IP:-127.0.0.1}:8444:8444"         # administration : /admin uniquement
     volumes:
       - type: bind
         source: ${KURA_VAULT_PATH:?Renseigner KURA_VAULT_PATH (vault Obsidian)}
@@ -26,7 +31,7 @@ services:
         source: ${KURA_GIT_DIR:?Renseigner KURA_GIT_DIR (historique git du vault)}
         target: /git
       - type: bind
-        source: ${KURA_CONFIG_DIR:?Renseigner KURA_CONFIG_DIR (config.toml + tls/)}
+        source: ${KURA_CONFIG_DIR:?Renseigner KURA_CONFIG_DIR (dossier de config.toml)}
         target: /config
         read_only: true
       - type: bind

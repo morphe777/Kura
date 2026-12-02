@@ -83,8 +83,8 @@ class AdminApp:
         )
         self.templates = Jinja2Templates(env=_env())
         server = svc.settings.server
-        self.hosts = server.allowed_hosts()
-        self.origins = server.allowed_origins()
+        self.hosts = server.allowed_hosts(admin=True)
+        self.origins = server.allowed_origins(admin=True)
 
     # -- garde --------------------------------------------------------------------------
     def precheck(self, request: Request) -> Response | None:

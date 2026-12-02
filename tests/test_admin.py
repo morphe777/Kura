@@ -12,7 +12,15 @@ from kura import policy
 from kura.admin.security import AdminSecurity
 from kura.util import iso, utcnow
 from tests.conftest import make_settings
-from tests.helpers import call, http, make_token, mcp_client, rpc, running_app
+from tests.helpers import ADMIN_BASE, call, make_token, mcp_client, rpc, running_app
+from tests.helpers import http as _http
+
+
+def http(app, token=None, **kw):
+    """Client du port ADMIN (8444) ; le port MCP n'expose pas /admin."""
+    kw.setdefault("base", ADMIN_BASE)
+    return _http(app, token, **kw)
+
 
 PASSWORD = "correct horse battery staple"
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
@@ -519,7 +527,7 @@ async def test_admin_cidr_when_trusted(env):
 
 async def test_admin_host_check(env):
     async with running_app(make_settings(env)) as app:
-        async with http(app, base="https://evil.example:8443") as c:
+        async with http(app, base="https://evil.example:8444") as c:
             assert (await c.get("/admin/login")).status_code == 421
 
 
@@ -552,25 +560,34 @@ def test_cli_set_password_and_reset_totp(env, monkeypatch, capsys):
 
 
 async def test_behind_reverse_proxy_public_port_443(env):
-    """RP HTTPS (port 443) devant Kura : Host et Origin sans port acceptés, URL /mcp publique sans port."""
-    s = make_settings(env, server={"public_hostnames": ["kura.example.tld"], "public_port": 443})
+    """RP HTTPS (443) devant les DEUX portes : Host/Origin sans port acceptés, URL /mcp publique sans port."""
+    s = make_settings(
+        env,
+        server={
+            "public_hostnames": ["kura.example.tld"],
+            "public_port": 443,
+            "admin_hostnames": ["kura-admin.example.tld"],
+            "admin_public_port": 443,
+        },
+    )
     assert s.server.allowed_origins() == ["https://kura.example.tld", "https://kura.example.tld:8443"]
+    assert s.server.allowed_origins(admin=True) == [
+        "https://kura-admin.example.tld",
+        "https://kura-admin.example.tld:8444",
+    ]
     assert s.server.public_url("/mcp") == "https://kura.example.tld/mcp"
     async with running_app(s) as app:
         sec(app).set_password(PASSWORD)
-        async with http(app, base="https://kura.example.tld") as c:
+        origin = {"Origin": "https://kura-admin.example.tld"}
+        async with http(app, base="https://kura-admin.example.tld", listen=8444) as c:
             r = await c.get("/admin/login")
             assert r.status_code == 200
-            r = await c.post(
-                "/admin/login",
-                data={"csrf_token": csrf_of(r.text), "password": PASSWORD},
-                headers={"Origin": "https://kura.example.tld"},
-            )
+            r = await c.post("/admin/login", data={"csrf_token": csrf_of(r.text), "password": PASSWORD}, headers=origin)
             assert r.status_code == 303
             csrf = await page_csrf(c, "/admin/tokens/new")
             r = await c.post(
                 "/admin/tokens/new",
-                headers={"Origin": "https://kura.example.tld"},
+                headers=origin,
                 data={
                     "csrf_token": csrf,
                     "name": "rp@test",
@@ -580,7 +597,40 @@ async def test_behind_reverse_proxy_public_port_443(env):
                 },
             )
             assert r.status_code == 200 and "https://kura.example.tld/mcp" in r.text
-            r = await c.post("/admin/logout", data={"csrf_token": csrf}, headers={"Origin": "https://evil.example.tld"})
+            # l'origine publique MCP n'est pas une origine admin
+            r = await c.post("/admin/logout", data={"csrf_token": csrf}, headers={"Origin": "https://kura.example.tld"})
             assert r.status_code == 403
-        async with http(app, base="https://autre.example.tld") as c:
+        # le nom public MCP n'est pas accepté sur la porte admin
+        async with http(app, base="https://kura.example.tld", listen=8444) as c:
             assert (await c.get("/admin/login")).status_code == 421
+
+
+async def test_ports_are_separated(env):
+    """/admin n'existe pas sur le port MCP, /mcp n'existe pas sur le port admin, autre port → 404."""
+    async with running_app(make_settings(env)) as app:
+        sec(app).set_password(PASSWORD)
+        _, tok = make_token(app)
+        async with _http(app) as c:  # port MCP
+            for path in ("/admin/login", "/admin", "/admin/", "//admin/login", "/x"):
+                assert (await c.get(path)).status_code == 404, path
+            assert (await c.get("/healthz")).status_code == 200
+        async with http(app, tok) as c:  # port admin
+            r = await c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            assert r.status_code == 404
+            assert (await c.get("/healthz")).status_code == 200
+        async with _http(app, base="https://kura.test:9999") as c:
+            assert (await c.get("/healthz")).status_code == 404
+        async with mcp_client(app, tok) as m:  # MCP fonctionne sur son port
+            assert (await m.list_tools()).tools
+
+
+def test_server_config_validation():
+    from pydantic import ValidationError
+
+    from kura.config import ServerConfig
+
+    with pytest.raises(ValidationError):
+        ServerConfig(port=8443, admin_port=8443)
+    with pytest.raises(ValidationError):
+        ServerConfig(tls_cert="/x.pem")
+    assert ServerConfig().tls_cert is None

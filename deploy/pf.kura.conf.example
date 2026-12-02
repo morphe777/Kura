@@ -6,12 +6,14 @@
 #
 # Docker Desktop publie 198.51.100.8:8443 via com.docker.backend : pf filtre AVANT, sur l'IP source réelle.
 
-table <homelab_agents> const { 198.51.100.0/24 }
+table <reverse_proxy>  const { 198.51.100.30 }   # IP du reverse proxy (à adapter)
 table <portainer>      const { 198.51.100.20 }
 
-# Kura (MCP + admin) : seulement depuis les sous-réseaux homelab.
-pass in quick proto tcp from <homelab_agents> to 198.51.100.8 port 8443 flags S/SA keep state
-block in quick proto tcp from any to any port 8443
+# Kura MCP (8443) et admin (8444) : seulement depuis le reverse proxy.
+# Sans reverse proxy : remplacer <reverse_proxy> par les sous-réseaux homelab pour 8443,
+# et laisser 8444 publié sur 127.0.0.1 (KURA_ADMIN_BIND_IP par défaut).
+pass in quick proto tcp from <reverse_proxy> to 198.51.100.8 port { 8443 8444 } flags S/SA keep state
+block in quick proto tcp from any to any port { 8443 8444 }
 
 # Agent Portainer (mode standard) : seulement depuis le serveur Portainer.
 pass in quick proto tcp from <portainer> to 198.51.100.8 port 9001 flags S/SA keep state

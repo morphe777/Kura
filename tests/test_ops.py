@@ -222,10 +222,77 @@ def test_cli_tokens_and_index(env, monkeypatch, capsys):
     assert svc.db.scalar("SELECT COUNT(*) FROM notes") > 30
 
 
-def test_serve_refuses_without_tls(env, monkeypatch):
+def test_serve_refuses_when_provided_cert_missing(env, monkeypatch):
+    """Certificat FOURNI mais absent : refus (pas de repli silencieux sur l'auto-signé)."""
     cdir = write_config(env, monkeypatch)
     (cdir / "tls" / "server-key.pem").unlink()
     assert cli.main(["serve"]) == 2
+    assert not (env.data / "tls").exists()
+
+
+def _port() -> int:
+    import socket
+
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+@pytest.mark.slow
+def test_serve_process_auto_tls_two_ports_sigterm(env, monkeypatch, tmp_path):
+    """Vrai processus `kura serve`, sans certificat fourni : auto-signé généré, deux portes, SIGTERM propre."""
+    import signal
+    import ssl
+    import sys
+    import time
+
+    import httpx
+
+    mcp_p, adm_p = _port(), _port()
+    cfg = tmp_path / "auto.toml"
+    cfg.write_text(f"""
+[vault]
+path = "{env.vault}"
+[git]
+git_dir = "{env.git_dir}"
+[server]
+host = "127.0.0.1"
+port = {mcp_p}
+admin_port = {adm_p}
+public_hostnames = ["127.0.0.1"]
+[storage]
+data_dir = "{env.data}"
+backup_dir = "{env.backups}"
+""")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; from kura.cli import main; sys.exit(main(['serve']))"],
+        env={**os.environ, "KURA_CONFIG": str(cfg)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        cert = env.data / "tls" / "server.pem"
+        ok = False
+        for _ in range(300):
+            if cert.exists():
+                try:
+                    ctx = ssl.create_default_context(cafile=str(cert))
+                    ok = httpx.get(f"https://127.0.0.1:{adm_p}/healthz", verify=ctx).status_code == 200
+                    if ok:
+                        break
+                except (httpx.HTTPError, ssl.SSLError):
+                    pass
+            time.sleep(0.1)
+        assert ok, proc.stderr.read1().decode() if proc.poll() is not None else "pas démarré"
+        ctx = ssl.create_default_context(cafile=str(cert))
+        assert httpx.get(f"https://127.0.0.1:{mcp_p}/admin/login", verify=ctx).status_code == 404
+        assert httpx.get(f"https://127.0.0.1:{adm_p}/admin/login", verify=ctx).status_code == 200
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=20) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 # -- selftest fs --------------------------------------------------------------------------
