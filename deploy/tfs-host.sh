@@ -14,7 +14,7 @@ set -euo pipefail
 usage() { echo "usage: $0 <dossier-de-test> [--git-dir DIR] [--auto] [--rounds N] [--timeout S]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 DIR=$1; shift
-GITDIR=""; AUTO=0; ROUNDS=20; TIMEOUT=300
+GITDIR=""; AUTO=0; ROUNDS=20; TIMEOUT=1800
 while [ $# -gt 0 ]; do
   case "$1" in
     --git-dir) GITDIR=$2; shift 2 ;;
@@ -36,7 +36,8 @@ fi
 BASE="$DIR/kura-selftest"
 CTL="$BASE/ctl"
 mkdir -p "$CTL"
-rm -f "$CTL"/* "$BASE/from-container.md"
+# Nouvelle session : le marqueur n'est recréé qu'une fois tout prêt (le conteneur l'attend).
+rm -f "$BASE/.marker" "$CTL"/* "$BASE/from-container.md"
 printf '# Note de test T-FS\n' > "$BASE/note.md"
 printf '# Éditer cette note dans Obsidian (étape 2)\n' > "$BASE/obsidian.md"
 touch "$BASE/.marker"
@@ -62,7 +63,7 @@ wait_for() {
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-echo "Prêt. Lancer maintenant dans le conteneur : kura selftest fs --dir <montage du dossier de test>"
+echo "Prêt. Le conteneur de test (stack kura-tfs, ou : kura selftest fs --dir <montage>) prend le relais."
 
 # 1. modifications en place
 i=1

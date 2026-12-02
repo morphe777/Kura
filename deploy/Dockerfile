@@ -16,6 +16,12 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM ${PYTHON_IMAGE} AS runtime
+ARG VERSION=dev
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="kura" \
+      org.opencontainers.image.description="Kura — passerelle MCP sécurisée vers un vault Obsidian" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.created="${BUILD_DATE}"
 # Paquets runtime : git, tini, ca-certificates. Rien d'autre.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git tini ca-certificates \

@@ -1,25 +1,36 @@
-# Stack Portainer « kura » (docs/specs/06). Variables (chemins, pas de secrets) : voir deploy/stack.env.example.
+# Kura — stack de production (Portainer, stack « kura », depuis un dépôt Git ou l'éditeur web).
+# Image arm64 (Mac mini M1) publiée sur Docker Hub. Version FIXE, jamais « latest » :
+# mise à jour = changer la version ici ; retour arrière = remettre la précédente.
+#
+# Variables de la stack (Portainer › Environment variables) : uniquement des CHEMINS, aucun secret.
+# Chaque chemin est obligatoire : le déploiement échoue s'il manque, plutôt que de monter un dossier vide.
+#   KURA_VAULT_PATH   vault Obsidian (iCloud), ex. /Users/<vous>/Library/Mobile Documents/iCloud~md~obsidian/Documents/Perso
+#   KURA_GIT_DIR      historique git du vault, ex. /Users/<vous>/.kb-history.git
+#   KURA_CONFIG_DIR   config.toml + tls/ (hors iCloud), ex. /Users/<vous>/kura/config
+#   KURA_BACKUP_DIR   sauvegardes chiffrées (hors iCloud), ex. /Users/<vous>/kura/backups
+#   KURA_BIND_IP      IP LAN du Mac mini (défaut 198.51.100.8) — jamais toutes les interfaces
 name: kura
 services:
   kura:
-    image: kura:${KURA_VERSION:-latest}
+    image: morphe777/kura:0.1.0
+    platform: linux/arm64
     container_name: kura-mcp
     restart: unless-stopped
     ports:
-      - "${KURA_BIND_IP:-198.51.100.8}:8443:8443"   # jamais "8443:8443" (toutes interfaces)
+      - "${KURA_BIND_IP:-198.51.100.8}:8443:8443"
     volumes:
       - type: bind
-        source: ${KURA_VAULT_PATH}       # chemin iCloud (avec espaces) : via variable Portainer / .env
+        source: ${KURA_VAULT_PATH:?Renseigner KURA_VAULT_PATH (vault Obsidian)}
         target: /vault
       - type: bind
-        source: ${KURA_GIT_DIR}          # ~/.kb-history.git
+        source: ${KURA_GIT_DIR:?Renseigner KURA_GIT_DIR (historique git du vault)}
         target: /git
       - type: bind
-        source: ${KURA_CONFIG_DIR}       # config.toml + tls/ (hors iCloud)
+        source: ${KURA_CONFIG_DIR:?Renseigner KURA_CONFIG_DIR (config.toml + tls/)}
         target: /config
         read_only: true
       - type: bind
-        source: ${KURA_BACKUP_DIR}       # hors iCloud
+        source: ${KURA_BACKUP_DIR:?Renseigner KURA_BACKUP_DIR (sauvegardes, hors iCloud)}
         target: /backups
       - kura-data:/data
     read_only: true

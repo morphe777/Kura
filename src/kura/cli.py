@@ -218,6 +218,7 @@ def cmd_selftest_fs(args: argparse.Namespace) -> int:
             host_timeout=args.timeout,
             git_dir=Path(args.git_dir) if args.git_dir else None,
             rescan_copy=Path(args.rescan_copy) if args.rescan_copy else None,
+            wait=args.wait,
         )
     except SelftestError as e:
         print(str(e), file=sys.stderr)
@@ -290,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--rescan-copy", help="copie du vault pour mesurer le rescan complet")
     sp.add_argument("--rounds", type=int, default=20)
     sp.add_argument("--timeout", type=float, default=300.0)
+    sp.add_argument("--wait", type=float, default=0.0, help="attendre le script hôte jusqu'à N secondes")
     sp.set_defaults(func=cmd_selftest_fs)
     return p
 

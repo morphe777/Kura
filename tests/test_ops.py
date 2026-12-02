@@ -309,3 +309,33 @@ def test_python_module_entrypoint():
         env={**os.environ, "PYTHONPATH": str(REPO / "src")},
     )
     assert r.returncode == 0 and "kura" in r.stdout
+
+
+@pytest.mark.slow
+def test_selftest_waits_for_host_script_and_ignores_stale_session(tmp_path):
+    test_dir = tmp_path / "icloud-test"
+    base = test_dir / "kura-selftest"
+    (base / "ctl").mkdir(parents=True)
+    # session précédente terminée : marqueur + done → ne doit PAS démarrer dessus
+    (base / ".marker").touch()
+    (base / "ctl" / "done").write_text("OK")
+    with pytest.raises(SelftestError):
+        run_selftest(test_dir, rounds=2, host_timeout=10, wait=0.5, say=lambda _: None)
+    result: dict = {}
+
+    def container_side():
+        result["rep"] = run_selftest(test_dir, rounds=3, host_timeout=30, wait=30, say=lambda _: None)
+
+    t = threading.Thread(target=container_side)
+    t.start()  # le conteneur démarre AVANT le script hôte (cas de la stack Portainer)
+    threading.Event().wait(1.0)
+    host = subprocess.run(
+        ["bash", str(HOST_SCRIPT), str(test_dir), "--auto", "--rounds", "3", "--timeout", "30"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    t.join(60)
+    assert host.returncode == 0, host.stdout + host.stderr
+    rep = result["rep"]
+    assert not rep.failed, rep.text()

@@ -391,6 +391,22 @@ def test_compose_file_is_valid(tmp_path):
         env_vars = dict(x.split("=", 1) for x in env_vars)
     assert env_vars == {"KURA_CONFIG": "/config/config.toml"}  # aucun secret dans l'environnement
     assert svc["cap_drop"] == ["ALL"]
+    assert svc["image"].startswith("morphe777/kura:") and not svc["image"].endswith(":latest")
+    # stack de test T-FS
+    tfs = REPO / "deploy" / "tfs" / "compose.yaml"
+    if tool == ["docker-compose"]:
+        tmp2 = tmp_path / "tfs.yaml"
+        tmp2.write_text("\n".join(x for x in tfs.read_text().splitlines() if not x.startswith("name:")))
+        tfs = tmp2
+    env2 = {**os.environ, "KURA_TFS_DIR": "/tmp/t", "KURA_TFS_GIT_DIR": "/tmp/g", "KURA_TFS_VAULT_COPY": "/tmp/c"}
+    r = subprocess.run([*tool, "-f", str(tfs), "config"], capture_output=True, text=True, env=env2, check=False)
+    assert r.returncode == 0, r.stderr
+    t = yaml.safe_load(r.stdout)["services"]["kura-tfs"]
+    assert "--wait" in t["command"] and t["read_only"] is True and "/vault" not in [v["target"] for v in t["volumes"]]
+    # un chemin manquant fait échouer le déploiement
+    env3 = {k: v for k, v in env.items() if k != "KURA_VAULT_PATH"}
+    r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=env3, check=False)
+    assert r.returncode != 0
 
 
 def test_healthcheck_becomes_healthy(stack):

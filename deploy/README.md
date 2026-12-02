@@ -7,7 +7,9 @@ Fichiers de ce dossier :
 | Fichier | Rôle |
 |---|---|
 | `Dockerfile` | Image `kura` (python:3.12-slim épinglée par digest, uid 10001, git + tini + ca-certificates) |
-| `compose.yaml` | Stack Portainer `kura` (conteneur `kura-mcp`) |
+| `build-and-push.sh` | Build arm64 et push sur Docker Hub (`morphe777/kura`), depuis un commit tagué |
+| `tfs/compose.yaml`, `TFS.md` | Stack de test T-FS et son pas à pas |
+| `compose.yaml` | Stack Portainer `kura` (conteneur `kura-mcp`, image `morphe777/kura`) |
 | `stack.env.example` | Variables de la stack : des **chemins**, jamais de secrets |
 | `config.example.toml` | Modèle de `config.toml` (monté en lecture seule sur `/config`) |
 | `tfs-host.sh` | Test T-FS, côté hôte |
@@ -54,61 +56,37 @@ La config ne contient **aucun secret**. Le mot de passe admin, le TOTP et les je
 
 ## 4. Test T-FS — BLOQUANT
 
-À faire **avant toute mise en service**, avec un **dossier de test dans iCloud Drive**. Jamais le vrai vault : le script refuse un dossier qui contient plus de 50 notes.
+À faire **avant toute mise en service**. Le pas à pas est dans **`deploy/TFS.md`** : un coffre Obsidian de test dans iCloud, le script `tfs-host.sh` dans le Terminal du Mac, la stack Portainer `kura-tfs` (`deploy/tfs/compose.yaml`).
 
-1. Créer le dossier de test dans iCloud Drive et l'ouvrir comme coffre dans Obsidian. Créer aussi un git-dir de test, par exemple `~/kura/tfs-history.git` (le script l'initialise).
-2. Construire l'image (étape 5), puis démarrer un conteneur de test qui monte ce dossier :
-   ```sh
-   docker run -d --name kura-tfs --read-only --tmpfs /tmp --cap-drop ALL \
-     --security-opt no-new-privileges:true \
-     --mount "type=bind,source=$HOME/Library/Mobile Documents/com~apple~CloudDocs/kura-tfs,target=/selftest" \
-     --mount "type=bind,source=$HOME/kura/tfs-history.git,target=/tfsgit" \
-     --mount "type=bind,source=/chemin/copie-du-vault,target=/vault-copy,readonly" \
-     --entrypoint sleep kura:0.1.0 infinity
-   ```
-   `/chemin/copie-du-vault` est une **copie** du vault, hors iCloud. Elle sert seulement à mesurer le rescan.
-3. Terminal 1, sur l'hôte :
-   ```sh
-   deploy/tfs-host.sh "$HOME/Library/Mobile Documents/com~apple~CloudDocs/kura-tfs" --git-dir ~/kura/tfs-history.git
-   ```
-4. Terminal 2 :
-   ```sh
-   docker exec -it kura-tfs kura selftest fs --dir /selftest --git-dir /tfsgit --rescan-copy /vault-copy
-   ```
-5. À l'étape 2, éditer `kura-selftest/obsidian.md` dans Obsidian quand le script le demande.
-6. Vérifier à la main :
-   - Obsidian relit et réédite `kura-selftest/from-container.md` ;
-   - la modification arrive sur l'iPad (iCloud).
-7. `docker rm -f kura-tfs`.
+Le test vérifie :
+- qu'une modif en place est visible **immédiatement** (20 tours) ;
+- qu'une édition Obsidian est visible en < 2 s ;
+- qu'une écriture atomique du conteneur est relue et rééditable par le Mac ;
+- qu'un commit fait par le conteneur est visible côté hôte ;
+- que le rescan prend < 10 s.
 
-Critères :
-- Tous les points doivent être `OK` : modif en place visible **immédiatement** (20 tours), édition Obsidian visible en < 2 s, écriture atomique relue et rééditable par l'hôte, commit visible côté hôte, rescan < 10 s.
-- **Échec du point 1 ou 2 → pas de mise en service.** Essayer OrbStack. S'il échoue aussi, passer au repli natif (`deploy/native/`).
+**Échec du point 1 ou 2 → pas de mise en service** : essayer OrbStack, puis le repli natif (`deploy/native/`).
 
-## 5. Image
+## 5. Image (Docker Hub)
 
-Sur le Mac mini (arm64) :
-
-```sh
-docker build -f deploy/Dockerfile -t kura:0.1.0 .
-```
-
-Ou pousser l'image dans un registre du homelab. Le mode « build » des stacks Git de Portainer n'a pas été vérifié.
+L'image arm64 est publiée sur Docker Hub, dans le dépôt public **`morphe777/kura`**, par `deploy/build-and-push.sh`. Ce script s'exécute depuis la machine de développement, sur un commit propre tagué `vX.Y.Z`. Le Mac mini ne construit rien : Portainer tire l'image.
 
 ## 6. Stack Portainer
 
-1. *Stacks → Add stack → Web editor*, nom `kura`, coller `deploy/compose.yaml`.
+1. *Stacks → Add stack*, nom `kura`. Source : le dépôt Git qui héberge `compose.yaml` (ou le *Web editor*). L'image y est épinglée : `morphe777/kura:X.Y.Z`.
 2. *Environment variables* : reprendre `deploy/stack.env.example`.
-   - `KURA_VAULT_PATH` contient des espaces : la valeur se saisit telle quelle dans Portainer, sans guillemets.
-   - Ces variables sont des chemins, pas des secrets.
+   - Ce sont des chemins, pas des secrets.
+   - `KURA_VAULT_PATH` contient des espaces : la valeur se saisit telle quelle, sans guillemets.
+   - Un chemin manquant fait échouer le déploiement.
 3. *Deploy the stack*.
-4. Mot de passe admin (saisie masquée, ≥ 14 caractères) :
+4. Mot de passe admin (≥ 14 caractères) : Portainer › *Containers › kura-mcp › Console*, *Command* `/bin/sh`, puis :
    ```sh
-   docker exec -it kura-mcp kura admin set-password
-   docker exec kura-mcp kura check
+   kura admin set-password
+   kura check
    ```
-   `kura check` doit finir sur `OK`.
+   `kura check` doit finir sur `OK`. Depuis un terminal sur le Mac, c'est l'équivalent de `docker exec -it kura-mcp kura admin set-password`.
 5. Ouvrir `https://kura.lan:8443/admin/`, se connecter, puis **activer le TOTP** (*Paramètres*).
+6. **Mise à jour** : changer la version de l'image dans `compose.yaml` (dépôt Git), puis *Pull and redeploy*.
 
 Ne **pas** créer l'auto-commit launchd prévu sur l'hôte : Kura est le seul écrivain git et fait lui-même le commit horaire.
 

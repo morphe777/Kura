@@ -87,10 +87,16 @@ def run_selftest(
     host_timeout: float = 300.0,
     git_dir: Path | None = None,
     rescan_copy: Path | None = None,
+    wait: float = 0.0,
     say: Callable[[str], None] = print,
 ) -> Report:
     base = Path(directory) / SUBDIR
-    if not (base / MARKER).is_file():
+    if wait > 0:
+        # Attend une session FRAÎCHE du script hôte : marqueur présent et pas de « done » d'un essai précédent
+        # (le script hôte supprime le marqueur et ctl/* au démarrage, puis recrée le marqueur).
+        say(f"En attente du script hôte (deploy/tfs-host.sh) pendant {wait:.0f} s au plus…")
+        _wait(lambda: (base / MARKER).is_file() and not (base / "ctl" / "done").exists(), wait, 0.5)
+    if not (base / MARKER).is_file() or (base / "ctl" / "done").exists():
         raise SelftestError(
             f"{base / MARKER} absent : lancer d'abord deploy/tfs-host.sh sur un DOSSIER DE TEST (jamais le vrai vault)"
         )
