@@ -9,8 +9,8 @@
 #   KURA_CONFIG_DIR   config.toml (hors iCloud), ex. /Users/<vous>/kura/config
 #                     (certificat : auto-signé, généré et renouvelé par Kura dans le volume kura-data)
 #   KURA_BACKUP_DIR   sauvegardes chiffrées (hors iCloud), ex. /Users/<vous>/kura/backups
-#   KURA_BIND_IP        IP où publier le port MCP 8443 (défaut 198.51.100.8) — jamais toutes les interfaces
-#   KURA_ADMIN_BIND_IP  IP où publier le port ADMIN 8444 (défaut 127.0.0.1 = Mac mini seulement).
+#   KURA_BIND_IP        IP où publier le port MCP 8443 (/mcp), ex. 198.51.100.8 — jamais 0.0.0.0
+#   KURA_ADMIN_BIND_IP  IP où publier le port ADMIN 8444 (/admin), ex. 127.0.0.1 (Mac mini seulement).
 #                       Admin derrière un reverse proxy sur une autre machine : IP LAN du Mac mini,
 #                       et pf n'autorise 8444 que depuis l'IP du reverse proxy.
 name: kura
@@ -21,8 +21,8 @@ services:
     container_name: kura-mcp
     restart: unless-stopped
     ports:
-      - "${KURA_BIND_IP:-198.51.100.8}:8443:8443"            # MCP (agents) : /mcp uniquement
-      - "${KURA_ADMIN_BIND_IP:-127.0.0.1}:8444:8444"         # administration : /admin uniquement
+      - "${KURA_BIND_IP:?Renseigner KURA_BIND_IP (IP de publication du port MCP)}:8443:8443"
+      - "${KURA_ADMIN_BIND_IP:?Renseigner KURA_ADMIN_BIND_IP (IP de publication du port admin)}:8444:8444"
     volumes:
       - type: bind
         source: ${KURA_VAULT_PATH:?Renseigner KURA_VAULT_PATH (vault Obsidian)}

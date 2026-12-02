@@ -33,8 +33,8 @@ Kura ouvre **deux portes séparées**, toutes deux en HTTPS :
 
 | Port | Sert | Publication par défaut (compose) |
 |---|---|---|
-| **8443** | `/mcp` (agents) et `/healthz` | `KURA_BIND_IP` (IP LAN du Mac mini) |
-| **8444** | `/admin` et `/healthz` | `KURA_ADMIN_BIND_IP`, par défaut `127.0.0.1` (Mac mini seulement) |
+| **8443** | `/mcp` (agents) et `/healthz` | `KURA_BIND_IP` (obligatoire, ex. IP LAN du Mac mini) |
+| **8444** | `/admin` et `/healthz` | `KURA_ADMIN_BIND_IP` (obligatoire : `127.0.0.1` = Mac mini seulement, IP LAN si RP) |
 
 `/admin` n'existe pas sur 8443 et `/mcp` n'existe pas sur 8444 (404). Le filtrage se fait donc **par port** (Docker, `pf`, RP), pas par chemin.
 

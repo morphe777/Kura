@@ -398,6 +398,8 @@ def test_compose_file_is_valid(tmp_path):
         "KURA_GIT_DIR": "/tmp/g",
         "KURA_CONFIG_DIR": "/tmp/c",
         "KURA_BACKUP_DIR": "/tmp/b",
+        "KURA_BIND_IP": "198.51.100.8",
+        "KURA_ADMIN_BIND_IP": "127.0.0.1",
         "KURA_VERSION": "dev",
     }
     compose = REPO / "deploy" / "compose.yaml"
@@ -416,7 +418,7 @@ def test_compose_file_is_valid(tmp_path):
     if isinstance(env_vars, list):
         env_vars = dict(x.split("=", 1) for x in env_vars)
     assert env_vars == {"KURA_CONFIG": "/config/config.toml"}  # aucun secret dans l'environnement
-    # deux portes, jamais publiées sur toutes les interfaces ; admin sur 127.0.0.1 par défaut
+    # deux portes, publiées sur les IP fournies (obligatoires, jamais toutes les interfaces)
     pub = {}
     for p in svc["ports"]:
         if isinstance(p, str):  # compose v1 : "IP:HÔTE:CONTENEUR"
@@ -439,6 +441,10 @@ def test_compose_file_is_valid(tmp_path):
     t = yaml.safe_load(r.stdout)["services"]["kura-tfs"]
     assert "--wait" in t["command"] and t["read_only"] is True and "/vault" not in [v["target"] for v in t["volumes"]]
     # un chemin manquant fait échouer le déploiement
+    for missing in ("KURA_BIND_IP", "KURA_ADMIN_BIND_IP"):
+        envx = {k: v for k, v in env.items() if k != missing}
+        r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=envx, check=False)
+        assert r.returncode != 0 and missing in r.stderr
     env3 = {k: v for k, v in env.items() if k != "KURA_VAULT_PATH"}
     r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=env3, check=False)
     assert r.returncode != 0
