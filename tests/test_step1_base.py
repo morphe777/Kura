@@ -112,9 +112,7 @@ def test_healthz_over_tls(tmp_path, monkeypatch):
             if server.started:
                 break
             time.sleep(0.05)
-        r = httpx.get(
-            f"https://127.0.0.1:{port}/healthz", verify=ssl.create_default_context(cafile=str(cert))
-        )
+        r = httpx.get(f"https://127.0.0.1:{port}/healthz", verify=ssl.create_default_context(cafile=str(cert)))
         assert r.status_code == 200 and r.json() == {"status": "ok"}
         # TLS < 1.2 refusé
         ctx = ssl.create_default_context(cafile=str(cert))

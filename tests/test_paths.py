@@ -206,9 +206,7 @@ def test_check_note_path_returns_nfc():
 
 # --- propriétés -------------------------------------------------------------------------
 
-_alphabet = st.sampled_from(
-    list("ab./\\%2e\x00\n:~ éé") + ["..", "../", "/", ".md", "link-out.md", "dirlink"]
-)
+_alphabet = st.sampled_from(list("ab./\\%2e\x00\n:~ éé") + ["..", "../", "/", ".md", "link-out.md", "dirlink"])
 
 
 @settings(max_examples=600, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])

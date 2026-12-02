@@ -111,9 +111,7 @@ def test_excluded_paths_invisible(path):
 
 
 def test_path_deny_case_insensitive_allow_case_sensitive():
-    scope = Scope(
-        frozenset(P.SENSITIVITIES), path_allow=("Work/**",), path_deny=("Work/Secret/**",), exclude=EX
-    )
+    scope = Scope(frozenset(P.SENSITIVITIES), path_allow=("Work/**",), path_deny=("Work/Secret/**",), exclude=EX)
     assert P.visibility(scope, NoteFacts("Work/a.md", True, "technical")).allowed
     assert not P.visibility(scope, NoteFacts("work/a.md", True, "technical")).allowed
     assert not P.visibility(scope, NoteFacts("Work/secret/a.md", True, "technical")).allowed

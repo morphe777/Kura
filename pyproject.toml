@@ -46,7 +46,7 @@ kura = "kura.cli:main"
 module-name = "kura"
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py312"
 src = ["src", "tests"]
 

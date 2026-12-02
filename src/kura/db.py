@@ -44,17 +44,13 @@ def latest_version() -> int:
 
 
 class Database:
-    def __init__(
-        self, path: Path, *, functions: Sequence[tuple[str, int, Callable[..., Any]]] = SQL_FUNCTIONS
-    ):
+    def __init__(self, path: Path, *, functions: Sequence[tuple[str, int, Callable[..., Any]]] = SQL_FUNCTIONS):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
         old_umask = os.umask(0o077)
         try:
-            self._conn = sqlite3.connect(
-                str(self.path), isolation_level=None, check_same_thread=False, timeout=15
-            )
+            self._conn = sqlite3.connect(str(self.path), isolation_level=None, check_same_thread=False, timeout=15)
         finally:
             os.umask(old_umask)
         self._conn.row_factory = sqlite3.Row
@@ -103,8 +99,7 @@ class Database:
     def schema_version(self) -> int:
         with self._lock:
             self._conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_version "
-                "(version INTEGER NOT NULL, applied_at TEXT NOT NULL)"
+                "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL, applied_at TEXT NOT NULL)"
             )
             v = self._conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
             return int(v or 0)
@@ -134,9 +129,7 @@ class Database:
                     with contextlib.suppress(sqlite3.OperationalError):
                         self._conn.execute("ROLLBACK")
                     raise
-                self._conn.execute(
-                    "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)", (v, iso())
-                )
+                self._conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)", (v, iso()))
             log.info("db_migration_applied", extra={"version": v, "migration": name})
             applied.append(v)
         return applied

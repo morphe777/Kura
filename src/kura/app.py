@@ -28,9 +28,7 @@ def create_app(settings: Settings) -> FastAPI:
         finally:
             db.close()
 
-    app = FastAPI(
-        title="Kura", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
-    )
+    app = FastAPI(title="Kura", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> JSONResponse:

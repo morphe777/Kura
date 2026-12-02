@@ -39,9 +39,7 @@ DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sant
 
 ALWAYS_TOOLS: Final[frozenset[str]] = frozenset({"whoami", "get_guide"})
 READ_TOOLS: Final[frozenset[str]] = frozenset({"search_notes", "list_notes", "read_note", "flag_conflict"})
-WRITE_TOOLS: Final[frozenset[str]] = frozenset(
-    {"edit_note", "replace_section", "append_to_note", "update_frontmatter"}
-)
+WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note", "update_frontmatter"})
 CREATE_TOOLS: Final[frozenset[str]] = frozenset({"create_note"})
 ALL_TOOLS: Final[frozenset[str]] = ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | CREATE_TOOLS
 
@@ -182,9 +180,7 @@ def visibility(scope: Scope, note: NoteFacts) -> Decision:
     if sens is None:
         if note.sensitivity is None:
             return Decision.deny(Code.NOT_FOUND, "invisible : sensitivity absente (deny by default)")
-        return Decision.deny(
-            Code.NOT_FOUND, f"invisible : sensitivity={note.sensitivity!r} hors de la liste fermée"
-        )
+        return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={note.sensitivity!r} hors de la liste fermée")
     if sens not in scope.sensitivities:
         return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={sens} non autorisée")
     if scope.projects_allow is not None:
@@ -211,9 +207,7 @@ def create_access(scope: Scope, sensitivity: object) -> Decision:
         return Decision.deny(Code.FORBIDDEN, "le jeton n'a pas le droit de création")
     sens = valid_sensitivity(sensitivity)
     if sens is None:
-        return Decision.deny(
-            Code.INVALID_ARGUMENT, f"sensitivity inconnue (valeurs : {', '.join(SENSITIVITIES)})"
-        )
+        return Decision.deny(Code.INVALID_ARGUMENT, f"sensitivity inconnue (valeurs : {', '.join(SENSITIVITIES)})")
     if sens not in scope.sensitivities:
         return Decision.deny(Code.FORBIDDEN, "sensitivity non autorisée pour ce jeton")
     return Decision.ok()
