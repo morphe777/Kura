@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "selfRequestsOnly": true}'>
+<title>{% block title %}Kura{% endblock %} · Kura</title>
+<link rel="stylesheet" href="/admin/static/admin.css">
+<script src="/admin/static/htmx.min.js" defer></script>
+<script src="/admin/static/admin.js" defer></script>
+</head>
+<body{% if csrf %} hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
+{% if csrf %}
+<header class="top">
+  <a class="brand" href="/admin/">蔵 Kura</a>
+  <nav>
+    <a href="/admin/" {% if nav == 'dashboard.html' %}aria-current="page"{% endif %}>Tableau de bord</a>
+    <a href="/admin/tokens" {% if nav in ('tokens.html','token_form.html','preview.html') %}aria-current="page"{% endif %}>Jetons</a>
+    <a href="/admin/audit" {% if nav in ('audit.html','audit_detail.html') %}aria-current="page"{% endif %}>Audit</a>
+    <a href="/admin/unclassified" {% if nav == 'unclassified.html' %}aria-current="page"{% endif %}>Non classées</a>
+    <a href="/admin/conflicts" {% if nav == 'conflicts.html' %}aria-current="page"{% endif %}>Conflits</a>
+    <a href="/admin/settings" {% if nav == 'settings.html' %}aria-current="page"{% endif %}>Paramètres</a>
+  </nav>
+  <form method="post" action="/admin/logout" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="link">Déconnexion</button></form>
+</header>
+{% if not trust_source_ip %}
+<p class="banner warn">Contrôles IP applicatifs <strong>désactivés</strong> (<code>trust_source_ip = false</code>) : l'IP vue par le conteneur n'est pas fiable, la barrière IP est <code>pf</code> sur l'hôte.</p>
+{% endif %}
+{% endif %}
+<main>
+{% if msg %}<p class="banner ok">{{ msg }}</p>{% endif %}
+{% if error %}<p class="banner err">{{ error }}</p>{% endif %}
+{% block content %}{% endblock %}
+</main>
+<div id="modal"></div>
+<footer>kura {{ version }}</footer>
+</body>
+</html>

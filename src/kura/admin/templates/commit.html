@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}Commit {{ sha[:10] }}{% endblock %}
+{% block content %}
+<h1>Commit <code>{{ sha[:12] }}</code>{% if path %} — <span class="path">{{ path }}</span>{% endif %}</h1>
+<pre class="diff">{{ text }}</pre>
+{% endblock %}

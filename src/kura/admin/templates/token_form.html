@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block title %}{% if token %}Éditer{% else %}Nouveau{% endif %} jeton{% endblock %}
+{% block content %}
+<h1>{% if token %}Éditer « {{ token.name }} »{% else %}Nouveau jeton{% endif %}</h1>
+{% set s = spec %}
+<form method="post" class="card form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<fieldset><legend>Identité (paire agent + LLM)</legend>
+<label>Nom <input name="name" value="{{ s.name if s else '' }}" required placeholder="ava@claude-sonnet" pattern="[A-Za-z0-9][A-Za-z0-9._@+\-]{0,63}"></label>
+<label>Agent <input name="agent" value="{{ s.agent if s else '' }}" required></label>
+<label>LLM (déclaratif) <input name="llm" value="{{ s.llm if s else '' }}"></label>
+<label>Description <input name="description" value="{{ s.description if s else '' }}"></label>
+</fieldset>
+<fieldset><legend>Sensibilités visibles</legend>
+{% for sv in SENSITIVITIES %}<label class="check"><input type="checkbox" name="sensitivities" value="{{ sv }}" {% if s and sv in s.sensitivities %}checked{% endif %}> {{ sv }}</label>{% endfor %}
+</fieldset>
+<fieldset><legend>Dossiers</legend>
+<label>path_allow (globs, un par ligne ; vide = tout le vault) <textarea name="path_allow" rows="3">{{ (s.path_allow if s else [])|join('\n') }}</textarea></label>
+<label>Ajouter aux dossiers autorisés <select name="allow_folders" multiple size="6">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
+<label>path_deny (prioritaire) <textarea name="path_deny" rows="3">{{ (s.path_deny if s else [])|join('\n') }}</textarea></label>
+<label>Ajouter aux dossiers interdits <select name="deny_folders" multiple size="6">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
+<label>projects_allow (séparés par des virgules ; vide = pas de filtre) <input name="projects_allow" value="{{ (s.projects_allow or [])|join(', ') if s else '' }}"></label>
+</fieldset>
+<fieldset><legend>Droits</legend>
+<label class="check"><input type="checkbox" name="can_read" {% if not s or s.can_read %}checked{% endif %}> Lecture (search / list / read)</label>
+<label class="check"><input type="checkbox" name="can_write" {% if s and s.can_write %}checked{% endif %}> Écriture (édition en place)</label>
+<label class="check"><input type="checkbox" name="can_create" {% if s and s.can_create %}checked{% endif %}> Création (Inbox)</label>
+</fieldset>
+<fieldset><legend>Réseau et expiration</legend>
+<label>CIDR autorisés (un par ligne ; appliqués seulement si trust_source_ip) <textarea name="allowed_cidrs" rows="2">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
+<label>Expiration (heure locale) <input type="datetime-local" name="expires_at" value="{{ (s.expires_at or '')[:16] if s else '' }}"></label>
+</fieldset>
+<fieldset><legend>Quotas (vide = défaut global)</legend>
+<label>Requêtes / min <input name="rate_per_min" inputmode="numeric" value="{{ s.rate_per_min or '' if s else '' }}" placeholder="{{ defaults.rate_per_min }}"></label>
+<label>Requêtes / jour <input name="rate_per_day" inputmode="numeric" value="{{ s.rate_per_day or '' if s else '' }}" placeholder="{{ defaults.rate_per_day }}"></label>
+<label>Octets / heure <input name="bytes_per_hour" inputmode="numeric" value="{{ s.bytes_per_hour or '' if s else '' }}" placeholder="{{ defaults.bytes_per_hour }}"></label>
+<label>Coupe-circuit : notes distinctes <input name="breaker_notes" inputmode="numeric" value="{{ s.breaker_notes or '' if s else '' }}" placeholder="{{ defaults.breaker_notes }}"></label>
+<label>Coupe-circuit : fenêtre (min) <input name="breaker_window_min" inputmode="numeric" value="{{ s.breaker_window_min or '' if s else '' }}" placeholder="{{ defaults.breaker_window_min }}"></label>
+</fieldset>
+<button>{% if token %}Enregistrer{% else %}Créer le jeton{% endif %}</button> <a href="/admin/tokens">Annuler</a>
+</form>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Notes non classées{% endblock %}
+{% block content %}
+<h1>Notes non classées ({{ total }})</h1>
+<p class="muted">Invisibles pour tous les agents (deny by default) : front matter absent ou invalide, ou <code>sensitivity</code> absente / hors liste. À classer dans Obsidian.</p>
+{% for folder, notes in groups.items() %}
+<section class="card"><h2 class="path">{{ folder }} <small>({{ notes|length }})</small></h2>
+<table><thead><tr><th>Note</th><th>Titre</th><th>Problème</th></tr></thead><tbody>
+{% for n in notes %}<tr><td class="path">{{ n.path }}</td><td>{{ n.title }}</td><td>{{ n.parse_error or ("sensitivity absente" if n.sensitivity is none else "sensitivity inconnue : " ~ n.sensitivity) }}</td></tr>{% endfor %}
+</tbody></table></section>
+{% else %}<p>Toutes les notes sont classées.</p>{% endfor %}
+{% endblock %}

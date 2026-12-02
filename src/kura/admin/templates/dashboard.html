@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% block title %}Tableau de bord{% endblock %}
+{% block content %}
+<h1>Tableau de bord</h1>
+<section class="card">
+<h2>Alertes non acquittées ({{ alerts|length }})</h2>
+{% if alerts %}
+<table><thead><tr><th>Date</th><th>Type</th><th>Détail</th><th></th></tr></thead><tbody>
+{% for a in alerts %}
+<tr class="alert-{{ a.kind }}"><td>{{ a.ts }}</td><td><span class="tag">{{ a.kind }}</span></td><td>{{ a.detail }}</td>
+<td><form method="post" action="/admin/alerts/{{ a.id }}/ack" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small">Acquitter</button></form></td></tr>
+{% endfor %}</tbody></table>
+{% else %}<p class="muted">Aucune alerte.</p>{% endif %}
+</section>
+<section class="card">
+<h2>Activité 24 h par jeton</h2>
+{% if per_token %}
+<table><thead><tr><th>Jeton</th><th>Requêtes</th><th>Erreurs</th><th>Refus</th><th>Écritures</th><th>Notes distinctes lues</th></tr></thead><tbody>
+{% for t in per_token %}<tr><td>{{ t.name }}</td><td>{{ t.requests }}</td><td>{{ t.errors }}</td><td>{{ t.refusals }}</td><td>{{ t.writes }}</td><td>{{ t.distinct }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p class="muted">Aucune requête sur 24 h.</p>{% endif %}
+</section>
+<section class="grid">
+<div class="card"><h2>Index</h2>
+<dl><dt>Notes</dt><dd>{{ counts.notes }}</dd><dt>Visibles par ≥ 1 jeton actif</dt><dd>{{ visible_any }}</dd>
+<dt>Non classées</dt><dd><a href="/admin/unclassified">{{ counts.unclassified }}</a></dd><dt>Chunks</dt><dd>{{ counts.chunks }}</dd>
+<dt>Dernier scan</dt><dd>{{ last_scan or "—" }}{% if last_stats %} ({{ last_stats.duration_s }} s){% endif %}</dd></dl></div>
+<div class="card"><h2>Git</h2>
+<dl><dt>Dernier commit</dt><dd>{% if git_last %}<a href="/admin/commit/{{ git_last.sha }}"><code>{{ git_last.sha[:10] }}</code></a> {{ git_last.author }} — {{ git_last.subject }}{% else %}—{% endif %}</dd>
+<dt>Commits en attente</dt><dd>{{ git_pending }}</dd><dt>Dernière erreur</dt><dd>{{ git_error or "aucune" }}</dd></dl></div>
+<div class="card"><h2>Serveur</h2>
+<dl><dt>Version</dt><dd>{{ version }}</dd><dt>Uptime</dt><dd>{{ uptime }}</dd>
+<dt>Contrôles IP applicatifs</dt><dd>{% if trust_source_ip %}actifs{% else %}<strong>désactivés</strong> (trust_source_ip = false){% endif %}</dd></dl></div>
+</section>
+{% endblock %}

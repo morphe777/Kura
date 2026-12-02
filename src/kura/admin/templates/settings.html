@@ -1,0 +1,72 @@
+{% extends "base.html" %}{% block title %}Paramètres{% endblock %}
+{% block content %}
+<h1>Paramètres</h1>
+<form method="post" action="/admin/settings" class="card form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<fieldset><legend>Vault</legend>
+<p class="muted">Exclusions intégrées et configurées (toujours actives) : {% for e in builtin_excludes %}<code>{{ e }}</code> {% endfor %}</p>
+<label>Exclusions supplémentaires (globs, une par ligne) <textarea name="extra_excludes" rows="3">{{ extra_excludes }}</textarea></label>
+<label>INBOX_DIR <input name="inbox_dir" value="{{ inbox_dir }}" required></label>
+</fieldset>
+<fieldset><legend>Quotas et coupe-circuit par défaut</legend>
+<label>Requêtes / min <input name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
+<label>Requêtes / jour <input name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
+<label>Octets / heure <input name="bytes_per_hour" value="{{ lim.bytes_per_hour }}" inputmode="numeric"></label>
+<label>Coupe-circuit : notes distinctes <input name="breaker_notes" value="{{ lim.breaker_notes }}" inputmode="numeric"></label>
+<label>Coupe-circuit : fenêtre (min) <input name="breaker_window_min" value="{{ lim.breaker_window_min }}" inputmode="numeric"></label>
+</fieldset>
+<fieldset><legend>Réseau applicatif</legend>
+<p class="{{ 'muted' if trust_source_ip else 'banner warn' }}">trust_source_ip = <strong>{{ "true" if trust_source_ip else "false" }}</strong> (config.toml). {% if not trust_source_ip %}Les CIDR ci-dessous ne sont PAS appliqués.{% endif %}</p>
+<label>CIDR agents <textarea name="agent_allowed_cidrs" rows="2">{{ agent_cidrs }}</textarea></label>
+<label>CIDR admin <textarea name="admin_allowed_cidrs" rows="2">{{ admin_cidrs }}</textarea></label>
+</fieldset>
+<fieldset><legend>Audit</legend>
+<label>Rétention (jours, ≥ 30) <input name="audit_retention_days" value="{{ retention }}" inputmode="numeric"></label>
+</fieldset>
+<button>Enregistrer</button>
+<p class="muted">Réseau, TLS et noms d'hôte : <code>config.toml</code> (redémarrage requis) — {{ server.public_hostnames|join(', ') }}, port {{ server.port }}.</p>
+</form>
+
+<section class="card form">
+<h2>Mot de passe</h2>
+<form method="post" action="/admin/settings/password">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>Ancien <input type="password" name="old" autocomplete="current-password" required></label>
+<label>Nouveau (≥ 14 caractères) <input type="password" name="new" autocomplete="new-password" minlength="14" required></label>
+<label>Confirmation <input type="password" name="confirm" autocomplete="new-password" minlength="14" required></label>
+<button>Changer le mot de passe</button>
+</form>
+</section>
+
+<section class="card form">
+<h2>TOTP</h2>
+{% if totp_setup %}
+<p>Scanner ce QR code avec l'application d'authentification, puis saisir le code affiché.</p>
+<div class="qr">{{ totp_setup.svg|safe }}</div>
+<p>Clé manuelle : <code>{{ totp_setup.secret }}</code></p>
+<form method="post" action="/admin/settings/totp/confirm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>Code <input name="code" inputmode="numeric" required></label><button>Activer</button>
+</form>
+{% elif totp_enabled %}
+<p>TOTP <strong>activé</strong>.</p>
+<form method="post" action="/admin/settings/totp/disable">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>Mot de passe <input type="password" name="password" required></label>
+<label>Code TOTP <input name="code" inputmode="numeric" required></label>
+<button class="danger">Désactiver</button>
+</form>
+{% else %}
+<p class="banner warn">TOTP désactivé (fortement recommandé).</p>
+<form method="post" action="/admin/settings/totp/start"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button>Activer TOTP</button></form>
+{% endif %}
+</section>
+
+<section class="card">
+<h2>Sessions actives</h2>
+<table><thead><tr><th>Créée</th><th>Dernière activité</th><th>IP</th><th>Navigateur</th><th></th></tr></thead><tbody>
+{% for s in sessions %}<tr><td>{{ s.created_at }}</td><td>{{ s.last_seen_at }}</td><td>{{ s.ip }}</td><td>{{ s.user_agent }}</td>
+<td>{% if s.id == current %}(cette session){% else %}<form method="post" action="/admin/settings/sessions/{{ s.id }}/revoke" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small danger">Révoquer</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+</section>
+{% endblock %}

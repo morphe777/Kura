@@ -1,0 +1,8 @@
+<div class="modal-backdrop"><div class="modal card" role="dialog" aria-modal="true">
+<h2>{{ label }} « {{ token.name }} » ?</h2>
+<p>{{ detail }}</p>
+<form method="post" action="/admin/tokens/{{ token.id }}/{{ action }}">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<button class="{% if action == 'revoke' %}danger{% endif %}">{{ label }}</button>
+<button type="button" class="secondary" hx-get="/admin/empty" hx-target="#modal">Annuler</button>
+</form></div></div>

@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}Jetons{% endblock %}
+{% block content %}
+<h1>Jetons <a class="button" href="/admin/tokens/new">Nouveau jeton</a></h1>
+<div class="scroll"><table>
+<thead><tr><th>Nom</th><th>Agent</th><th>LLM</th><th>Préfixe</th><th>Sensibilités</th><th>Droits</th><th>Statut</th><th>Dernière utilisation</th><th>IP (vue par le conteneur)</th><th>Expiration</th><th>Actions</th></tr></thead>
+<tbody>
+{% for t in tokens %}
+<tr class="status-{{ t.status }}">
+<td>{{ t.name }}</td><td>{{ t.agent }}</td><td>{{ t.llm }}</td><td><code>kura_{{ t.token_prefix }}…</code></td>
+<td>{% for s in t.sensitivities|fromjson %}<span class="tag">{{ s }}</span> {% endfor %}</td>
+<td>{{ "R" if t.can_read else "-" }}{{ "W" if t.can_write else "-" }}{{ "C" if t.can_create else "-" }}</td>
+<td><span class="tag st-{{ t.status }}">{{ t.status }}</span>{% if t.status_reason %} <small>{{ t.status_reason }}</small>{% endif %}</td>
+<td>{{ t.last_used_at or "—" }}</td><td>{{ t.last_ip or "—" }}</td><td>{{ t.expires_at or "—" }}</td>
+<td class="actions">
+{% if t.status != 'revoked' %}
+<a href="/admin/tokens/{{ t.id }}/edit">Éditer</a>
+<a href="/admin/tokens/{{ t.id }}/preview">Aperçu</a>
+{% if t.status == 'active' %}<button class="small" hx-get="/admin/tokens/{{ t.id }}/confirm/suspend" hx-target="#modal">Suspendre</button>{% endif %}
+{% if t.status == 'suspended' %}<button class="small" hx-get="/admin/tokens/{{ t.id }}/confirm/reactivate" hx-target="#modal">Réactiver</button>{% endif %}
+<button class="small" hx-get="/admin/tokens/{{ t.id }}/confirm/rotate" hx-target="#modal">Rotation</button>
+<button class="small danger" hx-get="/admin/tokens/{{ t.id }}/confirm/revoke" hx-target="#modal">Révoquer</button>
+{% else %}<a href="/admin/tokens/{{ t.id }}/preview">Aperçu</a>{% endif %}
+</td></tr>
+{% else %}<tr><td colspan="11" class="muted">Aucun jeton.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

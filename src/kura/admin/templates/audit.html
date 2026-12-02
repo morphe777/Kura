@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block title %}Audit{% endblock %}
+{% block content %}
+<h1>Journal d'audit</h1>
+<form method="get" class="row card">
+<label>Depuis <input type="date" name="since" value="{{ f.since }}"></label>
+<label>Jusqu'au <input type="date" name="until" value="{{ f.until }}"></label>
+<label>Jeton <select name="token"><option value="">(tous)</option>{% for t in tokens %}<option value="{{ t.id }}" {% if t.id == f.token %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></label>
+<label>Type <select name="kind"><option value="">(tous)</option>{% for k in ('mcp','admin','security') %}<option {% if k == f.kind %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+<label>Outil / action <input name="tool" value="{{ f.tool }}" size="14"></label>
+<label>Statut <input name="status" value="{{ f.status }}" size="10"></label>
+<label>Chemin contient <input name="path" value="{{ f.path }}"></label>
+<button>Filtrer</button> <a href="/admin/audit/export.csv?{{ qs }}">Export CSV</a>
+</form>
+<div class="scroll"><table><thead><tr><th>#</th><th>Date (UTC)</th><th>Type</th><th>Jeton</th><th>IP (vue par le conteneur)</th><th>Outil / action</th><th>Statut</th><th>Notes</th><th>Octets</th><th>ms</th><th>Commit</th></tr></thead><tbody>
+{% for r in rows %}
+<tr><td><a href="/admin/audit/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.ts }}</td><td>{{ r.kind }}</td><td>{{ r.token_name or "—" }}</td><td>{{ r.ip or "—" }}</td>
+<td>{{ r.tool_or_action }}</td><td><span class="tag st-{{ r.status }}">{{ r.status }}</span></td>
+<td class="path">{% for n in (r.notes_json|fromjson)[:3] %}{{ n }}<br>{% endfor %}</td><td>{{ r.bytes_out }}</td><td>{{ r.duration_ms }}</td>
+<td>{% if r.commit_sha %}<a href="/admin/commit/{{ r.commit_sha }}"><code>{{ r.commit_sha[:8] }}</code></a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="11" class="muted">Aucune entrée.</td></tr>{% endfor %}
+</tbody></table></div>
+<p>{{ total }} entrée(s) — page {{ page }} / {{ pages }}
+{% if page > 1 %}<a href="?{{ qs }}&page={{ page - 1 }}">précédente</a>{% endif %}
+{% if page < pages %}<a href="?{{ qs }}&page={{ page + 1 }}">suivante</a>{% endif %}</p>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}Aperçu de visibilité{% endblock %}
+{% block content %}
+<h1>Aperçu de visibilité — « {{ token.name }} »</h1>
+<p>Calculé avec le même moteur de politique que le serveur : <strong id="visible-count">{{ total }}</strong> notes visibles, <strong id="writable-count">{{ writable_count }}</strong> inscriptibles.</p>
+<section class="card">
+<h2>Tester un chemin</h2>
+<form method="get" class="row">
+<input name="test_path" value="{{ test_path }}" placeholder="2. Perso/Santé/Bilan.md" size="50">
+<button>Tester</button>
+</form>
+{% if explain %}
+<p class="decision {{ 'ok' if explain.visible else 'no' }}"><code>{{ explain.path }}</code> : {{ explain.reason }}{% if explain.visible %} — {{ "inscriptible" if explain.writable else explain.write_reason }}{% endif %}</p>
+{% endif %}
+</section>
+<form method="get" class="row card">
+<label>Dossier <select name="folder"><option value="">(tous)</option>{% for f in folders %}<option value="{{ f }}" {% if f == folder %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+<label>Sensibilité <select name="sensitivity"><option value="">(toutes)</option>{% for sv in SENSITIVITIES %}<option {% if sv == sens %}selected{% endif %}>{{ sv }}</option>{% endfor %}</select></label>
+<button>Filtrer</button>
+</form>
+<table id="preview"><thead><tr><th>Chemin</th><th>Sensibilité</th><th>Inscriptible</th></tr></thead><tbody>
+{% for p in items %}<tr><td class="path">{{ p }}</td><td>{{ meta[p] }}</td><td>{{ "oui" if p in writable else "non" }}</td></tr>{% endfor %}
+</tbody></table>
+<p>{{ filtered }} résultat(s) — page {{ page }} / {{ pages }}
+{% if page > 1 %}<a href="?folder={{ folder|urlencode }}&sensitivity={{ sens|urlencode }}&page={{ page - 1 }}">précédente</a>{% endif %}
+{% if page < pages %}<a href="?folder={{ folder|urlencode }}&sensitivity={{ sens|urlencode }}&page={{ page + 1 }}">suivante</a>{% endif %}</p>
+{% endblock %}

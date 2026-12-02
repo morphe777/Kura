@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Code TOTP{% endblock %}
+{% block content %}
+<section class="card narrow">
+<h1>Code à usage unique</h1>
+<form method="post" action="/admin/totp">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  <label>Code TOTP <input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" required autofocus></label>
+  <button>Valider</button>
+</form>
+</section>
+{% endblock %}

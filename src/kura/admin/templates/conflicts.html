@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}Conflits signalés{% endblock %}
+{% block content %}
+<h1>Conflits signalés</h1>
+<p class="row">{% for st, lbl in (('open','Ouverts'),('resolved','Résolus'),('dismissed','Ignorés'),('all','Tous')) %}<a href="?status={{ st }}" {% if st == cstatus %}aria-current="page"{% endif %}>{{ lbl }}</a> {% endfor %}</p>
+{% for c in rows %}
+<section class="card">
+<h2 class="path">{{ c.path }} <span class="tag st-{{ c.status }}">{{ c.status }}</span></h2>
+<p><small>#{{ c.id }} — {{ c.ts }} — {{ c.token_name or "?" }}{% if c.written_to_note %} — écrit dans la note{% endif %}{% if c.commit_sha %} — <a href="/admin/commit/{{ c.commit_sha }}"><code>{{ c.commit_sha[:8] }}</code></a>{% endif %}</small></p>
+<p>{{ c.description }}</p>
+{% if c.evidence %}<p><strong>Preuve :</strong> {{ c.evidence }}</p>{% endif %}
+{% if c.admin_note %}<p><strong>Note admin :</strong> {{ c.admin_note }}</p>{% endif %}
+<form method="post" action="/admin/conflicts/{{ c.id }}" class="row">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input name="admin_note" placeholder="Note admin" value="{{ c.admin_note or '' }}">
+<button name="status" value="resolved">Marquer résolu</button>
+<button name="status" value="dismissed" class="secondary">Ignorer</button>
+{% if c.status != 'open' %}<button name="status" value="open" class="secondary">Rouvrir</button>{% endif %}
+</form>
+</section>
+{% else %}<p class="muted">Aucun conflit.</p>{% endfor %}
+{% endblock %}

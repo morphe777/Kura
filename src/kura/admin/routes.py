@@ -1,11 +1,923 @@
-"""Routes /admin (complétées à l'étape 6)."""
+"""Routes /admin : rendu serveur Jinja2 (autoescape) + HTMX local (docs/specs/05).
+
+Toute route passe par :func:`AdminApp.ctx` : Host autorisé, aucun en-tête ``Authorization``
+(un jeton agent n'ouvre jamais l'admin), CIDR admin si ``trust_source_ip``, session valide ;
+tout POST exige en plus le jeton CSRF de la session et une ``Origin`` autorisée si présente.
+"""
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import csv
+import datetime as dt
+import hmac
+import io
+import json
+import math
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlencode
 
+import anyio
+import segno
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, PackageLoader
+from starlette.templating import Jinja2Templates
+
+from kura import __version__, auth, paths, policy
+from kura.admin.security import (
+    LOGIN_NONCE_COOKIE,
+    SESSION_COOKIE,
+    AdminSecurity,
+    PasswordPolicyError,
+    Session,
+    load_or_create_key,
+)
+from kura.httpsec import client_ip, host_allowed, origin_allowed
+from kura.indexer import note_row_facts_sql
 from kura.services import Services
+from kura.tokens import TokenError, TokenSpec
+from kura.util import iso, utcnow
+
+PAGE = 100
+ACTIONS = {
+    "revoke": ("Révoquer définitivement", "Le jeton ne pourra plus jamais être utilisé."),
+    "suspend": ("Suspendre", "Le jeton est refusé jusqu'à réactivation."),
+    "reactivate": ("Réactiver", "Le jeton redevient utilisable."),
+    "rotate": ("Faire tourner", "Un nouveau secret est généré ; l'ancien est invalide immédiatement."),
+}
+MESSAGES = {
+    "saved": "Enregistré.",
+    "revoked": "Jeton révoqué.",
+    "suspended": "Jeton suspendu.",
+    "reactivated": "Jeton réactivé.",
+    "ack": "Alerte acquittée.",
+    "password": "Mot de passe modifié : reconnectez-vous.",
+    "totp_on": "TOTP activé.",
+    "totp_off": "TOTP désactivé.",
+    "session_revoked": "Session révoquée.",
+    "conflict": "Conflit mis à jour.",
+}
+
+
+def _env() -> Environment:
+    env = Environment(loader=PackageLoader("kura.admin", "templates"), autoescape=True)
+    env.filters["fromjson"] = lambda s: json.loads(s) if s else None
+    env.globals["SENSITIVITIES"] = policy.SENSITIVITIES
+    env.globals["version"] = __version__
+    return env
+
+
+@dataclass
+class Ctx:
+    session: Session
+    ip: str | None
+
+
+class AdminApp:
+    def __init__(self, svc: Services) -> None:
+        self.svc = svc
+        self.sec = AdminSecurity(
+            svc.db, svc.settings.admin, load_or_create_key(svc.settings.storage.data_dir / "session.key")
+        )
+        self.templates = Jinja2Templates(env=_env())
+        server = svc.settings.server
+        self.hosts = server.allowed_hosts()
+        self.origins = server.allowed_origins()
+
+    # -- garde --------------------------------------------------------------------------
+    def precheck(self, request: Request) -> Response | None:
+        ip = client_ip(request.scope)
+        if not host_allowed(request.headers.get("host"), self.hosts):
+            return PlainTextResponse("Hôte non autorisé.", status_code=421)
+        if request.headers.get("authorization"):
+            self.svc.audit.security("admin_bearer_rejected", "forbidden", ip=ip)
+            return PlainTextResponse("Les jetons d'agent n'ouvrent pas l'administration.", status_code=403)
+        rt = self.svc.runtime
+        if rt.trust_source_ip and not auth.ip_in_cidrs(ip, rt.admin_cidrs()):
+            self.svc.audit.security("admin_ip_rejected", "forbidden", ip=ip)
+            return PlainTextResponse("Adresse source non autorisée.", status_code=403)
+        if request.method == "POST" and not origin_allowed(request.headers.get("origin"), self.origins):
+            return PlainTextResponse("Origine non autorisée.", status_code=403)
+        return None
+
+    def _login_redirect(self, request: Request) -> Response:
+        if request.headers.get("hx-request"):
+            return Response(status_code=401, headers={"HX-Redirect": "/admin/login"})
+        return RedirectResponse("/admin/login", status_code=303)
+
+    async def ctx(self, request: Request, *, post: bool = False) -> Ctx | Response:
+        early = self.precheck(request)
+        if early is not None:
+            return early
+        sess = self.sec.get_session(request.cookies.get(SESSION_COOKIE))
+        if sess is None or sess.stage != "ok":
+            if post:
+                return PlainTextResponse("Session requise.", status_code=403)
+            return self._login_redirect(request)
+        if post:
+            form = await request.form()
+            token = str(form.get("csrf_token") or request.headers.get("x-csrf-token") or "")
+            if not hmac.compare_digest(token, sess.csrf):
+                self.svc.audit.security("admin_csrf_rejected", "forbidden", ip=client_ip(request.scope))
+                return PlainTextResponse("Jeton CSRF invalide.", status_code=403)
+        return Ctx(sess, client_ip(request.scope))
+
+    def render(self, request: Request, name: str, ctx: Ctx | None, status: int = 200, **kw: Any) -> HTMLResponse:
+        data = {
+            "csrf": ctx.session.csrf if ctx else "",
+            "msg": MESSAGES.get(str(request.query_params.get("ok", ""))),
+            "trust_source_ip": self.svc.runtime.trust_source_ip,
+            "nav": name,
+            **kw,
+        }
+        return self.templates.TemplateResponse(request, name, data, status_code=status)
+
+    def audit(self, ctx: Ctx | None, action: str, status: str = "ok", **args: Any) -> None:
+        self.svc.audit.admin(action, status, ip=ctx.ip if ctx else None, **args)
+
+    # -- données ------------------------------------------------------------------------
+    def dashboard_data(self) -> dict[str, Any]:
+        db = self.svc.db
+        since = iso(utcnow() - dt.timedelta(hours=24))
+        writes = sorted(policy.WRITE_TOOLS | policy.CREATE_TOOLS | {"flag_conflict"})
+        marks = ",".join("?" for _ in writes)
+        per_token = db.fetchall(
+            "SELECT COALESCE(token_name, '(inconnu)') AS name, COUNT(*) AS requests, "  # noqa: S608
+            "SUM(status <> 'ok') AS errors, SUM(status IN ('not_found','forbidden')) AS refusals, "
+            f"SUM(status = 'ok' AND tool_or_action IN ({marks})) AS writes "
+            "FROM audit_log WHERE kind='mcp' AND ts >= ? GROUP BY token_name ORDER BY requests DESC",
+            [*writes, since],
+        )
+        distinct = {
+            r[0]: r[1]
+            for r in db.fetchall(
+                "SELECT a.token_name, COUNT(DISTINCT j.value) FROM audit_log a, json_each(a.notes_json) j "
+                "WHERE a.kind='mcp' AND a.ts >= ? AND a.status='ok' AND a.tool_or_action='read_note' "
+                "GROUP BY a.token_name",
+                (since,),
+            )
+        }
+        counts = self.svc.indexer.counts()
+        visible_any: set[str] = set()
+        for t in self.svc.tokens.list():
+            if t["status"] == "active":
+                visible_any |= set(self.visible_paths(t))
+        git = self.svc.git
+        return {
+            "per_token": [dict(r) | {"distinct": distinct.get(r["name"], 0)} for r in per_token],
+            "alerts": self.svc.alerts.open_alerts(),
+            "counts": counts,
+            "visible_any": len(visible_any),
+            "last_scan": self.svc.indexer.last_scan,
+            "last_stats": self.svc.indexer.last_stats,
+            "git_last": git.last_commit(),
+            "git_error": git.last_error,
+            "git_pending": db.scalar("SELECT COUNT(*) FROM git_pending"),
+            "uptime": str(dt.timedelta(seconds=int(utcnow().timestamp() - self.svc.started_at))),
+        }
+
+    def scope_of(self, token_row: dict[str, Any]) -> policy.Scope:
+        out = auth.evaluate(
+            token_row | {"status": "active", "expires_at": None},
+            token_row["token_hash"],
+            now=utcnow(),
+            ip=None,
+            trust_source_ip=False,
+            default_limits=self.svc.runtime.default_limits(),
+            excludes=self.svc.runtime.excludes(),
+        )
+        assert out.principal is not None
+        return out.principal.scope
+
+    def visible_paths(self, token_row: dict[str, Any], *, writable: bool = False) -> list[str]:
+        """Exactement l'ensemble que le serveur exposerait (même fonction SQL de politique)."""
+        scope = self.scope_of(token_row)
+        fn = "kura_writable" if writable else "kura_visible"
+        rows = self.svc.db.fetchall(
+            f"SELECT n.path FROM notes n WHERE {fn}(?, {note_row_facts_sql()}) = 1 ORDER BY n.path",  # noqa: S608
+            (scope.to_json(),),
+        )
+        return [r[0] for r in rows]
+
+    def folders(self) -> list[str]:
+        out: set[str] = set()
+        for (p,) in self.svc.db.fetchall("SELECT path FROM notes"):
+            parts = p.split("/")[:-1]
+            if parts:
+                out.add(parts[0])
+            if len(parts) >= 2:
+                out.add("/".join(parts[:2]))
+        return sorted(out)
+
+
+def _lines(value: Any) -> list[str]:
+    return [x.strip() for x in str(value or "").replace("\r", "").split("\n") if x.strip()]
+
+
+def _opt_int(value: Any) -> int | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    if not s.isdigit():
+        raise TokenError("les quotas doivent être des entiers positifs")
+    return int(s)
+
+
+def spec_from_form(form: Any) -> TokenSpec:
+    projects = str(form.get("projects_allow") or "").strip()
+    expires = str(form.get("expires_at") or "").strip()
+    exp_iso = None
+    if expires:
+        try:
+            exp = dt.datetime.fromisoformat(expires)
+        except ValueError as e:
+            raise TokenError("date d'expiration invalide") from e
+        if exp.tzinfo is None:
+            exp = exp.astimezone()
+        exp_iso = iso(exp)
+    path_allow = _lines(form.get("path_allow")) + [f"{f}/**" for f in form.getlist("allow_folders")]
+    path_deny = _lines(form.get("path_deny")) + [f"{f}/**" for f in form.getlist("deny_folders")]
+    return TokenSpec(
+        name=str(form.get("name") or "").strip(),
+        agent=str(form.get("agent") or "").strip(),
+        llm=str(form.get("llm") or "").strip(),
+        description=str(form.get("description") or "").strip(),
+        sensitivities=[s for s in form.getlist("sensitivities") if s],
+        path_allow=list(dict.fromkeys(path_allow)),
+        path_deny=list(dict.fromkeys(path_deny)),
+        projects_allow=[p.strip() for p in projects.split(",") if p.strip()] if projects else None,
+        can_read=form.get("can_read") == "on",
+        can_write=form.get("can_write") == "on",
+        can_create=form.get("can_create") == "on",
+        allowed_cidrs=_lines(form.get("allowed_cidrs")),
+        expires_at=exp_iso,
+        rate_per_min=_opt_int(form.get("rate_per_min")),
+        rate_per_day=_opt_int(form.get("rate_per_day")),
+        bytes_per_hour=_opt_int(form.get("bytes_per_hour")),
+        breaker_notes=_opt_int(form.get("breaker_notes")),
+        breaker_window_min=_opt_int(form.get("breaker_window_min")),
+    )
+
+
+def _set_session_cookie(resp: Response, value: str) -> None:
+    resp.set_cookie(SESSION_COOKIE, value, secure=True, httponly=True, samesite="strict", path="/admin")
 
 
 def mount_admin(app: FastAPI, svc: Services) -> None:
-    return None
+    A = AdminApp(svc)
+    app.state.admin = A
+    from importlib import resources
+
+    static_dir = resources.files("kura.admin") / "static"
+    app.mount("/admin/static", StaticFiles(directory=str(static_dir)), name="admin-static")
+
+    # -- login ----------------------------------------------------------------------------
+    @app.get("/admin", include_in_schema=False)
+    async def admin_root(request: Request) -> Response:
+        early = A.precheck(request)
+        return early or RedirectResponse("/admin/", status_code=307)
+
+    @app.get("/admin/login", include_in_schema=False)
+    async def login_form(request: Request) -> Response:
+        early = A.precheck(request)
+        if early:
+            return early
+        nonce = A.sec.login_nonce()
+        resp = A.render(
+            request, "login.html", None, login_csrf=A.sec.login_csrf(nonce), no_password=not A.sec.has_password()
+        )
+        resp.set_cookie(
+            LOGIN_NONCE_COOKIE, nonce, secure=True, httponly=True, samesite="strict", path="/admin", max_age=900
+        )
+        return resp
+
+    @app.post("/admin/login", include_in_schema=False)
+    async def login_submit(request: Request) -> Response:
+        early = A.precheck(request)
+        if early:
+            return early
+        ip = client_ip(request.scope) or "?"
+        form = await request.form()
+        if not A.sec.check_login_csrf(request.cookies.get(LOGIN_NONCE_COOKIE), str(form.get("csrf_token") or "")):
+            svc.audit.security("admin_csrf_rejected", "forbidden", ip=ip)
+            return PlainTextResponse("Jeton CSRF invalide.", status_code=403)
+
+        def fail(status: int = 200) -> Response:
+            nonce = A.sec.login_nonce()
+            resp = A.render(
+                request,
+                "login.html",
+                None,
+                status=status,
+                error="Identifiants invalides.",
+                login_csrf=A.sec.login_csrf(nonce),
+                no_password=not A.sec.has_password(),
+            )
+            resp.set_cookie(
+                LOGIN_NONCE_COOKIE, nonce, secure=True, httponly=True, samesite="strict", path="/admin", max_age=900
+            )
+            return resp
+
+        if A.sec.lockout_until(ip) is not None:
+            svc.audit.security("admin_login", "locked", ip=ip)
+            return fail(429)
+        password = str(form.get("password") or "")
+        ok = await anyio.to_thread.run_sync(A.sec.verify_password, password)
+        if not ok:
+            locked = A.sec.record_attempt(ip, False)
+            svc.audit.security("admin_login", "failed", ip=ip)
+            if locked:
+                svc.alerts.raise_alert("login_lockout", f"verrouillage de la connexion admin pour {ip}", dedupe=False)
+            return fail()
+        if A.sec.totp_enabled():
+            cookie = A.sec.create_session(ip, request.headers.get("user-agent"), stage="totp")
+            resp = RedirectResponse("/admin/totp", status_code=303)
+            _set_session_cookie(resp, cookie)
+            return resp
+        A.sec.record_attempt(ip, True)
+        svc.audit.security("admin_login", "ok", ip=ip)
+        cookie = A.sec.create_session(ip, request.headers.get("user-agent"))
+        resp = RedirectResponse("/admin/", status_code=303)
+        _set_session_cookie(resp, cookie)
+        resp.delete_cookie(LOGIN_NONCE_COOKIE, path="/admin")
+        return resp
+
+    @app.get("/admin/totp", include_in_schema=False)
+    async def totp_form(request: Request) -> Response:
+        early = A.precheck(request)
+        if early:
+            return early
+        sess = A.sec.get_session(request.cookies.get(SESSION_COOKIE))
+        if sess is None or sess.stage != "totp":
+            return RedirectResponse("/admin/login", status_code=303)
+        return A.render(request, "totp.html", Ctx(sess, client_ip(request.scope)))
+
+    @app.post("/admin/totp", include_in_schema=False)
+    async def totp_submit(request: Request) -> Response:
+        early = A.precheck(request)
+        if early:
+            return early
+        ip = client_ip(request.scope) or "?"
+        sess = A.sec.get_session(request.cookies.get(SESSION_COOKIE))
+        if sess is None or sess.stage != "totp":
+            return RedirectResponse("/admin/login", status_code=303)
+        form = await request.form()
+        if not hmac.compare_digest(str(form.get("csrf_token") or ""), sess.csrf):
+            return PlainTextResponse("Jeton CSRF invalide.", status_code=403)
+        if A.sec.lockout_until(ip) is not None:
+            A.sec.destroy(sess.sid_hash)
+            svc.audit.security("admin_totp", "locked", ip=ip)
+            return RedirectResponse("/admin/login", status_code=303)
+        if not A.sec.verify_totp(str(form.get("code") or "")):
+            locked = A.sec.record_attempt(ip, False)
+            svc.audit.security("admin_totp", "failed", ip=ip)
+            if locked:
+                svc.alerts.raise_alert("login_lockout", f"verrouillage (TOTP) pour {ip}", dedupe=False)
+                A.sec.destroy(sess.sid_hash)
+                return RedirectResponse("/admin/login", status_code=303)
+            return A.render(request, "totp.html", Ctx(sess, ip), error="Code invalide.")
+        A.sec.destroy(sess.sid_hash)  # rotation : nouvel identifiant après authentification complète
+        A.sec.record_attempt(ip, True)
+        svc.audit.security("admin_login", "ok", ip=ip, totp=True)
+        cookie = A.sec.create_session(ip, request.headers.get("user-agent"))
+        resp = RedirectResponse("/admin/", status_code=303)
+        _set_session_cookie(resp, cookie)
+        return resp
+
+    @app.post("/admin/logout", include_in_schema=False)
+    async def logout(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        A.sec.destroy(c.session.sid_hash)
+        A.audit(c, "logout")
+        resp = RedirectResponse("/admin/login", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE, path="/admin")
+        return resp
+
+    # -- tableau de bord ------------------------------------------------------------------
+    @app.get("/admin/", include_in_schema=False)
+    async def dashboard(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        data = await anyio.to_thread.run_sync(A.dashboard_data)
+        return A.render(request, "dashboard.html", c, **data)
+
+    @app.post("/admin/alerts/{alert_id}/ack", include_in_schema=False)
+    async def ack(request: Request, alert_id: int) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        svc.alerts.acknowledge(alert_id)
+        A.audit(c, "alert_ack", alert_id=alert_id)
+        return RedirectResponse("/admin/?ok=ack", status_code=303)
+
+    # -- jetons ---------------------------------------------------------------------------
+    @app.get("/admin/tokens", include_in_schema=False)
+    async def tokens(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return A.render(request, "tokens.html", c, tokens=svc.tokens.list())
+
+    @app.get("/admin/empty", include_in_schema=False)
+    async def empty(request: Request) -> Response:
+        c = await A.ctx(request)
+        return c if isinstance(c, Response) else HTMLResponse("")
+
+    @app.get("/admin/tokens/new", include_in_schema=False)
+    async def token_new(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return A.render(
+            request,
+            "token_form.html",
+            c,
+            spec=TokenSpec(name="", agent=""),
+            token=None,
+            folders=A.folders(),
+            defaults=svc.runtime.default_limits(),
+        )
+
+    @app.post("/admin/tokens/new", include_in_schema=False)
+    async def token_create(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        form = await request.form()
+        try:
+            spec = spec_from_form(form)
+            tid, plain = svc.tokens.create(spec)
+        except TokenError as e:
+            return A.render(
+                request,
+                "token_form.html",
+                c,
+                status=400,
+                error=str(e),
+                spec=locals().get("spec"),
+                token=None,
+                folders=A.folders(),
+                defaults=svc.runtime.default_limits(),
+            )
+        A.audit(c, "token_create", token_id=tid, name=spec.name)
+        return A.render(
+            request,
+            "token_secret.html",
+            c,
+            plain=plain,
+            token=svc.tokens.get(tid),
+            url=f"https://{svc.settings.server.public_hostnames[0]}:{svc.settings.server.port}/mcp",
+        )
+
+    @app.get("/admin/tokens/{tid}/edit", include_in_schema=False)
+    async def token_edit(request: Request, tid: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        row = svc.tokens.get(tid)
+        if row is None or row["status"] == "revoked":
+            return A.render(request, "error.html", c, status=404, error="Jeton introuvable ou révoqué.")
+        return A.render(
+            request,
+            "token_form.html",
+            c,
+            spec=svc.tokens.spec_from_row(row),
+            token=row,
+            folders=A.folders(),
+            defaults=svc.runtime.default_limits(),
+        )
+
+    @app.post("/admin/tokens/{tid}/edit", include_in_schema=False)
+    async def token_update(request: Request, tid: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        form = await request.form()
+        row = svc.tokens.get(tid)
+        try:
+            spec = spec_from_form(form)
+            svc.tokens.update(tid, spec)
+        except TokenError as e:
+            return A.render(
+                request,
+                "token_form.html",
+                c,
+                status=400,
+                error=str(e),
+                spec=locals().get("spec"),
+                token=row,
+                folders=A.folders(),
+                defaults=svc.runtime.default_limits(),
+            )
+        A.audit(c, "token_update", token_id=tid, name=spec.name)
+        return RedirectResponse("/admin/tokens?ok=saved", status_code=303)
+
+    @app.get("/admin/tokens/{tid}/confirm/{action}", include_in_schema=False)
+    async def token_confirm(request: Request, tid: str, action: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        row = svc.tokens.get(tid)
+        if row is None or action not in ACTIONS:
+            return HTMLResponse("", status_code=404)
+        label, detail = ACTIONS[action]
+        return A.render(request, "confirm.html", c, token=row, action=action, label=label, detail=detail)
+
+    @app.post("/admin/tokens/{tid}/{action}", include_in_schema=False)
+    async def token_action(request: Request, tid: str, action: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        row = svc.tokens.get(tid)
+        if row is None or action not in ACTIONS:
+            return A.render(request, "error.html", c, status=404, error="Action ou jeton inconnu.")
+        try:
+            if action == "revoke":
+                svc.tokens.revoke(tid)
+            elif action == "suspend":
+                svc.tokens.suspend(tid, "admin")
+            elif action == "reactivate":
+                if svc.tokens.reactivate(tid):
+                    svc.limiter.reset(tid)
+                    svc.breaker.reset(tid)
+            elif action == "rotate":
+                plain = svc.tokens.rotate(tid)
+                A.audit(c, "token_rotate", token_id=tid, name=row["name"])
+                return A.render(
+                    request,
+                    "token_secret.html",
+                    c,
+                    plain=plain,
+                    token=svc.tokens.get(tid),
+                    url=f"https://{svc.settings.server.public_hostnames[0]}:{svc.settings.server.port}/mcp",
+                )
+        except TokenError as e:
+            return A.render(request, "error.html", c, status=400, error=str(e))
+        A.audit(c, f"token_{action}", token_id=tid, name=row["name"])
+        ok = {"revoke": "revoked", "suspend": "suspended", "reactivate": "reactivated"}[action]
+        return RedirectResponse(f"/admin/tokens?ok={ok}", status_code=303)
+
+    @app.get("/admin/tokens/{tid}/preview", include_in_schema=False)
+    async def token_preview(request: Request, tid: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        row = svc.tokens.get(tid)
+        if row is None:
+            return A.render(request, "error.html", c, status=404, error="Jeton introuvable.")
+        q = request.query_params
+        visible = A.visible_paths(row)
+        writable = set(A.visible_paths(row, writable=True))
+        folder = (q.get("folder") or "").strip().rstrip("/")
+        sens = q.get("sensitivity") or ""
+        meta = {r[0]: r[1] for r in svc.db.fetchall("SELECT path, sensitivity FROM notes")}
+        items = [p for p in visible if (not folder or p.startswith(folder + "/")) and (not sens or meta.get(p) == sens)]
+        page = max(1, int(q.get("page") or 1)) if (q.get("page") or "1").isdigit() else 1
+        explain = None
+        test_path = (q.get("test_path") or "").strip()
+        if test_path:
+            explain = await anyio.to_thread.run_sync(explain_path, svc, A.scope_of(row), test_path)
+        return A.render(
+            request,
+            "preview.html",
+            c,
+            token=row,
+            total=len(visible),
+            writable_count=len(writable),
+            items=items[(page - 1) * PAGE : page * PAGE],
+            filtered=len(items),
+            page=page,
+            pages=max(1, math.ceil(len(items) / PAGE)),
+            writable=writable,
+            meta=meta,
+            folder=folder,
+            sens=sens,
+            folders=A.folders(),
+            test_path=test_path,
+            explain=explain,
+        )
+
+    # -- audit ----------------------------------------------------------------------------
+    def audit_query(q: Any) -> tuple[str, list[Any]]:
+        cond, params = ["1=1"], []
+        if q.get("since"):
+            cond.append("ts >= ?")
+            params.append(q.get("since"))
+        if q.get("until"):
+            cond.append("ts <= ?")
+            params.append(q.get("until") + "T23:59:59.999Z" if len(q.get("until")) == 10 else q.get("until"))
+        for key, col in (("token", "token_id"), ("kind", "kind"), ("tool", "tool_or_action"), ("status", "status")):
+            if q.get(key):
+                cond.append(f"{col} = ?")
+                params.append(q.get(key))
+        if q.get("path"):
+            cond.append("instr(notes_json, ?) > 0")
+            params.append(json.dumps(q.get("path"), ensure_ascii=False)[1:-1])
+        return " AND ".join(cond), params
+
+    @app.get("/admin/audit", include_in_schema=False)
+    async def audit_list(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        q = request.query_params
+        where, params = audit_query(q)
+        total = svc.db.scalar(f"SELECT COUNT(*) FROM audit_log WHERE {where}", params)  # noqa: S608
+        page = int(q.get("page")) if (q.get("page") or "").isdigit() and int(q.get("page")) > 0 else 1
+        rows = svc.db.fetchall(
+            f"SELECT * FROM audit_log WHERE {where} ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
+            [*params, PAGE, (page - 1) * PAGE],
+        )
+        filters = {k: q.get(k) or "" for k in ("since", "until", "token", "kind", "tool", "status", "path")}
+        return A.render(
+            request,
+            "audit.html",
+            c,
+            rows=[dict(r) for r in rows],
+            total=total,
+            page=page,
+            pages=max(1, math.ceil(total / PAGE)),
+            f=filters,
+            qs=urlencode({k: v for k, v in filters.items() if v}),
+            tokens=svc.tokens.list(),
+        )
+
+    @app.get("/admin/audit/export.csv", include_in_schema=False)
+    async def audit_csv(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        where, params = audit_query(request.query_params)
+        rows = svc.db.fetchall(f"SELECT * FROM audit_log WHERE {where} ORDER BY id LIMIT 100000", params)  # noqa: S608
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        cols = [
+            "id",
+            "ts",
+            "kind",
+            "token_id",
+            "token_name",
+            "ip",
+            "tool_or_action",
+            "args_json",
+            "status",
+            "notes_json",
+            "bytes_out",
+            "duration_ms",
+            "commit_sha",
+            "request_id",
+        ]
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([_csv_safe(r[k]) for k in cols])
+        A.audit(c, "audit_export", rows=len(rows))
+        return Response(
+            buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="kura-audit.csv"'},
+        )
+
+    @app.get("/admin/audit/{entry_id}", include_in_schema=False)
+    async def audit_detail(request: Request, entry_id: int) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        row = svc.db.fetchone("SELECT * FROM audit_log WHERE id=?", (entry_id,))
+        if row is None:
+            return A.render(request, "error.html", c, status=404, error="Entrée introuvable.")
+        d = dict(row)
+        d["args"] = json.loads(d["args_json"] or "{}")
+        d["notes"] = json.loads(d["notes_json"] or "[]")
+        return A.render(request, "audit_detail.html", c, e=d)
+
+    @app.get("/admin/commit/{sha}", include_in_schema=False)
+    async def commit_view(request: Request, sha: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        path = request.query_params.get("path")
+        try:
+            if path:
+                paths.validate_rel(path)
+            text = await anyio.to_thread.run_sync(lambda: svc.git.show(sha, path))
+        except Exception:
+            return A.render(request, "error.html", c, status=404, error="Commit introuvable.")
+        A.audit(c, "commit_view", sha=sha)
+        return A.render(request, "commit.html", c, sha=sha, path=path, text=text)
+
+    # -- notes non classées / conflits --------------------------------------------------
+    @app.get("/admin/unclassified", include_in_schema=False)
+    async def unclassified(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        marks = ",".join("?" for _ in policy.SENSITIVITIES)
+        rows = svc.db.fetchall(
+            "SELECT path, title, sensitivity, parse_error FROM notes WHERE parse_error IS NOT NULL "  # noqa: S608
+            f"OR sensitivity IS NULL OR sensitivity NOT IN ({marks}) ORDER BY path",
+            policy.SENSITIVITIES,
+        )
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            folder = r["path"].rsplit("/", 1)[0] if "/" in r["path"] else "(racine)"
+            groups.setdefault(folder, []).append(dict(r))
+        return A.render(request, "unclassified.html", c, groups=groups, total=len(rows))
+
+    @app.get("/admin/conflicts", include_in_schema=False)
+    async def conflicts(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        status = request.query_params.get("status") or "open"
+        if status not in ("open", "resolved", "dismissed", "all"):
+            status = "open"
+        rows = svc.db.fetchall(
+            "SELECT * FROM conflicts WHERE (? = 'all' OR status = ?) ORDER BY id DESC LIMIT 500", (status, status)
+        )
+        return A.render(request, "conflicts.html", c, rows=[dict(r) for r in rows], cstatus=status)
+
+    @app.post("/admin/conflicts/{cid}", include_in_schema=False)
+    async def conflict_update(request: Request, cid: int) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        form = await request.form()
+        status = str(form.get("status") or "")
+        if status not in ("resolved", "dismissed", "open"):
+            return A.render(request, "error.html", c, status=400, error="Statut invalide.")
+        note = str(form.get("admin_note") or "")[:2000]
+        svc.db.execute(
+            "UPDATE conflicts SET status=?, admin_note=?, resolved_at=? WHERE id=?",
+            (status, note, iso() if status != "open" else None, cid),
+        )
+        A.audit(c, "conflict_update", conflict_id=cid, status=status)
+        return RedirectResponse("/admin/conflicts?ok=conflict", status_code=303)
+
+    # -- paramètres ---------------------------------------------------------------------
+    def settings_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
+        rt = svc.runtime
+        lim = rt.default_limits()
+        return A.render(
+            request,
+            "settings.html",
+            c,
+            status=status,
+            extra_excludes="\n".join(rt.get("extra_excludes", [])),
+            builtin_excludes=svc.settings.effective_excludes(),
+            inbox_dir=rt.inbox_dir(),
+            lim=lim,
+            agent_cidrs="\n".join(rt.agent_cidrs()),
+            admin_cidrs="\n".join(rt.admin_cidrs()),
+            retention=rt.audit_retention_days(),
+            totp_enabled=A.sec.totp_enabled(),
+            sessions=A.sec.list_sessions(),
+            current=c.session.sid_hash,
+            server=svc.settings.server,
+            **kw,
+        )
+
+    @app.get("/admin/settings", include_in_schema=False)
+    async def settings_get(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return settings_view(request, c)
+
+    @app.post("/admin/settings", include_in_schema=False)
+    async def settings_post(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        try:
+            values: dict[str, Any] = {
+                "extra_excludes": _lines(f.get("extra_excludes")),
+                "inbox_dir": str(f.get("inbox_dir") or "").strip(),
+                "agent_allowed_cidrs": _lines(f.get("agent_allowed_cidrs")),
+                "admin_allowed_cidrs": _lines(f.get("admin_allowed_cidrs")),
+            }
+            for k in (
+                "rate_per_min",
+                "rate_per_day",
+                "bytes_per_hour",
+                "breaker_notes",
+                "breaker_window_min",
+                "audit_retention_days",
+            ):
+                v = str(f.get(k) or "").strip()
+                if not v.isdigit():
+                    raise ValueError(f"{k} doit être un entier > 0")
+                values[k] = int(v)
+            if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
+                raise ValueError("ces CIDR admin excluraient votre propre adresse")
+            svc.runtime.validate_and_save(values)
+        except ValueError as e:
+            return settings_view(request, c, status=400, error=str(e))
+        A.audit(c, "settings_update", keys=sorted(values))
+        return RedirectResponse("/admin/settings?ok=saved", status_code=303)
+
+    @app.post("/admin/settings/password", include_in_schema=False)
+    async def password_post(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        old, new, confirm = (str(f.get(k) or "") for k in ("old", "new", "confirm"))
+        if not await anyio.to_thread.run_sync(A.sec.verify_password, old):
+            A.audit(c, "password_change", "failed")
+            return settings_view(request, c, status=400, error="Ancien mot de passe incorrect.")
+        if new != confirm:
+            return settings_view(request, c, status=400, error="Les deux saisies diffèrent.")
+        try:
+            await anyio.to_thread.run_sync(A.sec.set_password, new)
+        except PasswordPolicyError as e:
+            return settings_view(request, c, status=400, error=str(e))
+        A.audit(c, "password_change")
+        resp = RedirectResponse("/admin/login?ok=password", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE, path="/admin")
+        return resp
+
+    @app.post("/admin/settings/totp/start", include_in_schema=False)
+    async def totp_start(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        secret = A.sec.new_totp_secret()
+        A.sec.set_pending_totp(c.session.sid_hash, secret)
+        qr = segno.make(A.sec.provisioning_uri(secret), error="m")
+        svg = qr.svg_inline(scale=5, dark="#000", light="#fff")
+        return settings_view(request, c, totp_setup={"secret": secret, "svg": svg})
+
+    @app.post("/admin/settings/totp/confirm", include_in_schema=False)
+    async def totp_confirm(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        secret = c.session.pending_totp_secret
+        if not secret or not A.sec.verify_totp(str(f.get("code") or ""), secret):
+            A.audit(c, "totp_enable", "failed")
+            return settings_view(request, c, status=400, error="Code TOTP invalide : recommencer l'activation.")
+        A.sec.enable_totp(secret)
+        A.sec.set_pending_totp(c.session.sid_hash, None)
+        A.audit(c, "totp_enable")
+        return RedirectResponse("/admin/settings?ok=totp_on", status_code=303)
+
+    @app.post("/admin/settings/totp/disable", include_in_schema=False)
+    async def totp_disable(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        if not await anyio.to_thread.run_sync(A.sec.verify_password, str(f.get("password") or "")) or not (
+            A.sec.verify_totp(str(f.get("code") or ""))
+        ):
+            A.audit(c, "totp_disable", "failed")
+            return settings_view(request, c, status=400, error="Mot de passe ou code invalide.")
+        A.sec.disable_totp()
+        A.audit(c, "totp_disable")
+        return RedirectResponse("/admin/settings?ok=totp_off", status_code=303)
+
+    @app.post("/admin/settings/sessions/{sid}/revoke", include_in_schema=False)
+    async def session_revoke(request: Request, sid: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        A.sec.destroy(sid)
+        A.audit(c, "session_revoke")
+        return RedirectResponse("/admin/settings?ok=session_revoked", status_code=303)
+
+
+def _csv_safe(v: Any) -> Any:
+    """Neutralise l'injection de formules dans un tableur."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
+def explain_path(svc: Services, scope: policy.Scope, raw: str) -> dict[str, Any]:
+    """« Tester un chemin » : décision de la politique serveur sur le fichier ACTUEL, expliquée."""
+    try:
+        rel, disk = svc.vault.resolve(raw)
+    except paths.InvalidPath as e:
+        return {"path": raw, "visible": False, "writable": False, "reason": f"chemin refusé : {e.reason}"}
+    except paths.PathNotFound as e:
+        return {"path": raw, "visible": False, "writable": False, "reason": f"introuvable sur disque ({e.reason})"}
+    try:
+        nf = svc.vault.read_disk(rel, disk)
+    except Exception:
+        return {"path": rel, "visible": False, "writable": False, "reason": "illisible"}
+    vis = policy.visibility(scope, nf.facts())
+    wr = policy.write_access(scope, nf.facts())
+    return {
+        "path": rel,
+        "visible": vis.allowed,
+        "writable": wr.allowed,
+        "reason": vis.reason,
+        "write_reason": wr.reason,
+    }
