@@ -123,7 +123,8 @@ age_recipients = ["{ident.to_public()}"]
     ctx = ssl.create_default_context(cafile=str(cfg / "tls" / "server.pem"))
     client = httpx.Client(base_url=f"https://127.0.0.1:{port}", verify=ctx, headers={"Host": HOST}, timeout=10)
     try:
-        for _ in range(150):
+        # KURA_TEST_STARTUP_S : délai de démarrage (image arm64 émulée par qemu : ~90 s au lieu de ~2 s)
+        for _ in range(int(float(os.environ.get("KURA_TEST_STARTUP_S", "30")) * 5)):
             try:
                 if client.get("/healthz").status_code == 200:
                     break
