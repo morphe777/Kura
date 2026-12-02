@@ -19,6 +19,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from kura.policy import SQL_FUNCTIONS
 from kura.util import iso, utcnow
 
 log = logging.getLogger("kura.db")
@@ -43,7 +44,9 @@ def latest_version() -> int:
 
 
 class Database:
-    def __init__(self, path: Path, *, functions: Sequence[tuple[str, int, Callable[..., Any]]] = ()):
+    def __init__(
+        self, path: Path, *, functions: Sequence[tuple[str, int, Callable[..., Any]]] = SQL_FUNCTIONS
+    ):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = threading.RLock()
