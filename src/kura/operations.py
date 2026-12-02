@@ -91,7 +91,7 @@ def _fts_query(query: str) -> str:
 def safe_filename(title: str) -> str:
     s = unicodedata.normalize("NFC", title)
     s = _SLUG_BAD.sub(" ", s)
-    s = re.sub(r"\s+", " ", s).strip().strip(".").strip()
+    s = re.sub(r"\s+", " ", s).lstrip(". ").rstrip(" .")
     s = s[:100].rstrip(" .")
     return s or "note"
 

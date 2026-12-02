@@ -204,7 +204,7 @@ def git(git_dir: Path, work_tree: Path, *args: str) -> str:
         "GIT_COMMITTER_EMAIL": "mehdi@kura.local",
     }
     return subprocess.run(
-        ["git", f"--git-dir={git_dir}", f"--work-tree={work_tree}", *args],
+        ["git", f"--git-dir={git_dir}", f"--work-tree={work_tree}", "-c", "core.quotepath=false", *args],
         check=True,
         capture_output=True,
         text=True,
