@@ -27,18 +27,38 @@ Fichiers de ce dossier :
    mkdir -p ~/kura/config/tls ~/kura/backups && chmod 700 ~/kura ~/kura/config ~/kura/backups
    ```
 
-## 2. Certificat TLS (CA locale)
+## 2. TLS et reverse proxy
 
-```sh
-brew install mkcert            # ou step-ca
-mkcert -install                # crée la CA locale ; sa CLÉ ne quitte jamais le Mac
-mkcert -cert-file ~/kura/config/tls/server.pem -key-file ~/kura/config/tls/server-key.pem kura.lan 198.51.100.8
-chmod 600 ~/kura/config/tls/server-key.pem
+Kura parle **toujours** HTTPS : jetons et notes ne circulent jamais en clair sur le LAN (menace T9). Deux montages :
+
+**A. Derrière un reverse proxy HTTPS (ex. Nginx Proxy Manager) — recommandé**
+
+```
+agent ──HTTPS (certificat public du RP)──▶ RP ──HTTPS (certificat PKI)──▶ Kura 198.51.100.8:8443
 ```
 
-- Distribuer **le certificat de la CA**, jamais sa clé (`mkcert -CAROOT` donne `rootCA.pem`), aux VMs clientes : `sudo cp rootCA.pem /usr/local/share/ca-certificates/kura-ca.crt && sudo update-ca-certificates`.
-- Pour Claude Code, tester aussi `NODE_EXTRA_CA_CERTS=/chemin/rootCA.pem`. Son effet sur MCP HTTP n'est pas confirmé.
-- DNS du homelab : `kura.lan` → `198.51.100.8`.
+1. Certificat **pour le tronçon RP → Kura**, émis par ta PKI. Son SAN couvre l'adresse que le RP utilise pour joindre Kura (ex. `198.51.100.8`, ou un nom interne). Le nom public n'a pas besoin d'y figurer.
+   - `config/tls/server.pem` : le certificat **suivi de la chaîne intermédiaire** ;
+   - `config/tls/server-key.pem` : la clé privée PEM, **sans phrase de passe**.
+2. `config.toml`, section `[server]` :
+   - `public_hostnames = ["kura.mondomaine.tld", "198.51.100.8"]` : le nom public **et** l'adresse interne ;
+   - `public_port = 443`.
+3. Proxy host dans le RP :
+   - domaine `kura.mondomaine.tld` ;
+   - schéma **`https`**, hôte `198.51.100.8`, port `8443` ;
+   - certificat SSL du RP et *Force SSL* activés ;
+   - websockets inutiles ;
+   - pas de cache.
+4. Optionnel, pour que le RP **vérifie** le certificat de Kura (avec NPM, onglet *Advanced*) :
+   ```nginx
+   proxy_ssl_verify on;
+   proxy_ssl_trusted_certificate /data/custom_ssl/ma-ca.pem;   # certificat de la CA de ta PKI
+   proxy_ssl_name 198.51.100.8;                                # nom présent dans le SAN
+   ```
+5. Pare-feu `pf` : le port 8443 du Mac mini n'est autorisé **que depuis l'IP du RP**.
+6. URL donnée aux agents : `https://kura.mondomaine.tld/mcp`. Admin : `https://kura.mondomaine.tld/admin/`.
+
+**B. Sans reverse proxy** : un certificat de ta PKI (ou mkcert), dont le SAN contient les `public_hostnames` (ex. `kura.lan`, `198.51.100.8`). La CA doit être installée sur chaque client : trust store Linux, et `NODE_EXTRA_CA_CERTS` pour Claude Code.
 
 ## 3. Configuration
 

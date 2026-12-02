@@ -549,3 +549,38 @@ def test_cli_set_password_and_reset_totp(env, monkeypatch, capsys):
     assert db.scalar("SELECT COUNT(*) FROM login_attempts") == 0
     actions = {r[0] for r in db.fetchall("SELECT tool_or_action FROM audit_log")}
     assert actions >= {"password_set_cli", "totp_reset_cli", "login_unlock_cli"}
+
+
+async def test_behind_reverse_proxy_public_port_443(env):
+    """RP HTTPS (port 443) devant Kura : Host et Origin sans port acceptés, URL /mcp publique sans port."""
+    s = make_settings(env, server={"public_hostnames": ["kura.example.tld"], "public_port": 443})
+    assert s.server.allowed_origins() == ["https://kura.example.tld", "https://kura.example.tld:8443"]
+    assert s.server.public_url("/mcp") == "https://kura.example.tld/mcp"
+    async with running_app(s) as app:
+        sec(app).set_password(PASSWORD)
+        async with http(app, base="https://kura.example.tld") as c:
+            r = await c.get("/admin/login")
+            assert r.status_code == 200
+            r = await c.post(
+                "/admin/login",
+                data={"csrf_token": csrf_of(r.text), "password": PASSWORD},
+                headers={"Origin": "https://kura.example.tld"},
+            )
+            assert r.status_code == 303
+            csrf = await page_csrf(c, "/admin/tokens/new")
+            r = await c.post(
+                "/admin/tokens/new",
+                headers={"Origin": "https://kura.example.tld"},
+                data={
+                    "csrf_token": csrf,
+                    "name": "rp@test",
+                    "agent": "rp",
+                    "can_read": "on",
+                    "sensitivities": ["technical"],
+                },
+            )
+            assert r.status_code == 200 and "https://kura.example.tld/mcp" in r.text
+            r = await c.post("/admin/logout", data={"csrf_token": csrf}, headers={"Origin": "https://evil.example.tld"})
+            assert r.status_code == 403
+        async with http(app, base="https://autre.example.tld") as c:
+            assert (await c.get("/admin/login")).status_code == 421

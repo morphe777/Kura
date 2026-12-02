@@ -471,7 +471,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             c,
             plain=plain,
             token=svc.tokens.get(tid),
-            url=f"https://{svc.settings.server.public_hostnames[0]}:{svc.settings.server.port}/mcp",
+            url=svc.settings.server.public_url("/mcp"),
         )
 
     @app.get("/admin/tokens/{tid}/edit", include_in_schema=False)
@@ -554,7 +554,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                     c,
                     plain=plain,
                     token=svc.tokens.get(tid),
-                    url=f"https://{svc.settings.server.public_hostnames[0]}:{svc.settings.server.port}/mcp",
+                    url=svc.settings.server.public_url("/mcp"),
                 )
         except TokenError as e:
             return A.render(request, "error.html", c, status=400, error=str(e))

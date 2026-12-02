@@ -66,6 +66,8 @@ class GitConfig(BaseModel):
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"  # noqa: S104 - dans le conteneur ; la restriction LAN = publication Docker + pf
     port: int = 8443
+    # Port vu par les clients. Derrière un reverse proxy HTTPS : 443 (défaut : port).
+    public_port: int | None = Field(default=None, ge=1, le=65535)
     public_hostnames: list[str] = Field(default_factory=lambda: ["kura.lan", "198.51.100.8"])
     tls_cert: Path = Path("/config/tls/server.pem")
     tls_key: Path = Path("/config/tls/server-key.pem")
@@ -76,22 +78,31 @@ class ServerConfig(BaseModel):
 
     _v_agent = field_validator("agent_allowed_cidrs", "admin_allowed_cidrs")(_check_cidrs)
 
+    def _ports(self) -> list[int]:
+        return sorted({self.port, self.public_port or self.port})
+
     def allowed_hosts(self) -> list[str]:
-        """Valeurs acceptées pour l'en-tête Host (avec et sans port)."""
+        """Valeurs acceptées pour l'en-tête Host (sans port, et avec port interne ou public)."""
         hosts: list[str] = []
         for h in self.public_hostnames:
             hh = f"[{h}]" if ":" in h else h
-            hosts += [hh, f"{hh}:{self.port}"]
+            hosts += [hh, *(f"{hh}:{p}" for p in self._ports())]
         return hosts
 
     def allowed_origins(self) -> list[str]:
         origins: list[str] = []
         for h in self.public_hostnames:
             hh = f"[{h}]" if ":" in h else h
-            origins += [f"https://{hh}:{self.port}"]
-            if self.port == 443:
-                origins.append(f"https://{hh}")
+            for p in self._ports():
+                origins.append(f"https://{hh}" if p == 443 else f"https://{hh}:{p}")
         return origins
+
+    def public_url(self, path: str = "") -> str:
+        """URL vue par les clients (premier nom public, port public)."""
+        h = self.public_hostnames[0] if self.public_hostnames else "localhost"
+        hh = f"[{h}]" if ":" in h else h
+        p = self.public_port or self.port
+        return f"https://{hh}{'' if p == 443 else f':{p}'}{path}"
 
 
 class StorageConfig(BaseModel):

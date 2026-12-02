@@ -53,7 +53,8 @@ def check_tls(settings: Settings) -> list[Finding]:
         out.append(Finding(OK, "tls", f"valide jusqu'au {not_after:%Y-%m-%d}"))
     san = {str(s).lower() for s in info["san"]}  # type: ignore[union-attr]
     missing = [h for h in settings.server.public_hostnames if h.lower() not in san]
-    if missing:
+    behind_proxy = settings.server.public_port not in (None, settings.server.port)
+    if missing and not behind_proxy:  # derrière un RP, le certificat ne couvre que l'adresse interne
         out.append(Finding(WARN, "tls", f"noms absents du SAN : {', '.join(missing)}"))
     if _mode(key) & 0o077:
         out.append(Finding(WARN, "tls", f"clé privée lisible par d'autres (mode {_mode(key):o})"))

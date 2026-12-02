@@ -19,7 +19,13 @@ sweep_author = "mehdi <mehdi@kura.local>"
 [server]
 host = "0.0.0.0"           # dans le conteneur ; restriction LAN = publication Docker + pf
 port = 8443
+# Noms (et IP) par lesquels on joint Kura. Derrière un reverse proxy : le nom public du RP
+# (ex. "kura.mondomaine.tld") ET l'adresse que le RP utilise pour joindre Kura (ex. "198.51.100.8").
 public_hostnames = ["kura.lan", "198.51.100.8"]
+# Port vu par les clients : 443 derrière un reverse proxy HTTPS (sinon, laisser commenté = port).
+# public_port = 443
+# Certificat du tronçon RP → Kura (ou client → Kura sans RP) : émis par la PKI/CA locale.
+# server.pem = certificat + chaîne intermédiaire ; server-key.pem = clé privée PEM sans phrase de passe.
 tls_cert = "/config/tls/server.pem"
 tls_key = "/config/tls/server-key.pem"
 trust_source_ip = false    # true seulement après test (cf. docs/specs/02)
