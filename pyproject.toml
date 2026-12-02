@@ -1,0 +1,80 @@
+[project]
+name = "kura"
+version = "0.1.0"
+description = "Kura (蔵) — passerelle MCP sécurisée vers le vault Obsidian Perso"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.0",
+    "fastapi>=0.165.0",
+    "jinja2>=3.1.6",
+    "mcp>=2,<3",
+    "pydantic-settings>=2.16.3",
+    "pyotp>=2.12.2",
+    "pyrage>=1.4.0",
+    "python-multipart>=0.0.34",
+    "python-ulid>=4.2.0",
+    "pyyaml>=6.0.4",
+    "ruamel-yaml>=0.19.1",
+    "segno>=1.6.6",
+    "uvicorn>=0.55.0",
+    "watchdog>=7.1.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "hypothesis>=6.170.27",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "trustme>=1.2.1",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[project.scripts]
+kura = "kura.cli:main"
+
+[tool.uv.build-backend]
+module-name = "kura"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ASYNC"]
+ignore = ["RUF001", "RUF002", "RUF003", "S101", "S603", "S607", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B", "SIM", "RUF", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["kura.policy", "kura.paths", "kura.auth"]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra -q"
+markers = [
+  "container: tests contre l'image Docker construite (make test-container)",
+  "slow: tests lents",
+]
+
+[tool.coverage.run]
+source = ["kura"]
+branch = true
