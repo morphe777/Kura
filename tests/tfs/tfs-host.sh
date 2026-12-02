@@ -2,7 +2,7 @@
 # Test T-FS, côté HÔTE (docs/specs/06). À lancer AVANT toute mise en service, sur un
 # DOSSIER DE TEST dans iCloud Drive monté comme /vault d'une stack de test — JAMAIS le vrai vault.
 #
-#   Terminal 1 (hôte)      : deploy/tfs-host.sh "<dossier de test>" [--git-dir <git-dir de test>] [--auto]
+#   Terminal 1 (hôte)      : tests/tfs/tfs-host.sh "<dossier de test>" [--git-dir <git-dir de test>] [--auto]
 #   Terminal 2 (conteneur) : docker exec -it kura-mcp kura selftest fs --dir /vault [--git-dir /git] \
 #                              [--rescan-copy /vault-copy]
 #

@@ -285,7 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_restore)
 
     st = sub.add_parser("selftest", help="Tests d'environnement").add_subparsers(dest="selftest_cmd", required=True)
-    sp = st.add_parser("fs", help="Test T-FS côté conteneur (avec deploy/tfs-host.sh côté hôte)")
+    sp = st.add_parser("fs", help="Test T-FS côté conteneur (avec tests/tfs/tfs-host.sh côté hôte)")
     sp.add_argument("--dir", required=True, help="dossier de TEST monté (jamais le vrai vault)")
     sp.add_argument("--git-dir", help="dépôt git de test")
     sp.add_argument("--rescan-copy", help="copie du vault pour mesurer le rescan complet")

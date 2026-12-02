@@ -1,6 +1,6 @@
 """``kura selftest fs`` : partie conteneur du test T-FS (docs/specs/06, 07 « Conteneur »).
 
-S'exécute sur un DOSSIER DE TEST (jamais le vrai vault) préparé par ``deploy/tfs-host.sh`` :
+S'exécute sur un DOSSIER DE TEST (jamais le vrai vault) préparé par ``tests/tfs/tfs-host.sh`` :
 le script hôte crée ``<dir>/kura-selftest/.marker`` ; sans ce marqueur le test refuse de
 démarrer. Les deux côtés se synchronisent par des fichiers dans ``kura-selftest/ctl/``.
 
@@ -94,11 +94,12 @@ def run_selftest(
     if wait > 0:
         # Attend une session FRAÎCHE du script hôte : marqueur présent et pas de « done » d'un essai précédent
         # (le script hôte supprime le marqueur et ctl/* au démarrage, puis recrée le marqueur).
-        say(f"En attente du script hôte (deploy/tfs-host.sh) pendant {wait:.0f} s au plus…")
+        say(f"En attente du script hôte (tests/tfs/tfs-host.sh) pendant {wait:.0f} s au plus…")
         _wait(lambda: (base / MARKER).is_file() and not (base / "ctl" / "done").exists(), wait, 0.5)
     if not (base / MARKER).is_file() or (base / "ctl" / "done").exists():
         raise SelftestError(
-            f"{base / MARKER} absent : lancer d'abord deploy/tfs-host.sh sur un DOSSIER DE TEST (jamais le vrai vault)"
+            f"{base / MARKER} absent : lancer d'abord tests/tfs/tfs-host.sh "
+            "sur un DOSSIER DE TEST (jamais le vrai vault)"
         )
     ctl = base / "ctl"
     ctl.mkdir(exist_ok=True)

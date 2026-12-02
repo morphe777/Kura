@@ -13,6 +13,9 @@ set -euo pipefail
 DOCKER_USERNAME="morphe777"
 REPO_NAME="kura"
 PLATFORM="linux/arm64"
+# Manifeste linux/arm64 (v8) de l'index python:3.12-slim épinglé dans deploy/Dockerfile
+# (sha256:5b5fe805…6016). Le builder « legacy » réutiliserait sinon une variante amd64 déjà présente en local.
+PYTHON_IMAGE_ARM64="python:3.12-slim@sha256:d85015f061f0c189e6cc615135bf107d344b9eedcfaaf9d13c45aca0377c6a35"
 BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 cd "$(dirname "$0")/.."
 
@@ -40,6 +43,7 @@ fi
 echo "🔨 Build de l'image ($PLATFORM, émulée : plusieurs minutes)..."
 docker build \
     --platform "$PLATFORM" \
+    --build-arg PYTHON_IMAGE="$PYTHON_IMAGE_ARM64" \
     --build-arg VERSION="$VERSION" \
     --build-arg BUILD_DATE="$BUILD_DATE" \
     -f deploy/Dockerfile \

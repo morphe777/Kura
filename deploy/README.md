@@ -8,11 +8,9 @@ Fichiers de ce dossier :
 |---|---|
 | `Dockerfile` | Image `kura` (python:3.12-slim épinglée par digest, uid 10001, git + tini + ca-certificates) |
 | `build-and-push.sh` | Build arm64 et push sur Docker Hub (`morphe777/kura`), depuis un commit tagué |
-| `tfs/compose.yaml`, `TFS.md` | Stack de test T-FS et son pas à pas |
 | `compose.yaml` | Stack Portainer `kura` (conteneur `kura-mcp`, image `morphe777/kura`) |
 | `stack.env.example` | Variables de la stack : des **chemins**, jamais de secrets |
 | `config.example.toml` | Modèle de `config.toml` (monté en lecture seule sur `/config`) |
-| `tfs-host.sh` | Test T-FS, côté hôte |
 | `pf.kura.conf.example` | Règles `pf` d'exemple |
 | `native/` | Repli natif launchd (seulement si le T-FS échoue partout) |
 
@@ -56,7 +54,7 @@ La config ne contient **aucun secret**. Le mot de passe admin, le TOTP et les je
 
 ## 4. Test T-FS — BLOQUANT
 
-À faire **avant toute mise en service**. Le pas à pas est dans **`deploy/TFS.md`** : un coffre Obsidian de test dans iCloud, le script `tfs-host.sh` dans le Terminal du Mac, la stack Portainer `kura-tfs` (`deploy/tfs/compose.yaml`).
+À faire **avant toute mise en service**. Le pas à pas est dans **`tests/tfs/README.md`** : un coffre Obsidian de test dans iCloud, le script `tfs-host.sh` dans le Terminal du Mac, la stack Portainer `kura-tfs` (`tests/tfs/compose.yaml`).
 
 Le test vérifie :
 - qu'une modif en place est visible **immédiatement** (20 tours) ;

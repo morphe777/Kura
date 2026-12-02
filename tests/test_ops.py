@@ -25,7 +25,7 @@ from kura.tlsutil import write_self_signed
 from kura.tokens import TokenSpec
 
 REPO = Path(__file__).resolve().parents[1]
-HOST_SCRIPT = REPO / "deploy" / "tfs-host.sh"
+HOST_SCRIPT = REPO / "tests" / "tfs" / "tfs-host.sh"
 
 
 def write_config(env, monkeypatch, *, recipients=(), extra: str = "") -> Path:

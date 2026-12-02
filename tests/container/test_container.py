@@ -305,7 +305,7 @@ def test_selftest_fs_in_container(stack):
     host = subprocess.Popen(
         [
             "bash",
-            str(REPO / "deploy" / "tfs-host.sh"),
+            str(REPO / "tests" / "tfs" / "tfs-host.sh"),
             str(stack["selftest"]),
             "--auto",
             "--rounds",
@@ -393,7 +393,7 @@ def test_compose_file_is_valid(tmp_path):
     assert svc["cap_drop"] == ["ALL"]
     assert svc["image"].startswith("morphe777/kura:") and not svc["image"].endswith(":latest")
     # stack de test T-FS
-    tfs = REPO / "deploy" / "tfs" / "compose.yaml"
+    tfs = REPO / "tests" / "tfs" / "compose.yaml"
     if tool == ["docker-compose"]:
         tmp2 = tmp_path / "tfs.yaml"
         tmp2.write_text("\n".join(x for x in tfs.read_text().splitlines() if not x.startswith("name:")))
