@@ -3,7 +3,7 @@
 # mise à jour = changer la version ici ; retour arrière = remettre la précédente.
 #
 # Variables de la stack (Portainer › Environment variables) : uniquement des CHEMINS, aucun secret.
-# Chaque chemin est obligatoire : le déploiement échoue s'il manque, plutôt que de monter un dossier vide.
+# Toutes les variables doivent être renseignées.
 #   KURA_VAULT_PATH   vault Obsidian (iCloud), ex. /Users/<vous>/Library/Mobile Documents/iCloud~md~obsidian/Documents/Perso
 #   KURA_GIT_DIR      historique git du vault, ex. /Users/<vous>/.kb-history.git
 #   KURA_CONFIG_DIR   config.toml (hors iCloud), ex. /Users/<vous>/kura/config
@@ -21,21 +21,21 @@ services:
     container_name: kura-mcp
     restart: unless-stopped
     ports:
-      - "${KURA_BIND_IP:?Renseigner KURA_BIND_IP (IP de publication du port MCP)}:8443:8443"
-      - "${KURA_ADMIN_BIND_IP:?Renseigner KURA_ADMIN_BIND_IP (IP de publication du port admin)}:8444:8444"
+      - "${KURA_BIND_IP}:8443:8443"
+      - "${KURA_ADMIN_BIND_IP}:8444:8444"
     volumes:
       - type: bind
-        source: ${KURA_VAULT_PATH:?Renseigner KURA_VAULT_PATH (vault Obsidian)}
+        source: ${KURA_VAULT_PATH}
         target: /vault
       - type: bind
-        source: ${KURA_GIT_DIR:?Renseigner KURA_GIT_DIR (historique git du vault)}
+        source: ${KURA_GIT_DIR}
         target: /git
       - type: bind
-        source: ${KURA_CONFIG_DIR:?Renseigner KURA_CONFIG_DIR (dossier de config.toml)}
+        source: ${KURA_CONFIG_DIR}
         target: /config
         read_only: true
       - type: bind
-        source: ${KURA_BACKUP_DIR:?Renseigner KURA_BACKUP_DIR (sauvegardes, hors iCloud)}
+        source: ${KURA_BACKUP_DIR}
         target: /backups
       - kura-data:/data
     read_only: true

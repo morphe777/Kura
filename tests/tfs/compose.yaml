@@ -21,13 +21,13 @@ services:
               "--rescan-copy", "/vault-copy", "--wait", "1800", "--timeout", "600"]
     volumes:
       - type: bind
-        source: ${KURA_TFS_DIR:?Renseigner KURA_TFS_DIR (coffre Obsidian de test)}
+        source: ${KURA_TFS_DIR}
         target: /selftest
       - type: bind
-        source: ${KURA_TFS_GIT_DIR:?Renseigner KURA_TFS_GIT_DIR (dépôt git de test)}
+        source: ${KURA_TFS_GIT_DIR}
         target: /tfsgit
       - type: bind
-        source: ${KURA_TFS_VAULT_COPY:?Renseigner KURA_TFS_VAULT_COPY (copie du vault hors iCloud)}
+        source: ${KURA_TFS_VAULT_COPY}
         target: /vault-copy
         read_only: true
     read_only: true

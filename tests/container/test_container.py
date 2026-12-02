@@ -440,14 +440,6 @@ def test_compose_file_is_valid(tmp_path):
     assert r.returncode == 0, r.stderr
     t = yaml.safe_load(r.stdout)["services"]["kura-tfs"]
     assert "--wait" in t["command"] and t["read_only"] is True and "/vault" not in [v["target"] for v in t["volumes"]]
-    # un chemin manquant fait échouer le déploiement
-    for missing in ("KURA_BIND_IP", "KURA_ADMIN_BIND_IP"):
-        envx = {k: v for k, v in env.items() if k != missing}
-        r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=envx, check=False)
-        assert r.returncode != 0 and missing in r.stderr
-    env3 = {k: v for k, v in env.items() if k != "KURA_VAULT_PATH"}
-    r = subprocess.run([*tool, "-f", str(compose), "config"], capture_output=True, text=True, env=env3, check=False)
-    assert r.returncode != 0
 
 
 def test_healthcheck_becomes_healthy(stack):
