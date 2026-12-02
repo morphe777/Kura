@@ -1,0 +1,274 @@
+"""Écrivain git unique (docs/specs/02 « Git », 04 « Git »).
+
+- Un commit par écriture d'agent, contenant UNIQUEMENT le fichier écrit (``commit -- <path>``).
+- Auteur = jeton ; committer = ``kura`` ; trailers ``KB-Token-Id`` / ``KB-Tool`` / ``KB-Request-Id``.
+- Balayage horaire des changements humains (auteur configurable, défaut ``mehdi``).
+- ``subprocess`` en liste d'arguments, jamais ``shell=True``, ``--`` avant les chemins,
+  pathspecs littéraux (``GIT_LITERAL_PATHSPECS=1`` : un nom contenant ``*`` n'est pas un glob),
+  hooks désactivés, environnement minimal, aucun remote, jamais de ``push``.
+- Verrou : ``threading.Lock`` + ``flock`` sur un fichier du volume de données (partagé avec la CLI).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import logging
+import os
+import re
+import subprocess
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+from kura.alerts import Alerts
+from kura.config import GitConfig
+from kura.db import Database
+from kura.util import iso
+
+log = logging.getLogger("kura.git")
+
+SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+_IDENT_RE = re.compile(r"^\s*(?P<name>[^<>]+?)\s*<(?P<email>[^<>\s]+)>\s*$")
+
+
+class GitError(Exception):
+    pass
+
+
+def parse_ident(value: str) -> tuple[str, str]:
+    m = _IDENT_RE.match(value or "")
+    if not m:
+        raise ValueError(f"identité git invalide : {value!r}")
+    return m.group("name"), m.group("email")
+
+
+def token_ident(token_name: str) -> tuple[str, str]:
+    slug = re.sub(r"[^a-z0-9._+-]", "-", token_name.lower().replace("@", "-"))
+    name = re.sub(r"[<>\n]", "", token_name)
+    return name, f"{slug}@kura.local"
+
+
+class GitWriter:
+    def __init__(
+        self, cfg: GitConfig, work_tree: Path, lock_path: Path, db: Database | None, alerts: Alerts | None
+    ) -> None:
+        self.cfg = cfg
+        self.enabled = cfg.enabled
+        self.git_dir = Path(cfg.git_dir)
+        self.work_tree = Path(work_tree)
+        self.lock_path = Path(lock_path)
+        self.db = db
+        self.alerts = alerts
+        self._tlock = threading.Lock()
+        self.last_error: str | None = None
+        self.committer = parse_ident(cfg.committer)
+        self.sweep_author = parse_ident(cfg.sweep_author)
+
+    # -- exécution ----------------------------------------------------------------------
+    def _env(self, author: tuple[str, str] | None) -> dict[str, str]:
+        home = str(self.lock_path.parent) if self.lock_path.parent.is_dir() else "/tmp"  # noqa: S108
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": home,
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_LITERAL_PATHSPECS": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_COMMITTER_NAME": self.committer[0],
+            "GIT_COMMITTER_EMAIL": self.committer[1],
+        }
+        if author:
+            env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"] = author
+        return env
+
+    def _run(
+        self, *args: str, author: tuple[str, str] | None = None, check: bool = True, input_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        cmd = [
+            "git",
+            f"--git-dir={self.git_dir}",
+            f"--work-tree={os.path.realpath(self.work_tree)}",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.quotepath=false",
+            *args,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                env=self._env(author),
+                timeout=self.cfg.timeout_seconds,
+                check=False,
+                input=input_text,
+                cwd=os.path.realpath(self.work_tree),
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise GitError(f"git {args[0]} : {type(e).__name__}") from e
+        if check and proc.returncode != 0:
+            # stderr git peut citer des chemins mais pas de contenu de note.
+            raise GitError(f"git {args[0]} a échoué ({proc.returncode}) : {proc.stderr.strip()[:300]}")
+        return proc
+
+    @contextlib.contextmanager
+    def locked(self) -> Iterator[None]:
+        with self._tlock:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+    def disk_rel(self, disk_path: Path) -> str:
+        return os.path.relpath(os.path.realpath(disk_path), os.path.realpath(self.work_tree))
+
+    def _has_head(self) -> bool:
+        return self._run("rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
+
+    # -- commits ------------------------------------------------------------------------
+    def commit_path(
+        self, disk_path: Path, *, token_name: str, token_id: str | None, tool: str, request_id: str
+    ) -> str | None:
+        """Commit du seul fichier ``disk_path``. Renvoie le SHA, ou None si rien à commiter.
+        Lève :class:`GitError` en cas d'échec."""
+        if not self.enabled:
+            return None
+        rel = self.disk_rel(disk_path)
+        if rel.startswith(".."):
+            raise GitError("chemin hors work-tree")
+        message = (
+            f"kura({tool}): {rel}\n\nKB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
+        )
+        with self.locked():
+            self._run("add", "--", rel)
+            if self._has_head():
+                diff = self._run("diff", "--cached", "--quiet", "HEAD", "--", rel, check=False)
+                if diff.returncode == 0:
+                    return None
+            self._run(
+                "commit",
+                "--no-verify",
+                "--quiet",
+                "-F",
+                "-",
+                "--",
+                rel,
+                author=token_ident(token_name),
+                input_text=message,
+            )
+            return self._run("rev-parse", "HEAD").stdout.strip()
+
+    def commit_agent_write(
+        self, disk_path: Path, *, token_name: str, token_id: str | None, tool: str, request_id: str
+    ) -> tuple[str | None, str | None]:
+        """(sha, warning). Un échec git n'annule jamais l'écriture : warning + alerte + file d'attente."""
+        try:
+            sha = self.commit_path(
+                disk_path, token_name=token_name, token_id=token_id, tool=tool, request_id=request_id
+            )
+            self.last_error = None
+            return sha, None
+        except GitError as e:
+            self.last_error = str(e)
+            log.error("git_commit_failed", extra={"tool": tool, "request_id": request_id})
+            if self.db is not None:
+                self.db.execute(
+                    "INSERT INTO git_pending (ts, path, token_id, token_name, tool, request_id, last_error) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (iso(), self.disk_rel(disk_path), token_id, token_name, tool, request_id, str(e)[:500]),
+                )
+            if self.alerts is not None:
+                self.alerts.raise_alert("git_failure", f"commit en échec ({tool}, requête {request_id})", dedupe=False)
+            return None, "écriture faite mais commit git en échec (réessai automatique au prochain cycle)"
+
+    def retry_pending(self) -> int:
+        """Rejoue les commits d'agent en échec (avant le balayage, pour garder la bonne attribution)."""
+        if not self.enabled or self.db is None:
+            return 0
+        done = 0
+        for row in self.db.fetchall("SELECT * FROM git_pending ORDER BY id"):
+            path = Path(os.path.realpath(self.work_tree)) / row["path"]
+            try:
+                if path.exists():
+                    self.commit_path(
+                        path,
+                        token_name=row["token_name"],
+                        token_id=row["token_id"],
+                        tool=row["tool"],
+                        request_id=row["request_id"],
+                    )
+                self.db.execute("DELETE FROM git_pending WHERE id=?", (row["id"],))
+                done += 1
+            except GitError as e:
+                self.db.execute(
+                    "UPDATE git_pending SET attempts=attempts+1, last_error=? WHERE id=?", (str(e)[:500], row["id"])
+                )
+                self.last_error = str(e)
+        return done
+
+    def sweep(self) -> str | None:
+        """Commit des changements humains (``add -A``), auteur ``sweep_author``."""
+        if not self.enabled:
+            return None
+        self.retry_pending()
+        with self.locked():
+            status = self._run("status", "--porcelain", "-z", "--untracked-files=all").stdout
+            if not status.strip("\x00").strip():
+                return None
+            self._run("add", "-A")
+            if self._has_head() and self._run("diff", "--cached", "--quiet", "HEAD", check=False).returncode == 0:
+                return None
+            self._run("commit", "--no-verify", "--quiet", "-m", "auto: changements humains", author=self.sweep_author)
+            sha = self._run("rev-parse", "HEAD").stdout.strip()
+        log.info("git_sweep", extra={"commit": sha})
+        return sha
+
+    # -- lecture --------------------------------------------------------------------------
+    def check(self) -> tuple[bool, str]:
+        if not self.enabled:
+            return True, "git désactivé"
+        try:
+            self._run("rev-parse", "--git-dir")
+            remotes = self._run("remote").stdout.strip()
+        except GitError as e:
+            return False, str(e)
+        if remotes:
+            return True, f"ATTENTION : remote(s) configuré(s) ({remotes}) — Kura ne pousse jamais"
+        return True, "ok"
+
+    def last_commit(self) -> dict[str, str] | None:
+        if not self.enabled:
+            return None
+        try:
+            out = self._run("log", "-1", "--format=%H%x1f%an%x1f%aI%x1f%s", check=False).stdout.strip()
+        except GitError:
+            return None
+        if not out:
+            return None
+        sha, author, date, subject = [*out.split("\x1f"), "", "", "", ""][:4]
+        return {"sha": sha, "author": author, "date": date, "subject": subject}
+
+    def show(self, sha: str, path: str | None = None) -> str:
+        if not SHA_RE.match(sha):
+            raise GitError("SHA invalide")
+        args = ["show", "--no-color", "--stat", "--patch", "--format=fuller", sha]
+        if path:
+            args += ["--", path]
+        return self._run(*args).stdout[:500_000]
+
+    def bundle(self, dest: Path) -> None:
+        with self.locked():
+            self._run("bundle", "create", str(dest), "--all")

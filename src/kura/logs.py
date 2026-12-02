@@ -105,6 +105,11 @@ def setup_logging(level: str = "INFO", stream: Any = None) -> None:
         lg = logging.getLogger(name)
         lg.handlers = []
         lg.propagate = True
+    # Les logs DEBUG du SDK MCP contiennent les messages JSON-RPC complets (donc du contenu de
+    # note) : jamais en dessous d'INFO, quel que soit le niveau global.
+    logging.getLogger("mcp").setLevel(
+        max(logging.INFO, logging.getLevelName(level) if isinstance(level, str) else level)
+    )
     logging.getLogger("httpx").setLevel("WARNING")
     logging.getLogger("httpx2").setLevel("WARNING")
     _configured = True

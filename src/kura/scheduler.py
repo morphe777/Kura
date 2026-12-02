@@ -1,0 +1,84 @@
+"""Tâches internes : rescan de l'index, balayage git, sauvegarde quotidienne, purges."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime as dt
+import logging
+from collections.abc import Awaitable, Callable
+
+import anyio
+
+from kura.services import Services
+from kura.util import iso, utcnow
+
+log = logging.getLogger("kura.scheduler")
+
+
+def seconds_until(hhmm: str, now: dt.datetime | None = None) -> float:
+    """Secondes jusqu'à la prochaine occurrence de ``HH:MM`` (heure locale)."""
+    now = now or dt.datetime.now().astimezone()
+    h, m = (int(x) for x in hhmm.split(":", 1))
+    target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if target <= now:
+        target += dt.timedelta(days=1)
+    return (target - now).total_seconds()
+
+
+def purge_housekeeping(svc: Services) -> dict[str, int]:
+    """Purge de rétention de l'audit + nettoyage des sessions et tentatives de login anciennes."""
+    n_audit = svc.audit.purge(svc.runtime.audit_retention_days())
+    old = iso(utcnow() - dt.timedelta(days=30))
+    n_login = svc.db.execute("DELETE FROM login_attempts WHERE ts < ?", (old,)).rowcount
+    idle = iso(utcnow() - dt.timedelta(hours=svc.settings.admin.session_absolute_hours))
+    n_sess = svc.db.execute("DELETE FROM admin_sessions WHERE created_at < ?", (idle,)).rowcount
+    return {"audit": n_audit, "login_attempts": n_login, "sessions": n_sess}
+
+
+class Scheduler:
+    def __init__(self, svc: Services, backup: Callable[[Services], object] | None = None) -> None:
+        self.svc = svc
+        self.backup = backup
+        self._tasks: list[asyncio.Task[None]] = []
+
+    async def _loop(self, name: str, interval: Callable[[], float], fn: Callable[[], object]) -> None:
+        while True:
+            await asyncio.sleep(max(1.0, interval()))
+            try:
+                await anyio.to_thread.run_sync(fn)
+            except Exception:
+                log.exception("scheduled_task_failed", extra={"task": name})
+
+    def start(self) -> None:
+        s = self.svc.settings
+        jobs: list[tuple[str, Callable[[], float], Callable[[], object]]] = []
+        rescan = float(s.vault.rescan_seconds) if not s.vault.watch else 600.0
+        jobs.append(("rescan", lambda: rescan, self.svc.indexer.scan))
+        if s.git.enabled:
+            jobs.append(("git_sweep", lambda: s.git.sweep_minutes * 60.0, self._sweep))
+        jobs.append(("housekeeping", lambda: 6 * 3600.0, lambda: purge_housekeeping(self.svc)))
+        if s.backup.enabled and self.backup is not None:
+            backup = self.backup
+            jobs.append(("backup", lambda: seconds_until(s.backup.time), lambda: backup(self.svc)))
+        for name, iv, fn in jobs:
+            self._tasks.append(asyncio.create_task(self._loop(name, iv, fn), name=f"kura-{name}"))
+
+    def _sweep(self) -> None:
+        try:
+            self.svc.git.sweep()
+        except Exception as e:
+            self.svc.git.last_error = str(e)
+            self.svc.alerts.raise_alert("git_failure", "balayage horaire en échec")
+            raise
+
+    async def stop(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        for t in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+        self._tasks.clear()
+
+
+Runner = Callable[[], Awaitable[None]]

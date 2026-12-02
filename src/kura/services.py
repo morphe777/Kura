@@ -1,0 +1,193 @@
+"""Assemblage des services (une instance par application) et paramètres effectifs.
+
+Paramètres effectifs = ``config.toml``/``KURA_*`` surchargés par la table ``settings`` (éditée
+depuis l'admin, écran Paramètres). Les exclusions intégrées restent toujours actives.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import ipaddress
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from kura.alerts import Alerts
+from kura.audit import Audit
+from kura.auth import Limits
+from kura.breaker import READ_WEIGHT, CircuitBreaker
+from kura.config import Settings
+from kura.db import Database
+from kura.gitwriter import GitWriter
+from kura.indexer import Indexer
+from kura.paths import InvalidPath, dir_excluded, validate_rel
+from kura.ratelimit import RateLimiter
+from kura.tokens import TokenStore
+from kura.util import parse_iso, utcnow
+from kura.vault import Vault
+
+# Clés éditables depuis l'admin (écran Paramètres).
+EDITABLE_SETTINGS = (
+    "extra_excludes",
+    "inbox_dir",
+    "rate_per_min",
+    "rate_per_day",
+    "bytes_per_hour",
+    "breaker_notes",
+    "breaker_window_min",
+    "agent_allowed_cidrs",
+    "admin_allowed_cidrs",
+    "audit_retention_days",
+)
+
+
+class Runtime:
+    """Vue des paramètres effectifs, rechargée après chaque modification admin."""
+
+    def __init__(self, settings: Settings, db: Database) -> None:
+        self.settings = settings
+        self.db = db
+        self._lock = threading.Lock()
+        self._over: dict[str, Any] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        with self._lock:
+            self._over = {k: v for k, v in self.db.all_settings().items() if k in EDITABLE_SETTINGS}
+
+    def get(self, key: str, default: Any) -> Any:
+        return self._over.get(key, default)
+
+    def excludes(self) -> tuple[str, ...]:
+        return self.settings.effective_excludes(list(self.get("extra_excludes", [])))
+
+    def inbox_dir(self) -> str:
+        return str(self.get("inbox_dir", self.settings.vault.inbox_dir))
+
+    def default_limits(self) -> Limits:
+        lim = self.settings.limits
+        return Limits(
+            rate_per_min=int(self.get("rate_per_min", lim.rate_per_min)),
+            rate_per_day=int(self.get("rate_per_day", lim.rate_per_day)),
+            bytes_per_hour=int(self.get("bytes_per_hour", lim.bytes_per_hour)),
+            breaker_notes=int(self.get("breaker_notes", lim.breaker_notes)),
+            breaker_window_min=int(self.get("breaker_window_min", lim.breaker_window_min)),
+        )
+
+    def agent_cidrs(self) -> list[str]:
+        return list(self.get("agent_allowed_cidrs", self.settings.server.agent_allowed_cidrs))
+
+    def admin_cidrs(self) -> list[str]:
+        return list(self.get("admin_allowed_cidrs", self.settings.server.admin_allowed_cidrs))
+
+    def audit_retention_days(self) -> int:
+        return int(self.get("audit_retention_days", self.settings.limits.audit_retention_days))
+
+    @property
+    def trust_source_ip(self) -> bool:
+        return self.settings.server.trust_source_ip
+
+    def validate_and_save(self, values: dict[str, Any]) -> None:
+        """Valide puis enregistre des surcharges (lève ValueError)."""
+        clean: dict[str, Any] = {}
+        for k, v in values.items():
+            if k not in EDITABLE_SETTINGS:
+                raise ValueError(f"paramètre inconnu : {k}")
+            if k == "inbox_dir":
+                try:
+                    rel = validate_rel(v)
+                except InvalidPath as e:
+                    raise ValueError("INBOX_DIR invalide") from e
+                if dir_excluded(rel, self.excludes()):
+                    raise ValueError("INBOX_DIR est exclu")
+                clean[k] = rel
+            elif k == "extra_excludes":
+                if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in v):
+                    raise ValueError("exclusions invalides")
+                clean[k] = v
+            elif k in ("agent_allowed_cidrs", "admin_allowed_cidrs"):
+                if not isinstance(v, list):
+                    raise ValueError("liste de CIDR attendue")
+                for c in v:
+                    ipaddress.ip_network(c, strict=False)
+                clean[k] = v
+            else:
+                if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+                    raise ValueError(f"{k} doit être un entier > 0")
+                if k == "audit_retention_days" and v < 30:
+                    raise ValueError("rétention minimale : 30 jours")
+                clean[k] = v
+        for k, v in clean.items():
+            self.db.set_setting(k, v)
+        self.reload()
+
+
+@dataclass
+class Services:
+    settings: Settings
+    db: Database
+    runtime: Runtime
+    alerts: Alerts
+    audit: Audit
+    vault: Vault
+    indexer: Indexer
+    git: GitWriter
+    tokens: TokenStore
+    limiter: RateLimiter
+    breaker: CircuitBreaker
+    started_at: float = field(default_factory=time.time)
+    http_limiter: RateLimiter = field(default_factory=RateLimiter)
+
+    def warm_counters(self) -> None:
+        """Reconstruit débit / quotas / coupe-circuit depuis l'audit (redémarrage)."""
+        now = utcnow()
+        for t in self.tokens.list():
+            if t["status"] != "active":
+                continue
+            rows = self.audit.recent_mcp(t["id"], now - dt.timedelta(days=1))
+            req, byts, events = [], [], []
+            window = (t["breaker_window_min"] or self.runtime.default_limits().breaker_window_min) * 60
+            for r in rows:
+                d = parse_iso(r["ts"])
+                if d is None:
+                    continue
+                ts = d.timestamp()
+                req.append(ts)
+                if ts > now.timestamp() - 3600:
+                    byts.append((ts, int(r["bytes_out"] or 0)))
+                if ts > now.timestamp() - window and r["status"] == "ok":
+                    w = READ_WEIGHT if r["tool_or_action"] == "read_note" else self.breaker.snippet_weight
+                    if r["tool_or_action"] in ("read_note", "search_notes"):
+                        events += [(ts, p, w) for p in r["notes"]]
+            self.limiter.warm(t["id"], req, byts)
+            self.breaker.warm(t["id"], events)
+
+
+def build_services(settings: Settings) -> Services:
+    db = Database(settings.storage.db_path)
+    db.migrate(backup_dir=settings.storage.data_dir)
+    runtime = Runtime(settings, db)
+    alerts = Alerts(db)
+    audit = Audit(db)
+    vault = Vault(
+        settings.vault.path,
+        excludes=runtime.excludes,
+        inbox_dir=runtime.inbox_dir,
+        guide_file=settings.vault.guide_file,
+    )
+    indexer = Indexer(db, vault, alerts)
+    git = GitWriter(settings.git, settings.vault.path, settings.storage.data_dir / "git.lock", db, alerts)
+    return Services(
+        settings=settings,
+        db=db,
+        runtime=runtime,
+        alerts=alerts,
+        audit=audit,
+        vault=vault,
+        indexer=indexer,
+        git=git,
+        tokens=TokenStore(db),
+        limiter=RateLimiter(),
+        breaker=CircuitBreaker(snippet_weight=settings.limits.search_snippet_weight),
+    )

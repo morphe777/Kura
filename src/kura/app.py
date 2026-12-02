@@ -1,4 +1,4 @@
-"""Application ASGI : FastAPI (/healthz, /admin) + montage du SDK MCP sur /mcp."""
+"""Application ASGI : FastAPI (/healthz, /admin) + SDK MCP v2 monté sur /mcp derrière le portail d'auth."""
 
 from __future__ import annotations
 
@@ -6,32 +6,80 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 
+import anyio
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Route
 
 from kura import __version__
 from kura.config import Settings
-from kura.db import Database
+from kura.httpsec import BodySizeLimit, McpGate, SecurityHeaders
+from kura.mcp_server import build_mcp
+from kura.scheduler import Scheduler
+from kura.services import Services, build_services
 
 log = logging.getLogger("kura.app")
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, *, services: Services | None = None, background: bool = True) -> FastAPI:
+    """Construit l'application. Une instance MCP par application (``session_manager.run()``
+    ne peut être appelé qu'une fois par instance)."""
+    svc = services or build_services(settings)
+    mcp = build_mcp(svc)
+    server = settings.server
+    sdk_app = mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        max_request_body_size=server.max_request_bytes,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=server.allowed_hosts(),
+            allowed_origins=server.allowed_origins(),
+        ),
+    )
+    gate = McpGate(sdk_app, svc)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        db = Database(settings.storage.db_path)
-        db.migrate()
-        app.state.db = db
-        log.info("kura_started", extra={"version": __version__})
-        try:
-            yield
-        finally:
-            db.close()
+        from kura.backup import scheduled_backup
 
-    app = FastAPI(title="Kura", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+        scheduler = Scheduler(svc, backup=scheduled_backup)
+        async with mcp.session_manager.run():
+            await anyio.to_thread.run_sync(svc.indexer.scan)
+            svc.warm_counters()
+            if background:
+                if settings.vault.watch:
+                    svc.indexer.start_watcher()
+                scheduler.start()
+            log.info("kura_started", extra={"version": __version__})
+            try:
+                yield
+            finally:
+                await scheduler.stop()
+                svc.indexer.stop_watcher()
+        log.info("kura_stopped")
+
+    app = FastAPI(
+        title="Kura",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+    app.state.services = svc
+    app.state.mcp = mcp
+    app.router.routes.append(Route("/mcp", endpoint=gate, methods=["GET", "POST", "DELETE"]))
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
+    from kura.admin.routes import mount_admin
+
+    mount_admin(app, svc)
+    app.add_middleware(BodySizeLimit, max_bytes=server.max_request_bytes)
+    app.add_middleware(SecurityHeaders)
     return app
