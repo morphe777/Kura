@@ -17,3 +17,9 @@ htmlcov/
 /mcp-specs/
 .env
 .coverage.json
+
+# Personal dev skill (link to ~/_Skills)
+.claude/skills/
+
+# Suivi de travail local (skill dev)
+.suivi/
