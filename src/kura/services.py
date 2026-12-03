@@ -17,6 +17,7 @@ from kura.alerts import Alerts
 from kura.audit import Audit
 from kura.auth import Limits
 from kura.breaker import READ_WEIGHT, CircuitBreaker
+from kura.categories import CategoryStore, FolderStore
 from kura.config import Settings
 from kura.db import Database
 from kura.gitwriter import GitWriter
@@ -39,7 +40,10 @@ EDITABLE_SETTINGS = (
     "agent_allowed_cidrs",
     "admin_allowed_cidrs",
     "audit_retention_days",
+    "inbox_alert_threshold",
 )
+
+DEFAULT_INBOX_ALERT = 20  # notes en attente dans l'Inbox des agents avant alerte (E56)
 
 
 class Runtime:
@@ -83,6 +87,9 @@ class Runtime:
 
     def audit_retention_days(self) -> int:
         return int(self.get("audit_retention_days", self.settings.limits.audit_retention_days))
+
+    def inbox_alert_threshold(self) -> int:
+        return int(self.get("inbox_alert_threshold", DEFAULT_INBOX_ALERT))
 
     @property
     def trust_source_ip(self) -> bool:
@@ -136,6 +143,8 @@ class Services:
     tokens: TokenStore
     limiter: RateLimiter
     breaker: CircuitBreaker
+    categories: CategoryStore
+    folders: FolderStore
     gits: dict[str, GitWriter] = field(default_factory=dict)  # tous les dépôts, par source
     started_at: float = field(default_factory=time.time)
     http_limiter: RateLimiter = field(default_factory=RateLimiter)
@@ -208,6 +217,7 @@ def build_services(settings: Settings) -> Services:
             )
     vault = Sources(vaults)
     indexer = Indexer(db, vault, alerts)
+    categories = CategoryStore(db)
     return Services(
         settings=settings,
         db=db,
@@ -221,4 +231,6 @@ def build_services(settings: Settings) -> Services:
         tokens=TokenStore(db),
         limiter=RateLimiter(),
         breaker=CircuitBreaker(snippet_weight=settings.limits.search_snippet_weight),
+        categories=categories,
+        folders=FolderStore(db, categories),
     )

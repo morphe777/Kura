@@ -1,4 +1,4 @@
-"""Tâches internes : rescan de l'index, balayage git, sauvegarde quotidienne, purges."""
+"""Tâches internes : rescan de l'index, balayage git, sauvegarde quotidienne, purges, Inbox, Telegram."""
 
 from __future__ import annotations
 
@@ -67,6 +67,13 @@ class Scheduler:
             jobs.append(("backup", lambda: seconds_until(s.backup.time), lambda: backup(self.svc)))
         if self.tls is not None:
             jobs.append(("tls_renew", lambda: 24 * 3600.0, self.tls.maybe_renew))
+        # E56 / E57 : Inbox des agents, alertes et rapport hebdomadaire Telegram (inactifs si non configurés).
+        from kura.notify import Notifier, check_inbox
+
+        notifier = Notifier(self.svc)
+        jobs.append(("inbox_check", lambda: 600.0, lambda: check_inbox(self.svc)))
+        jobs.append(("notify_alerts", lambda: 60.0, notifier.push_alerts))
+        jobs.append(("weekly_report", lambda: 900.0, notifier.weekly_report))
         for name, iv, fn in jobs:
             self._tasks.append(asyncio.create_task(self._loop(name, iv, fn), name=f"kura-{name}"))
 

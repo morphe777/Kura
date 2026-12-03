@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,8 @@ class VaultConfig(BaseModel):
 
 # Noms de source : minuscules, chiffres, - et _ (2 à 32 caractères). « vault » = vault principal.
 _SOURCE_NAME = r"^[a-z][a-z0-9_-]{1,31}$"
-_SENSITIVITIES = ("technical", "security-sensitive", "personal", "finance", "health")
+# Forme d'une catégorie ; son existence dans le catalogue (en base, E50) n'est pas vérifiée ici.
+_CATEGORY = r"^[a-z][a-z0-9-]{1,31}$"
 
 
 class SourceConfig(BaseModel):
@@ -80,8 +82,8 @@ class SourceConfig(BaseModel):
         if self.name == "vault":
             raise ValueError("source : le nom « vault » est réservé au vault principal")
         if self.default_sensitivity is not None:
-            if self.default_sensitivity not in _SENSITIVITIES:
-                raise ValueError(f"source {self.name} : default_sensitivity inconnue")
+            if not re.match(_CATEGORY, self.default_sensitivity):
+                raise ValueError(f"source {self.name} : default_sensitivity invalide")
             if self.writable:
                 raise ValueError(f"source {self.name} : default_sensitivity réservé aux sources en lecture seule")
         return self

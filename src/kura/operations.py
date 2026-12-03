@@ -21,6 +21,7 @@ from kura import __version__, paths, policy
 from kura import frontmatter as fmod
 from kura import markdown as md
 from kura.auth import Principal
+from kura.categories import effective, folder_of, parent_of
 from kura.frontmatter import jsonable
 from kura.indexer import note_row_facts_sql, projects_of
 from kura.services import Services
@@ -165,7 +166,7 @@ class Operations:
         }
 
     def _scope_sql(self, p: Principal) -> tuple[str, list[Any]]:
-        sens = sorted(p.scope.sensitivities & set(policy.SENSITIVITIES))
+        sens = sorted(p.scope.sensitivities & self.svc.categories.names())
         if not sens or not p.scope.can_read:
             return "0", []
         marks = ",".join("?" for _ in sens)
@@ -230,6 +231,68 @@ class Operations:
         if nf is None or nf.text is None:
             raise not_found()
         return OpResult({"path": nf.rel, "etag": nf.etag, "content": nf.parsed.body if nf.parsed.ok else nf.text})
+
+    def list_categories(self, p: Principal) -> OpResult:
+        """Catalogue des catégories (E50) : Kura en est propriétaire. ``allowed`` = cochée sur ce jeton."""
+        cats = [c.public() | {"allowed": c.name in p.scope.sensitivities} for c in self.svc.categories.list()]
+        return OpResult(
+            {
+                "categories": cats,
+                "rule": "Une note est visible pour un jeton si sa sensitivity est une catégorie cochée sur ce jeton. "
+                "Le niveau est indicatif. replaced_by : catégorie à utiliser à la place (migration en cours).",
+            }
+        )
+
+    def folder_tree(self, p: Principal) -> list[dict[str, Any]]:
+        """Dossiers dont le jeton peut voir le NOM (E53), avec leur catégorie et la création possible."""
+        assigned = self.svc.folders.assigned()
+        where, params = self._scope_sql(p)
+        counts: dict[str, int] = {}
+        for (path,) in self.svc.db.fetchall(f"SELECT n.path FROM notes n WHERE {where}", params):  # noqa: S608
+            folder = folder_of(path)
+            counts[folder] = counts.get(folder, 0) + 1
+        with_notes: set[str] = set()
+        for folder in counts:
+            cur: str | None = folder
+            while cur and not cur.endswith(":"):
+                with_notes.add(cur)
+                cur = parent_of(cur)
+        out = []
+        for folder in sorted(set(self.svc.indexer.dirs) | with_notes):
+            try:
+                source, _local = paths.split_source(folder)
+            except paths.InvalidPath:
+                continue
+            cat, _origin = effective(folder, assigned)
+            if not policy.folder_visibility(p.scope, folder, cat, folder in with_notes).allowed:
+                continue
+            v = self.svc.vault.get(source)
+            out.append(
+                {
+                    "path": folder,
+                    "category": cat,
+                    "notes": counts.get(folder, 0),
+                    "can_create": bool(p.scope.can_create and v is not None and v.writable),
+                }
+            )
+        return out
+
+    def list_folders(self, p: Principal, source: object = None) -> OpResult:
+        tree = self.folder_tree(p)
+        if source is not None:
+            src = _str_arg("source", source, max_len=32)
+            tree = [f for f in tree if paths.split_source(f["path"])[0] == src]
+        limit = 2000
+        return OpResult(
+            {
+                "folders": tree[:limit],
+                "truncated": len(tree) > limit,
+                "inbox_dir": self.svc.runtime.inbox_dir(),
+                "rule": "Seuls les dossiers que ce jeton peut voir sont listés. create_note(folder=…) écrit dans un "
+                "dossier où can_create est vrai ; sans folder, la note va dans l'Inbox (à éviter : choisis le bon "
+                "dossier).",
+            }
+        )
 
     def read_note(self, p: Principal, path: object = None, id: object = None, section: object = None) -> OpResult:
         if (path is None) == (id is None):
@@ -573,8 +636,9 @@ class Operations:
         tags: object,
         request_id: str,
         source: object = None,
+        folder: object = None,
     ) -> OpResult:
-        d = policy.create_access(p.scope, sensitivity)
+        d = policy.create_access(p.scope, sensitivity, self.svc.categories.names())
         if not d.allowed:
             raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
         t = _str_arg("title", title, max_len=200, single_line=True).strip()
@@ -591,15 +655,36 @@ class Operations:
         if p.scope.projects_allow is not None and not set(projs) & p.scope.projects_allow:
             raise OpError("invalid_argument", "projects doit contenir un projet autorisé pour ce jeton.")
         src = _str_arg("source", source, max_len=32, required=False) or paths.PRIMARY_SOURCE
+        dest = _str_arg("folder", folder, max_len=512, required=False, single_line=True).strip().rstrip("/")
+        if dest:
+            try:
+                fsrc, flocal = paths.split_source(dest)
+                flocal = paths.validate_rel(flocal)
+            except paths.InvalidPath as e:
+                raise OpError("invalid_path", f"Dossier invalide : {e.reason}.") from None
+            if source is not None and fsrc != src:
+                raise OpError("invalid_argument", "folder et source désignent deux sources différentes.")
+            src, dest = fsrc, paths.join_source(fsrc, flocal)
         target = self.svc.vault.get(src)
         if target is None or src not in p.scope.sources:
             raise OpError("invalid_argument", "Source inconnue ou non autorisée (voir whoami).")
         if not target.writable:
             raise OpError("forbidden", "Source en lecture seule.")
-        try:
-            inbox_rel, inbox_disk = self.svc.vault.ensure_inbox(src)
-        except paths.PathError:
-            raise OpError("internal", "Dossier Inbox indisponible.") from None
+        if dest:
+            # Écriture libre (E52) : dans un dossier existant dont le jeton voit le nom (list_folders).
+            allowed = {f["path"] for f in self.folder_tree(p) if f["can_create"]}
+            if dest not in allowed:
+                raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
+            try:
+                inbox_disk = paths.safe_resolve(target.root, target.local(dest), expect="dir")
+            except paths.PathError:
+                raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).") from None
+            inbox_rel = dest
+        else:
+            try:
+                inbox_rel, inbox_disk = self.svc.vault.ensure_inbox(src)
+            except paths.PathError:
+                raise OpError("internal", "Dossier Inbox indisponible.") from None
         note_id = new_id()
         now = today()
         fields: dict[str, Any] = {"id": note_id, "title": t, "type": fields_check["type"]}
@@ -624,7 +709,7 @@ class Operations:
             except paths.PathError:
                 raise OpError("invalid_argument", "Titre inutilisable comme nom de fichier.") from None
             if not policy.inbox_path_allowed(p.scope, rel).allowed:
-                raise OpError("forbidden", "L'Inbox des agents est hors des dossiers autorisés de ce jeton.")
+                raise OpError("forbidden", "Ce dossier est hors des dossiers autorisés de ce jeton.")
             with self.svc.vault.lock(rel):
                 try:
                     disk = self.svc.vault.create_exclusive(inbox_disk, name, data)
@@ -639,7 +724,7 @@ class Operations:
             if warning:
                 out["warning"] = warning
             return OpResult(out, touched=[rel], commit=sha)
-        raise OpError("conflict", "Trop de notes portent déjà ce titre dans l'Inbox.")
+        raise OpError("conflict", "Trop de notes portent déjà ce titre dans ce dossier.")
 
     def flag_conflict(
         self, p: Principal, path: object, description: object, evidence: object, request_id: str

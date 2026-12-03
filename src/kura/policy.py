@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -19,6 +20,9 @@ from kura.paths import PRIMARY_SOURCE, InvalidPath, excluded_reason, glob_any, s
 
 
 class Sensitivity(StrEnum):
+    """Catégories du contenu initial du catalogue (migration 0003). La liste effective est le
+    catalogue en base (:mod:`kura.categories`, E50) : la politique ne connaît que le jeton."""
+
     TECHNICAL = "technical"
     SECURITY_SENSITIVE = "security-sensitive"
     PERSONAL = "personal"
@@ -37,7 +41,7 @@ CONDITIONAL_FIELDS: Final[frozenset[str]] = frozenset({"summary"})
 NOTE_TYPES: Final[tuple[str, ...]] = ("note", "decision", "diagram", "journal")
 DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sante", "admin")
 
-ALWAYS_TOOLS: Final[frozenset[str]] = frozenset({"whoami", "get_guide"})
+ALWAYS_TOOLS: Final[frozenset[str]] = frozenset({"whoami", "get_guide", "list_categories", "list_folders"})
 READ_TOOLS: Final[frozenset[str]] = frozenset({"search_notes", "list_notes", "read_note", "flag_conflict"})
 WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note", "update_frontmatter"})
 CREATE_TOOLS: Final[frozenset[str]] = frozenset({"create_note"})
@@ -145,8 +149,13 @@ def normalize_projects(value: object) -> frozenset[str]:
     return frozenset()
 
 
+CATEGORY_RE: Final = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+
+
 def valid_sensitivity(value: object) -> str | None:
-    if isinstance(value, str) and value in SENSITIVITIES:
+    """Forme d'une catégorie (E50). L'appartenance au catalogue est garantie par le jeton :
+    ses catégories sont validées contre le catalogue, et une catégorie utilisée ne se supprime pas."""
+    if isinstance(value, str) and CATEGORY_RE.match(value):
         return value
     return None
 
@@ -195,7 +204,7 @@ def visibility(scope: Scope, note: NoteFacts) -> Decision:
     if sens is None:
         if note.sensitivity is None:
             return Decision.deny(Code.NOT_FOUND, "invisible : sensitivity absente (deny by default)")
-        return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={note.sensitivity!r} hors de la liste fermée")
+        return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={note.sensitivity!r} hors catalogue")
     if sens not in scope.sensitivities:
         return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={sens} non autorisée")
     if scope.projects_allow is not None:
@@ -217,15 +226,40 @@ def write_access(scope: Scope, note: NoteFacts) -> Decision:
     return Decision.ok("visible et inscriptible")
 
 
-def create_access(scope: Scope, sensitivity: object) -> Decision:
+def create_access(scope: Scope, sensitivity: object, known: frozenset[str] | None = None) -> Decision:
+    """``known`` = catalogue des catégories (E50) ; ``None`` = contenu initial."""
     if not scope.can_create:
         return Decision.deny(Code.FORBIDDEN, "le jeton n'a pas le droit de création")
+    catalog = frozenset(SENSITIVITIES) if known is None else known
     sens = valid_sensitivity(sensitivity)
-    if sens is None:
-        return Decision.deny(Code.INVALID_ARGUMENT, f"sensitivity inconnue (valeurs : {', '.join(SENSITIVITIES)})")
+    if sens is None or sens not in catalog:
+        return Decision.deny(Code.INVALID_ARGUMENT, "sensitivity inconnue (voir list_categories)")
     if sens not in scope.sensitivities:
         return Decision.deny(Code.FORBIDDEN, "sensitivity non autorisée pour ce jeton")
     return Decision.ok()
+
+
+FOLDER_PROBE: Final = "_.md"
+
+
+def folder_in_scope(scope: Scope, folder: str) -> Decision:
+    """Règles de chemin d'un DOSSIER (E53) : celles d'une note qu'il contiendrait (source autorisée,
+    exclusions, ``path_allow`` / ``path_deny``)."""
+    probe = f"{folder}{FOLDER_PROBE}" if not folder or folder.endswith(":") else f"{folder}/{FOLDER_PROBE}"
+    return path_in_scope(scope, probe)
+
+
+def folder_visibility(scope: Scope, folder: str, category: str | None, has_visible_note: bool) -> Decision:
+    """Le NOM d'un dossier est visible si ses règles de chemin passent ET (sa catégorie, propre ou
+    héritée, est cochée sur le jeton OU il contient une note visible). Sinon : caché (deny by default)."""
+    d = folder_in_scope(scope, folder)
+    if not d.allowed:
+        return d
+    if has_visible_note:
+        return Decision.ok("contient une note visible")
+    if category is not None and category in scope.sensitivities:
+        return Decision.ok(f"catégorie du dossier : {category}")
+    return Decision.deny(Code.NOT_FOUND, "invisible : ni catégorie autorisée, ni note visible")
 
 
 def inbox_path_allowed(scope: Scope, path: str) -> Decision:

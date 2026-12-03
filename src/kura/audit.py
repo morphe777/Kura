@@ -69,6 +69,7 @@ class Audit:
         *,
         kind: str,
         action: str,
+        channel: str = "mcp",
         status: str,
         token_id: str | None = None,
         token_name: str | None = None,
@@ -82,7 +83,7 @@ class Audit:
     ) -> None:
         self.db.execute(
             "INSERT INTO audit_log (ts, kind, token_id, token_name, ip, tool_or_action, args_json, status, "
-            "notes_json, bytes_out, duration_ms, commit_sha, request_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "notes_json, bytes_out, duration_ms, commit_sha, request_id, channel) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 iso(),
                 kind,
@@ -97,6 +98,7 @@ class Audit:
                 int(duration_ms),
                 commit_sha,
                 request_id,
+                channel if channel in ("mcp", "api") else "mcp",
             ),
         )
 

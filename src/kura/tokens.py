@@ -45,16 +45,18 @@ class TokenSpec:
     breaker_window_min: int | None = None
     sources: list[str] = field(default_factory=lambda: [PRIMARY_SOURCE])
 
-    def validate(self) -> None:
+    def validate(self, categories: frozenset[str] | None = None) -> None:
+        """``categories`` = catalogue (E50) ; ``None`` = contenu initial du catalogue."""
         if not NAME_RE.match(self.name or ""):
             raise TokenError("nom invalide (lettres, chiffres, . _ @ + -, 64 max)")
         if not self.agent or len(self.agent) > 64:
             raise TokenError("agent requis (64 caractères max)")
         if len(self.llm) > 64 or len(self.description) > 500:
             raise TokenError("llm ou description trop long")
-        bad = [s for s in self.sensitivities if s not in SENSITIVITIES]
+        known = frozenset(SENSITIVITIES) if categories is None else categories
+        bad = [s for s in self.sensitivities if s not in known]
         if bad:
-            raise TokenError(f"sensibilité inconnue : {', '.join(bad)}")
+            raise TokenError(f"catégorie inconnue : {', '.join(bad)}")
         if not self.sources or not all(isinstance(x, str) and SOURCE_NAME_RE.match(x) for x in self.sources):
             raise TokenError("au moins une source, noms valides")
         self.sources = sorted(set(self.sources))
@@ -95,6 +97,9 @@ class TokenStore:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    def _catalog(self) -> frozenset[str]:
+        return frozenset(r[0] for r in self.db.fetchall("SELECT name FROM categories"))
+
     def _params(self, spec: TokenSpec) -> dict[str, Any]:
         return {
             "name": spec.name,
@@ -120,7 +125,7 @@ class TokenStore:
 
     def create(self, spec: TokenSpec) -> tuple[str, str]:
         """Crée un jeton. Renvoie (id, jeton en clair) — le clair n'est jamais stocké."""
-        spec.validate()
+        spec.validate(self._catalog())
         plain, h, prefix = auth.generate_token()
         tid = new_id()
         p = self._params(spec) | {"id": tid, "token_hash": h, "token_prefix": prefix, "created_at": iso()}
@@ -140,7 +145,7 @@ class TokenStore:
         return tid, plain
 
     def update(self, token_id: str, spec: TokenSpec) -> None:
-        spec.validate()
+        spec.validate(self._catalog())
         p = self._params(spec) | {"id": token_id}
         try:
             cur = self.db.execute(

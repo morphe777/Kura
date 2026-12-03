@@ -209,7 +209,7 @@ MCP_PATHS = ("/mcp", "/healthz")
 
 class PortSplit:
     """Sépare les portes par PORT D'ÉCOUTE réel (``scope["server"]``, jamais un en-tête) :
-    le port MCP ne sert que ``/mcp`` et ``/healthz`` ; le port admin que ``/admin…`` et ``/healthz``.
+    le port MCP ne sert que ``/mcp``, ``/api/…`` (E55) et ``/healthz`` ; le port admin que ``/admin…`` et ``/healthz``.
     Tout le reste → 404, sans indiquer que la route existe sur l'autre port."""
 
     def __init__(self, app: ASGIApp, mcp_port: int, admin_port: int) -> None:
@@ -225,7 +225,7 @@ class PortSplit:
         port = server[1] if server else None
         path: str = scope.get("path", "")
         if port == self.mcp_port:
-            allowed = path in MCP_PATHS or path.startswith("/mcp/")
+            allowed = path in MCP_PATHS or path.startswith(("/mcp/", "/api/"))
         elif port == self.admin_port:
             allowed = path == "/healthz" or path == "/admin" or path.startswith("/admin/")
         else:

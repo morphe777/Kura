@@ -271,7 +271,9 @@ class Vault:
         return self.canon(rel), paths.safe_resolve(self.root, rel, expect="dir")
 
     # -- parcours -----------------------------------------------------------------------
-    def walk(self, placeholders: list[str] | None = None) -> Iterator[tuple[str, Path, os.stat_result]]:
+    def walk(
+        self, placeholders: list[str] | None = None, dirs: set[str] | None = None
+    ) -> Iterator[tuple[str, Path, os.stat_result]]:
         """Toutes les notes candidates (.md hors exclusions, sans symlink), chemins canoniques NFC.
         Une entrée de premier niveau contenant « : » est ignorée (réservé au préfixe de source)."""
         excludes = self.excludes()
@@ -287,6 +289,8 @@ class Vault:
                 if os.path.islink(full) or paths.dir_excluded(rd, excludes) or (not rel_dir and ":" in d):
                     continue
                 keep.append(d)
+                if dirs is not None:
+                    dirs.add(self.canon(rd))
             dirnames[:] = sorted(keep)
             for f in sorted(filenames):
                 rel = f"{rel_dir}/{paths.nfc(f)}" if rel_dir else paths.nfc(f)
@@ -389,9 +393,11 @@ class Sources:
             raise paths.PathNotFound("source inconnue")
         return v.ensure_inbox()
 
-    def walk(self, placeholders: list[str] | None = None) -> Iterator[tuple[str, Path, os.stat_result]]:
+    def walk(
+        self, placeholders: list[str] | None = None, dirs: set[str] | None = None
+    ) -> Iterator[tuple[str, Path, os.stat_result]]:
         for v in self.by_name.values():
             if not v.root.is_dir():
                 log.warning("source_missing", extra={"source": v.name})
                 continue
-            yield from v.walk(placeholders)
+            yield from v.walk(placeholders, dirs)

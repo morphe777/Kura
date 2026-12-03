@@ -19,7 +19,7 @@
 </section>
 <form method="get" class="card filters">
 <label class="field">Dossier<select name="folder"><option value="">(tous)</option>{% for f in folders %}<option value="{{ f }}" {% if f == folder %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
-<label class="field">Sensibilité<select name="sensitivity"><option value="">(toutes)</option>{% for sv in SENSITIVITIES %}<option {% if sv == sens %}selected{% endif %}>{{ sv }}</option>{% endfor %}</select></label>
+<label class="field">Sensibilité<select name="sensitivity"><option value="">(toutes)</option>{% for cat in categories %}<option {% if cat.name == sens %}selected{% endif %}>{{ cat.name }}</option>{% endfor %}</select></label>
 <div class="btn-row"><button class="secondary">Filtrer</button></div>
 </form>
 <section class="card flush">

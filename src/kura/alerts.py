@@ -17,6 +17,8 @@ KINDS = (
     "token_in_query",
     "icloud_placeholder",
     "backup_failure",
+    "inbox_backlog",
+    "notify_failure",
 )
 
 

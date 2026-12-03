@@ -116,8 +116,9 @@ def test_config_validation(env):
                 {"name": "lab", "path": root, "writable": True, "git_dir": root, "default_sensitivity": "technical"}
             ],
         )
-    with pytest.raises(ValidationError, match="default_sensitivity inconnue"):
-        make_settings(env, sources=[{"name": "docs", "path": root, "default_sensitivity": "secret"}])
+    # E50 : le catalogue est en base ; la config ne vérifie que la forme du nom.
+    with pytest.raises(ValidationError, match="default_sensitivity invalide"):
+        make_settings(env, sources=[{"name": "docs", "path": root, "default_sensitivity": "Secret!"}])
     with pytest.raises(ValidationError, match="double"):
         make_settings(env, sources=[{"name": "docs", "path": root}, {"name": "docs", "path": root}])
     s = make_settings(env, sources=[{"name": "docs", "path": root, "exclude": ["Brouillons/**"]}])

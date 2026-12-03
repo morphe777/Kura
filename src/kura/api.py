@@ -1,0 +1,374 @@
+"""API centrale des outils (docs/ECARTS.md E55) : UNE définition par outil, servie deux fois.
+
+- **REST** : ``GET /api/v1/tools`` (outils autorisés pour le jeton + schéma JSON des arguments),
+  ``POST /api/v1/tools/<nom>`` (corps JSON = arguments), sur le port des agents, derrière le même
+  portail que ``/mcp`` (Bearer, Host/Origin, CIDR, débit HTTP).
+- **MCP** : chaque outil MCP est généré depuis la même définition et appelle :meth:`Api.call`.
+
+:meth:`Api.call` est le point unique : débit, droit sur l'outil, validation des arguments, quota
+d'octets, coupe-circuit, et EXACTEMENT une ligne d'audit par appel (``channel`` = ``mcp`` ou ``api``).
+Modifier un outil ici modifie l'API et le MCP en même temps.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Annotated, Any
+
+import anyio
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
+
+from kura import policy
+from kura.audit import sanitize_args
+from kura.auth import Principal
+from kura.operations import Operations, OpError, OpResult
+from kura.services import Services
+from kura.util import new_id
+
+log = logging.getLogger("kura.api")
+
+REQUIRED: Any = ...
+
+# Codes d'erreur → statut HTTP (REST). Le corps garde toujours {"error", "message", "retry_after"?}.
+HTTP_STATUS: dict[str, int] = {
+    "ok": 200,
+    "invalid_argument": 400,
+    "invalid_path": 400,
+    "forbidden": 403,
+    "suspended": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "rate_limited": 429,
+    "internal": 500,
+}
+
+WRITE_LIKE = policy.WRITE_TOOLS | policy.CREATE_TOOLS | {"flag_conflict"}
+
+
+@dataclass(frozen=True)
+class Param:
+    name: str
+    annotation: Any
+    description: str
+    default: Any = REQUIRED
+
+
+@dataclass(frozen=True)
+class ToolDef:
+    name: str
+    description: str
+    run: Callable[[Operations, Principal, str, dict[str, Any]], OpResult]
+    params: tuple[Param, ...] = ()
+    read_only: bool = True
+
+    def model(self) -> type[BaseModel]:
+        fields: dict[str, Any] = {
+            p.name: (Annotated[p.annotation, Field(description=p.description)], p.default) for p in self.params
+        }
+        return create_model(  # type: ignore[call-overload,no-any-return]
+            f"{self.name}_args", __config__=ConfigDict(extra="forbid"), **fields
+        )
+
+
+_PATH = Param("path", str, "Chemin de la note.")
+_ETAG = Param("expected_etag", str, "etag renvoyé par read_note.")
+
+
+TOOLS: tuple[ToolDef, ...] = (
+    ToolDef(
+        "whoami",
+        "Tes droits : catégories visibles, dossiers, lecture/écriture/création, quotas restants. À appeler en premier.",
+        lambda o, p, rid, a: o.whoami(p),
+    ),
+    ToolDef(
+        "get_guide",
+        "Règles d'usage du vault pour les agents (_Agents.md). À lire avant toute écriture.",
+        lambda o, p, rid, a: o.get_guide(p),
+    ),
+    ToolDef(
+        "list_categories",
+        "Catalogue des catégories (sensitivity) tenu par Kura : nom, description, niveau, et si ton jeton y a "
+        "accès. À lire avant de créer une note ou de classer.",
+        lambda o, p, rid, a: o.list_categories(p),
+    ),
+    ToolDef(
+        "list_folders",
+        "Arborescence que ton jeton peut voir : dossiers, catégorie, nombre de notes visibles, et où tu peux "
+        "créer (can_create). À lire avant create_note pour choisir le bon dossier.",
+        lambda o, p, rid, a: o.list_folders(p, **a),
+        (Param("source", str | None, "Limiter à une source (voir whoami).", None),),
+    ),
+    ToolDef(
+        "search_notes",
+        "Recherche plein texte dans les notes visibles (max 20 résultats, extraits courts). "
+        "Cherche toujours avant de créer une note.",
+        lambda o, p, rid, a: o.search_notes(p, **a),
+        (
+            Param("query", str, "Mots à chercher (200 caractères max)."),
+            Param("limit", int, "Nombre de résultats (1-20).", 10),
+            Param("path_prefix", str | None, "Limiter à un dossier, ex. '1. Projects/Genki' ou 'docs:'.", None),
+            Param("type", str | None, "note | decision | diagram | journal", None),
+            Param("project", str | None, "Projet, ex. 'genki'.", None),
+        ),
+    ),
+    ToolDef(
+        "list_notes",
+        "Liste les notes visibles d'un dossier et ses sous-dossiers non vides (paginé, max 100).",
+        lambda o, p, rid, a: o.list_notes(p, **a),
+        (
+            Param("folder", str, "Dossier ('' = racine du vault, 'docs:' = racine de la source docs).", ""),
+            Param("recursive", bool, "Inclure les sous-dossiers.", False),
+            Param("limit", int, "Taille de page (1-100).", 50),
+            Param("cursor", str | None, "next_cursor de la page précédente.", None),
+        ),
+    ),
+    ToolDef(
+        "read_note",
+        "Lit une note (par path ou id) : contenu, front matter, etag, liste des sections ##. "
+        "Utilise section pour ne lire qu'une partie (économise le quota). Garde l'etag pour modifier.",
+        lambda o, p, rid, a: o.read_note(p, **a),
+        (
+            Param("path", str | None, "Chemin relatif, ex. '1. Projects/Genki/Genki.md'.", None),
+            Param("id", str | None, "id du front matter (alternative à path).", None),
+            Param("section", str | None, "Titre ## exact à lire seul.", None),
+        ),
+    ),
+    ToolDef(
+        "edit_note",
+        "Remplace UNE occurrence exacte de old_text par new_text dans le corps de la note "
+        "(jamais le front matter). Exige l'etag lu ; en cas de conflict, relis puis recommence.",
+        lambda o, p, rid, a: o.edit_note(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("old_text", str, "Texte exact à remplacer (doit être unique)."),
+            Param("new_text", str, "Nouveau texte."),
+            _ETAG,
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "replace_section",
+        "Remplace le contenu sous le titre '## heading' (jusqu'au titre suivant de même niveau). Exige l'etag lu.",
+        lambda o, p, rid, a: o.replace_section(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("heading", str, "Titre ## exact (sans les #)."),
+            Param("content", str, "Nouveau contenu de la section."),
+            _ETAG,
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "append_to_note",
+        "Ajoute du texte à la fin de la note, ou à la fin de la section '## heading' (créée si absente). "
+        "Exige l'etag lu.",
+        lambda o, p, rid, a: o.append_to_note(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("content", str, "Texte à ajouter."),
+            _ETAG,
+            Param("heading", str | None, "Titre ## de la section cible (optionnel).", None),
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "update_frontmatter",
+        "Modifie des métadonnées : title, type, projects, domain, status, tags (et summary si présent). "
+        "id, sensitivity, agent_edit, created, updated, updated_by sont protégés. Exige l'etag lu.",
+        lambda o, p, rid, a: o.update_frontmatter(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("fields", dict[str, Any], 'Clés à poser, ex. {"status": "archived"}.'),
+            _ETAG,
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "create_note",
+        "Crée une note. Choisis le dossier (folder) avec list_folders ; sans folder, elle va dans l'Inbox des "
+        "agents (à éviter). Seulement si search_notes ne trouve aucune note existante où ranger l'information. "
+        "sensitivity : une catégorie de list_categories cochée sur ton jeton.",
+        lambda o, p, rid, a: o.create_note(
+            p, request_id=rid, **(a | {"projects": a.get("projects") or [], "tags": a.get("tags") or []})
+        ),
+        (
+            Param("title", str, "Titre (sert de nom de fichier)."),
+            Param("content", str, "Corps Markdown."),
+            Param("sensitivity", str, "Catégorie (voir list_categories)."),
+            Param("type", str, "note | decision | diagram | journal", "note"),
+            Param("projects", list[str] | None, "Projets, ex. ['genki'].", None),
+            Param("domain", str | None, "tech | securite | perso | finance | sante | admin", None),
+            Param("tags", list[str] | None, "Tags.", None),
+            Param("folder", str | None, "Dossier cible, ex. '2. Areas/Santé' (voir list_folders).", None),
+            Param("source", str | None, "Source où créer (défaut : vault principal ; voir whoami).", None),
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "flag_conflict",
+        "Signale une contradiction au lieu de la trancher : enregistrée pour l'humain, et ajoutée dans "
+        "'## À vérifier' si la note est modifiable.",
+        lambda o, p, rid, a: o.flag_conflict(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("description", str, "La contradiction constatée (1 000 caractères max)."),
+            Param("evidence", str | None, "Preuve, ex. chemin de la note contradictoire (2 000 max).", None),
+        ),
+        read_only=False,
+    ),
+)
+
+TOOLS_BY_NAME: dict[str, ToolDef] = {t.name: t for t in TOOLS}
+assert set(TOOLS_BY_NAME) == set(policy.ALL_TOOLS), "chaque outil de la politique a une définition (et inversement)"
+
+
+def _json_text(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+@dataclass
+class Outcome:
+    """Résultat d'un appel : ``data`` (succès) ou ``error`` ; ``text`` = JSON envoyé au client."""
+
+    status: str
+    data: dict[str, Any] | None = None
+    error: OpError | None = None
+    request_id: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    @property
+    def body(self) -> dict[str, Any]:
+        if self.error is not None:
+            return self.error.payload()
+        return self.data or {}
+
+    @property
+    def http_status(self) -> int:
+        return HTTP_STATUS.get(self.status, 400 if self.error else 200)
+
+
+class Api:
+    def __init__(self, svc: Services) -> None:
+        self.svc = svc
+        self.ops = Operations(svc)
+        self.models: dict[str, type[BaseModel]] = {t.name: t.model() for t in TOOLS}
+
+    def catalog(self, p: Principal) -> list[dict[str, Any]]:
+        """Outils autorisés pour ce jeton, avec le schéma JSON de leurs arguments."""
+        allowed = policy.allowed_tools(p.scope)
+        return [
+            {
+                "name": t.name,
+                "description": t.description,
+                "read_only": t.read_only,
+                "input_schema": self.models[t.name].model_json_schema(),
+            }
+            for t in TOOLS
+            if t.name in allowed
+        ]
+
+    def validate(self, tool: str, raw: object) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise OpError("invalid_argument", "Les arguments doivent être un objet JSON.")
+        try:
+            m = self.models[tool].model_validate(raw)
+        except ValidationError as e:
+            first = e.errors()[0] if e.errors() else {}
+            where = ".".join(str(x) for x in first.get("loc", ())) or "arguments"
+            raise OpError(
+                "invalid_argument", f"Argument invalide : {where} ({first.get('type', 'invalide')})."
+            ) from None
+        return {k: getattr(m, k) for k in type(m).model_fields}
+
+    async def call(self, p: Principal | None, tool: str, raw_args: object, *, channel: str) -> Outcome:
+        """Point d'entrée UNIQUE d'un appel d'outil (REST et MCP)."""
+        request_id = new_id()
+        t0 = time.monotonic()
+        safe_args = sanitize_args(raw_args if isinstance(raw_args, dict) else {})
+        out = Outcome(status="internal", request_id=request_id)
+        try:
+            out = await self._call(p, tool, raw_args, request_id)
+        finally:
+            self.svc.audit.write(
+                kind="mcp",
+                channel=channel,
+                action=tool[:64] or "?",
+                status=out.status,
+                token_id=p.token_id if p else None,
+                token_name=p.name if p else None,
+                ip=p.ip if p else None,
+                args=safe_args,
+                notes=out.extra.get("notes"),
+                bytes_out=int(out.extra.get("bytes") or 0),
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                commit_sha=out.extra.get("commit"),
+                request_id=request_id,
+            )
+        return out
+
+    def _err(self, request_id: str, code: str, message: str, retry_after: float | None = None) -> Outcome:
+        return Outcome(status=code, error=OpError(code, message, retry_after), request_id=request_id)
+
+    async def _call(self, p: Principal | None, tool: str, raw_args: object, request_id: str) -> Outcome:
+        svc = self.svc
+        if p is None:
+            return self._err(request_id, "internal", "Contexte d'authentification absent.")
+        ra = svc.limiter.check_request(p.token_id, p.limits.rate_per_min, p.limits.rate_per_day)
+        if ra is not None:
+            return self._err(request_id, "rate_limited", "Débit maximal atteint : réessayer plus tard.", ra)
+        if not policy.tool_access(p.scope, tool).allowed:
+            return self._err(request_id, "forbidden", "Outil non autorisé pour ce jeton.")
+        tdef = TOOLS_BY_NAME[tool]
+        try:
+            args = self.validate(tool, raw_args)
+        except OpError as e:
+            return Outcome(status=e.code, error=e, request_id=request_id)
+        ra = svc.limiter.bytes_retry_after(p.token_id, p.limits.bytes_per_hour)
+        if ra is not None:
+            return self._err(request_id, "rate_limited", "Quota de volume horaire atteint.", ra)
+        try:
+            res = await anyio.to_thread.run_sync(lambda: tdef.run(self.ops, p, request_id, args))
+        except OpError as e:
+            return Outcome(status=e.code, error=e, request_id=request_id)
+        except Exception:
+            log.exception("tool_internal_error", extra={"tool": tool, "request_id": request_id})
+            return self._err(request_id, "internal", "Erreur interne (détail dans les logs serveur).")
+        text = _json_text(res.data)
+        nbytes = len(text.encode("utf-8"))
+        extra: dict[str, Any] = {"notes": res.touched, "commit": res.commit}
+        if res.reads or res.snippets:
+            tripped, score = svc.breaker.account(
+                p.token_id, res.reads, res.snippets, p.limits.breaker_notes, p.limits.breaker_window_min
+            )
+            if tripped:
+                svc.tokens.suspend(p.token_id, "circuit_breaker")
+                svc.alerts.raise_alert(
+                    "circuit_breaker",
+                    f"jeton {p.name} suspendu : {score:.1f} notes distinctes en {p.limits.breaker_window_min} min "
+                    f"(seuil {p.limits.breaker_notes})",
+                    token_id=p.token_id,
+                    dedupe=False,
+                )
+                log.warning("circuit_breaker_tripped", extra={"token_id": p.token_id})
+                o = self._err(request_id, "suspended", "Jeton suspendu par le coupe-circuit anti-siphon.")
+                o.extra = extra
+                return o
+        if tool in WRITE_LIKE:
+            # L'écriture est faite : on comptabilise la (petite) réponse sans pouvoir la refuser.
+            svc.limiter.record_bytes(p.token_id, nbytes)
+        else:
+            ra = svc.limiter.consume_bytes(p.token_id, nbytes, p.limits.bytes_per_hour)
+            if ra is not None:
+                o = self._err(request_id, "rate_limited", "Quota de volume horaire atteint.", ra)
+                o.extra = extra
+                return o
+        extra["bytes"] = nbytes
+        return Outcome(status="ok", data=res.data, request_id=request_id, extra=extra)

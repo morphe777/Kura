@@ -13,6 +13,24 @@ document.addEventListener("click", function (ev) {
 document.addEventListener("keydown", function (ev) {
   if (ev.key === "Escape") { var m = document.getElementById("modal"); if (m) m.innerHTML = ""; }
 });
+// Bulles d'aide « i » (E58) : ouvertes par CSS (survol / focus) ; ici, on les garde dans l'écran
+// en les ouvrant vers la gauche quand elles déborderaient à droite.
+function placeTip(btn) {
+  var tip = btn.nextElementSibling;
+  if (!tip || !tip.classList.contains("tip")) return;
+  tip.classList.remove("left", "right");
+  requestAnimationFrame(function () {
+    var r = tip.getBoundingClientRect();
+    if (r.right > document.documentElement.clientWidth - 8) tip.classList.add("left");
+    else if (r.left < 8) tip.classList.add("right");
+  });
+}
+document.addEventListener("mouseover", function (ev) {
+  var b = ev.target.closest && ev.target.closest("button.info"); if (b) placeTip(b);
+});
+document.addEventListener("focusin", function (ev) {
+  var b = ev.target.closest && ev.target.closest("button.info"); if (b) placeTip(b);
+});
 // Bascule de thème : auto → clair → sombre. Choix mémorisé dans un cookie non sensible
 // (lu côté serveur pour poser data-theme dès le rendu, donc sans flash).
 var THEMES = { auto: ["◐", "automatique"], light: ["☀", "clair"], dark: ["☾", "sombre"] };

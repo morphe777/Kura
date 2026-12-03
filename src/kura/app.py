@@ -1,4 +1,4 @@
-"""Application ASGI : FastAPI (/healthz, /admin) + SDK MCP v2 monté sur /mcp derrière le portail d'auth."""
+"""Application ASGI : FastAPI (/healthz, /admin), SDK MCP v2 sur /mcp et API REST sur /api (portail d'auth)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,14 @@ import anyio
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
-from starlette.routing import Route
+from starlette.routing import Mount, Route
 
 from kura import __version__
+from kura.api import Api
 from kura.config import Settings
 from kura.httpsec import BodySizeLimit, McpGate, PortSplit, SecurityHeaders
 from kura.mcp_server import build_mcp
+from kura.rest import build_rest
 from kura.scheduler import Scheduler
 from kura.services import Services, build_services
 from kura.tlsmanager import TlsManager
@@ -29,7 +31,8 @@ def create_app(
     """Construit l'application. Une instance MCP par application (``session_manager.run()``
     ne peut être appelé qu'une fois par instance)."""
     svc = services or build_services(settings)
-    mcp = build_mcp(svc)
+    api = Api(svc)
+    mcp = build_mcp(svc, api)
     server = settings.server
     sdk_app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
@@ -75,6 +78,9 @@ def create_app(
     app.state.services = svc
     app.state.mcp = mcp
     app.router.routes.append(Route("/mcp", endpoint=gate, methods=["GET", "POST", "DELETE"]))
+    # API REST des outils (E55) : même portail, mêmes droits, même audit que /mcp.
+    app.router.routes.append(Mount("/api", app=McpGate(build_rest(api), svc)))
+    app.state.api = api
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> JSONResponse:

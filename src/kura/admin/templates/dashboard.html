@@ -75,6 +75,7 @@
 <div class="card"><h2>Index</h2>
 <dl class="rows"><dt>Notes</dt><dd>{{ counts.notes }}</dd><dt>Visibles par ≥ 1 jeton actif</dt><dd>{{ visible_any }}</dd>
 <dt>Non classées</dt><dd>{% if counts.unclassified %}<a href="/admin/unclassified"><span class="tag warn">{{ counts.unclassified }}</span></a>{% else %}<span class="tag ok">0</span>{% endif %}</dd>
+<dt>Inbox des agents</dt><dd><a href="/admin/folders"><span class="tag {{ 'warn' if inbox > inbox_threshold else 'ok' }}">{{ inbox }}</span></a> <span class="meta">seuil {{ inbox_threshold }}</span></dd>
 <dt>Chunks</dt><dd>{{ counts.chunks }}</dd>
 <dt>Sources</dt><dd><div class="tags">{% for src in sources %}<span class="tag{{ ' accent' if src.writable else '' }}" title="{{ src.description or src.root }} ({{ 'read-write' if src.writable else 'read-only' }})">{{ src.name }}</span>{% endfor %}</div></dd>
 <dt>Dernier scan</dt><dd>{{ last_scan|dt }}{% if last_stats %} <span class="meta">({{ last_stats.duration_s }} s)</span>{% endif %}</dd></dl></div>

@@ -138,6 +138,19 @@ Adapter `deploy/pf.kura.conf.example` : 8443 (MCP) et 8444 (admin) depuis l'IP d
 2. Vérifier l'**Aperçu de visibilité** de chaque jeton.
 3. Tester depuis chaque agent avec l'outil `whoami`, puis `search_notes`.
 
+4. Processus externes (sans MCP) : même jeton sur l'**API REST** `https://kura-mcp.example.test/api/v1/tools` (voir `docs/API.md`).
+5. *Catégories* : la liste des catégories (`sensitivity`) se gère dans l'admin. *Arborescence* : donner une catégorie aux dossiers de 1er niveau pour que les agents sachent où écrire (`list_folders`).
+
+### Notifications Telegram (optionnel)
+
+Seul appel sortant de Kura, désactivé par défaut. Le conteneur doit pouvoir joindre `api.telegram.org:443`.
+
+1. Dans Telegram, écrire à **@BotFather** → `/newbot` → noter le jeton du bot (`123456789:ABC…`).
+2. Écrire un message à votre bot, puis ouvrir `https://api.telegram.org/bot<JETON>/getUpdates` dans un navigateur : noter `chat.id`.
+3. Admin → *Administration* → *Notifications Telegram* : jeton, chat_id, cocher **Activer**, choisir jour et heure du rapport → *Enregistrer* → *Envoyer un test*.
+
+Le jeton du bot reste en base (sauvegarde chiffrée) et n'est jamais réaffiché ; *Oublier le jeton* l'efface.
+
 ## 9. Couper les anciens accès
 
 Démonter `/mnt/kb` sur ava-gui et **retirer l'accès SMB de `agents-share`**. Sans cela, Kura est contournable (T10).

@@ -63,6 +63,8 @@ class Indexer:
         self.last_scan: str | None = None
         self.last_stats: ScanStats | None = None
         self._observer: Any = None
+        # Dossiers présents sur disque (chemins canoniques, hors exclusions), relevés à chaque scan (E53).
+        self.dirs: frozenset[str] = frozenset()
 
     # -- écriture dans l'index ------------------------------------------------------------
     def _store(self, nf: NoteFile) -> None:
@@ -185,7 +187,8 @@ class Indexer:
                 r[0]: (r[1], r[2], r[3]) for r in self.db.fetchall("SELECT path, mtime, size, content_hash FROM notes")
             }
             present: set[str] = set()
-            for rel, disk, st in self.vault.walk(stats.placeholders):
+            dirs: set[str] = set()
+            for rel, disk, st in self.vault.walk(stats.placeholders, dirs):
                 stats.scanned += 1
                 present.add(rel)
                 prev = known.get(rel)
@@ -217,6 +220,7 @@ class Indexer:
             for rel in set(known) - present:
                 self.remove(rel)
                 stats.removed += 1
+            self.dirs = frozenset(dirs)
             stats.duration_s = round(time.monotonic() - t0, 3)
             self.last_scan = iso()
             self.last_stats = stats
@@ -299,15 +303,13 @@ class Indexer:
     # -- statistiques (admin) -------------------------------------------------------------
     def counts(self) -> dict[str, int]:
         total = self.db.scalar("SELECT COUNT(*) FROM notes") or 0
-        unclassified = (
-            self.db.scalar(
-                "SELECT COUNT(*) FROM notes WHERE parse_error IS NOT NULL OR sensitivity IS NULL "
-                "OR sensitivity NOT IN ('technical','security-sensitive','personal','finance','health')"
-            )
-            or 0
-        )
+        unclassified = self.db.scalar(f"SELECT COUNT(*) FROM notes WHERE {UNCLASSIFIED_SQL}") or 0  # noqa: S608
         chunks = self.db.scalar("SELECT COUNT(*) FROM chunks") or 0
         return {"notes": int(total), "unclassified": int(unclassified), "chunks": int(chunks)}
+
+
+# Note « non classée » : front matter illisible, sans catégorie, ou catégorie hors catalogue (E50).
+UNCLASSIFIED_SQL = "parse_error IS NOT NULL OR sensitivity IS NULL OR sensitivity NOT IN (SELECT name FROM categories)"
 
 
 def note_row_facts_sql() -> str:

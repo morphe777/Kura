@@ -1,0 +1,243 @@
+"""Catalogue des catégories (docs/ECARTS.md E50) et catégories de dossiers (E53).
+
+Règles (simples, à retenir) :
+- Kura est **propriétaire** de la liste : l'admin la crée et la modifie, les agents la lisent
+  (outil ``list_categories``). Kura n'attribue jamais une catégorie à une note et ne modifie
+  jamais un fichier pour classer.
+- Un jeton voit les notes des catégories cochées, **rien d'autre**. Le niveau (0 à 4) est
+  seulement visuel : il ne donne aucun droit.
+- Une valeur de ``sensitivity`` hors catalogue rend la note invisible (deny by default).
+- Pas de renommage : on crée la nouvelle catégorie, on marque l'ancienne « remplacée par » ;
+  l'outil de classement migre les notes ; on supprime l'ancienne quand plus rien ne l'utilise.
+- La catégorie d'un dossier est héritée par ses sous-dossiers (sauf s'ils en ont une).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+from kura.db import Database
+from kura.paths import InvalidPath, join_source, split_source, validate_rel
+from kura.util import iso
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+
+# Niveaux visuels (E50) : libellé et ton de couleur de l'admin.
+LEVELS: tuple[tuple[int, str, str], ...] = (
+    (0, "Public", ""),
+    (1, "Interne", "ok"),
+    (2, "Restreint", "accent"),
+    (3, "Confidentiel", "warn"),
+    (4, "Critique", "err"),
+)
+LEVEL_LABEL = {n: label for n, label, _ in LEVELS}
+LEVEL_TONE = {n: tone for n, _, tone in LEVELS}
+
+
+class CategoryError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Category:
+    name: str
+    label: str
+    description: str
+    level: int
+    replaced_by: str | None
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "label": self.label,
+            "description": self.description,
+            "level": self.level,
+            "level_label": LEVEL_LABEL.get(self.level, str(self.level)),
+            "replaced_by": self.replaced_by,
+        }
+
+
+class CategoryStore:
+    """Catalogue en base, avec un cache des noms invalidé à chaque modification."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self._lock = threading.Lock()
+        self._names: frozenset[str] | None = None
+
+    # -- lecture ------------------------------------------------------------------------
+    def list(self) -> list[Category]:
+        rows = self.db.fetchall(
+            "SELECT name, label, description, level, replaced_by FROM categories ORDER BY level, name"
+        )
+        return [Category(r[0], r[1], r[2], int(r[3]), r[4]) for r in rows]
+
+    def get(self, name: str) -> Category | None:
+        for c in self.list():
+            if c.name == name:
+                return c
+        return None
+
+    def names(self) -> frozenset[str]:
+        with self._lock:
+            if self._names is None:
+                self._names = frozenset(r[0] for r in self.db.fetchall("SELECT name FROM categories"))
+            return self._names
+
+    def _invalidate(self) -> None:
+        with self._lock:
+            self._names = None
+
+    def usage(self) -> dict[str, dict[str, int]]:
+        """Nombre de notes, de jetons (non révoqués) et de dossiers par catégorie."""
+        out: dict[str, dict[str, int]] = {c: {"notes": 0, "tokens": 0, "folders": 0} for c in self.names()}
+        for name, n in self.db.fetchall(
+            "SELECT sensitivity, COUNT(*) FROM notes WHERE sensitivity IS NOT NULL GROUP BY sensitivity"
+        ):
+            if name in out:
+                out[name]["notes"] = int(n)
+        for (raw,) in self.db.fetchall("SELECT sensitivities FROM tokens WHERE status <> 'revoked'"):
+            try:
+                vals = json.loads(raw or "[]")
+            except ValueError:
+                continue
+            for v in vals if isinstance(vals, list) else []:
+                if v in out:
+                    out[v]["tokens"] += 1
+        for name, n in self.db.fetchall("SELECT category, COUNT(*) FROM folder_categories GROUP BY category"):
+            if name in out:
+                out[name]["folders"] = int(n)
+        return out
+
+    # -- écriture (admin) ---------------------------------------------------------------
+    def _check(self, label: str, description: str, level: int, replaced_by: str | None, name: str) -> None:
+        if not label.strip() or len(label) > 64:
+            raise CategoryError("libellé requis (64 caractères max)")
+        if len(description) > 500:
+            raise CategoryError("description : 500 caractères max")
+        if level not in LEVEL_LABEL:
+            raise CategoryError("niveau : 0 à 4")
+        if replaced_by is not None:
+            if replaced_by == name:
+                raise CategoryError("une catégorie ne peut pas se remplacer elle-même")
+            if replaced_by not in self.names():
+                raise CategoryError("« remplacée par » doit viser une catégorie existante")
+
+    def create(self, name: str, label: str, description: str = "", level: int = 1) -> None:
+        name = name.strip()
+        if not NAME_RE.match(name):
+            raise CategoryError(
+                "nom invalide : minuscules, chiffres et tirets, 2 à 32 caractères, commence par une lettre"
+            )
+        if name in self.names():
+            raise CategoryError("cette catégorie existe déjà")
+        self._check(label, description, level, None, name)
+        now = iso()
+        self.db.execute(
+            "INSERT INTO categories (name, label, description, level, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            (name, label.strip(), description.strip(), level, now, now),
+        )
+        self._invalidate()
+
+    def update(self, name: str, label: str, description: str, level: int, replaced_by: str | None) -> None:
+        if name not in self.names():
+            raise CategoryError("catégorie inconnue")
+        self._check(label, description, level, replaced_by, name)
+        self.db.execute(
+            "UPDATE categories SET label=?, description=?, level=?, replaced_by=?, updated_at=? WHERE name=?",
+            (label.strip(), description.strip(), level, replaced_by, iso(), name),
+        )
+        self._invalidate()
+
+    def delete(self, name: str) -> None:
+        """Refusée tant qu'une note, un jeton, un dossier ou une autre catégorie l'utilise."""
+        if name not in self.names():
+            raise CategoryError("catégorie inconnue")
+        u = self.usage().get(name, {})
+        used = [
+            f"{u[k]} {lbl}"
+            for k, lbl in (("notes", "note(s)"), ("tokens", "jeton(s)"), ("folders", "dossier(s)"))
+            if u.get(k)
+        ]
+        if self.db.scalar("SELECT 1 FROM categories WHERE replaced_by = ?", (name,)):
+            used.append("une catégorie qu'elle remplace")
+        if used:
+            raise CategoryError(f"catégorie encore utilisée : {', '.join(used)}")
+        self.db.execute("DELETE FROM categories WHERE name = ?", (name,))
+        self._invalidate()
+
+
+# -- catégories de dossiers ---------------------------------------------------------------
+
+
+def normalize_folder(raw: str) -> str:
+    """Chemin canonique d'un dossier ('a/b' ou 'docs:a/b'), sans '/' final. Lève CategoryError."""
+    s = raw.strip().rstrip("/")
+    try:
+        source, local = split_source(s)
+        local = validate_rel(local)
+    except InvalidPath as e:
+        raise CategoryError(f"dossier invalide : {e.reason}") from None
+    return join_source(source, local)
+
+
+def parent_of(folder: str) -> str | None:
+    """'a/b' → 'a' ; 'docs:a/b' → 'docs:a' ; 'a' et 'docs:a' → None."""
+    if "/" not in folder:
+        return None
+    return folder.rsplit("/", 1)[0]
+
+
+def folder_of(note_path: str) -> str:
+    """Dossier d'une note ('' pour la racine du vault, 'docs:' pour la racine d'une source)."""
+    if "/" in note_path:
+        return note_path.rsplit("/", 1)[0]
+    return note_path.split(":", 1)[0] + ":" if ":" in note_path else ""
+
+
+def effective(folder: str, assigned: dict[str, str]) -> tuple[str | None, str | None]:
+    """Catégorie effective d'un dossier et dossier qui la porte (lui-même ou l'ancêtre le plus proche)."""
+    cur: str | None = folder
+    while cur:
+        if cur in assigned:
+            return assigned[cur], cur
+        cur = parent_of(cur)
+    return None, None
+
+
+class FolderStore:
+    def __init__(self, db: Database, categories: CategoryStore) -> None:
+        self.db = db
+        self.categories = categories
+
+    def assigned(self) -> dict[str, str]:
+        return {r[0]: r[1] for r in self.db.fetchall("SELECT path, category FROM folder_categories")}
+
+    def set_many(self, values: dict[str, str | None]) -> int:
+        """Pose (ou retire, valeur vide) la catégorie de dossiers. Renvoie le nombre de changements."""
+        known = self.categories.names()
+        current = self.assigned()
+        changes = 0
+        now = iso()
+        with self.db.tx() as conn:
+            for raw, cat in values.items():
+                path = normalize_folder(raw)
+                if cat:
+                    if cat not in known:
+                        raise CategoryError(f"catégorie inconnue : {cat}")
+                    if current.get(path) != cat:
+                        conn.execute(
+                            "INSERT INTO folder_categories (path, category, updated_at) VALUES (?,?,?) "
+                            "ON CONFLICT(path) "
+                            "DO UPDATE SET category=excluded.category, updated_at=excluded.updated_at",
+                            (path, cat, now),
+                        )
+                        changes += 1
+                elif path in current:
+                    conn.execute("DELETE FROM folder_categories WHERE path = ?", (path,))
+                    changes += 1
+        return changes

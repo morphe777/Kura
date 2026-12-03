@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block title %}Administration{% endblock %}
 {% block content %}
+{% from "_macros.html" import lbl, info %}
 <div class="page-head"><h1>Administration</h1>
-<nav class="segmented" aria-label="Sections"><a href="#parametres">Paramètres</a><a href="#sources">Sources</a><a href="#mot-de-passe">Mot de passe</a><a href="#totp">TOTP</a><a href="#sessions">Sessions</a></nav></div>
+<nav class="segmented" aria-label="Sections"><a href="#parametres">Paramètres</a><a href="#notifications">Notifications</a><a href="#sources">Sources</a><a href="#mot-de-passe">Mot de passe</a><a href="#totp">TOTP</a><a href="#sessions">Sessions</a></nav></div>
 {% if not trust_source_ip %}
 <p class="banner warn">Contrôles IP applicatifs <strong>désactivés</strong> (<code>trust_source_ip = false</code>) : l'IP vue par le conteneur n'est pas fiable, la barrière IP est <code>pf</code> sur l'hôte.</p>
 {% endif %}
@@ -11,38 +12,70 @@
 <fieldset><legend>Vault</legend>
 <p class="hint">Exclusions intégrées et configurées (toujours actives) :</p>
 <div class="tags spaced">{% for e in builtin_excludes %}<code>{{ e }}</code>{% endfor %}</div>
-<div class="pair">
-<label>Exclusions supplémentaires <span class="hint">Globs, une par ligne.</span><textarea name="extra_excludes" rows="3">{{ extra_excludes }}</textarea></label>
-<label>Dossier d'arrivée des agents <span class="hint"><code>inbox_dir</code> du vault principal.</span><input name="inbox_dir" value="{{ inbox_dir }}" required></label>
+<div class="pair align-top">
+<label for="f-excl">{{ lbl("Exclusions supplémentaires", "extra_excludes") }}<textarea id="f-excl" name="extra_excludes" rows="6">{{ extra_excludes }}</textarea></label>
+<div>
+<label for="f-inbox">{{ lbl("Inbox des agents", "inbox_dir") }}<input id="f-inbox" name="inbox_dir" value="{{ inbox_dir }}" required></label>
+<label for="f-inbox-max">{{ lbl("Seuil d'alerte Inbox (notes)", "inbox_alert_threshold") }}<input id="f-inbox-max" class="full" name="inbox_alert_threshold" value="{{ inbox_threshold }}" inputmode="numeric"></label>
+</div>
 </div>
 </fieldset>
 <fieldset><legend>Réseau applicatif</legend>
 <p class="hint">trust_source_ip = <strong>{{ "true" if trust_source_ip else "false" }}</strong> (config.toml).{% if not trust_source_ip %} Les CIDR ci-dessous ne sont PAS appliqués.{% endif %}
 Réseau, TLS et noms d'hôte : <code>config.toml</code> (redémarrage requis) — {{ server.public_hostnames|join(', ') }}, port {{ server.port }}.</p>
 <div class="pair">
-<label>CIDR agents <textarea name="agent_allowed_cidrs" rows="3">{{ agent_cidrs }}</textarea></label>
-<label>CIDR admin <textarea name="admin_allowed_cidrs" rows="3">{{ admin_cidrs }}</textarea></label>
+<label for="f-acidr">{{ lbl("CIDR agents", "agent_cidrs") }}<textarea id="f-acidr" name="agent_allowed_cidrs" rows="4">{{ agent_cidrs }}</textarea></label>
+<label for="f-dcidr">{{ lbl("CIDR admin", "admin_cidrs") }}<textarea id="f-dcidr" name="admin_allowed_cidrs" rows="4">{{ admin_cidrs }}</textarea></label>
 </div>
 </fieldset>
 <fieldset class="wide"><legend>Quotas, coupe-circuit et audit</legend>
-<p class="hint">Quotas et coupe-circuit : valeurs par défaut, surchargeables par jeton. Fenêtre : durée sur laquelle le coupe-circuit compte les notes. Rétention audit : 30 jours minimum.</p>
+<p class="hint">Valeurs par défaut, surchargeables par jeton.</p>
 <div class="form-grid">
-<label>Requêtes / min <input name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
-<label>Requêtes / jour <input name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
-<label>Octets / heure <input name="bytes_per_hour" value="{{ lim.bytes_per_hour }}" inputmode="numeric"></label>
-<label>Coupe-circuit : notes <input name="breaker_notes" value="{{ lim.breaker_notes }}" inputmode="numeric"></label>
-<label>Fenêtre (min) <input name="breaker_window_min" value="{{ lim.breaker_window_min }}" inputmode="numeric"></label>
-<label>Rétention audit (j) <input name="audit_retention_days" value="{{ retention }}" inputmode="numeric"></label>
+<label for="f-rpm">{{ lbl("Requêtes / min", "rate_per_min") }}<input id="f-rpm" name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
+<label for="f-rpd">{{ lbl("Requêtes / jour", "rate_per_day") }}<input id="f-rpd" name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
+<label for="f-bph">{{ lbl("Octets / heure", "bytes_per_hour") }}<input id="f-bph" name="bytes_per_hour" value="{{ lim.bytes_per_hour }}" inputmode="numeric"></label>
+<label for="f-brk">{{ lbl("Coupe-circuit : notes", "breaker_notes") }}<input id="f-brk" name="breaker_notes" value="{{ lim.breaker_notes }}" inputmode="numeric"></label>
+<label for="f-win">{{ lbl("Fenêtre (min)", "breaker_window_min") }}<input id="f-win" name="breaker_window_min" value="{{ lim.breaker_window_min }}" inputmode="numeric"></label>
+<label for="f-ret">{{ lbl("Rétention audit (j)", "audit_retention_days") }}<input id="f-ret" name="audit_retention_days" value="{{ retention }}" inputmode="numeric"></label>
 </div>
 </fieldset>
 </div>
 <div class="form-actions"><button>Enregistrer</button></div>
 </form>
 
+<form method="post" action="/admin/settings/telegram" class="card form" id="notifications">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="card-head"><h2>Notifications Telegram</h2>{% if telegram.enabled %}<span class="tag ok dot">activées</span>{% else %}<span class="tag">désactivées</span>{% endif %}</div>
+<div class="fs-grid">
+<fieldset><legend>Envoi</legend>
+<div class="checks stack">
+<label class="check" for="t-on"><input type="checkbox" id="t-on" name="telegram_enabled" {% if telegram.enabled %}checked{% endif %}> Activer Telegram {{ info("telegram_enabled") }}</label>
+<label class="check" for="t-alerts"><input type="checkbox" id="t-alerts" name="telegram_alerts" {% if telegram.alerts %}checked{% endif %}> Envoyer les alertes {{ info("telegram_alerts") }}</label>
+<label class="check" for="t-report"><input type="checkbox" id="t-report" name="telegram_report" {% if telegram.report %}checked{% endif %}> Rapport hebdomadaire {{ info("telegram_report") }}</label>
+</div>
+</fieldset>
+<fieldset><legend>Bot et rapport</legend>
+<div class="pair">
+<label for="t-token">{{ lbl("Jeton du bot", "telegram_bot_token") }}<input id="t-token" name="telegram_bot_token" type="password" autocomplete="off" placeholder="{{ 'configuré ' ~ telegram.token_hint if telegram.has_token else '123456789:ABC…' }}"></label>
+<label for="t-chat">{{ lbl("chat_id", "telegram_chat_id") }}<input id="t-chat" name="telegram_chat_id" value="{{ telegram.chat_id }}" placeholder="ex. 123456789"></label>
+</div>
+<div class="pair">
+<label for="t-day">{{ lbl("Jour du rapport", "report_slot") }}<select id="t-day" name="report_weekday">{% for d in WEEKDAYS %}<option value="{{ loop.index0 }}" {% if loop.index0 == telegram.weekday %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>
+<label for="t-hour">Heure<select id="t-hour" name="report_hour">{% for h in range(24) %}<option value="{{ h }}" {% if h == telegram.hour %}selected{% endif %}>{{ '%02d' % h }}:00</option>{% endfor %}</select></label>
+</div>
+</fieldset>
+</div>
+<div class="form-actions"><button>Enregistrer</button>
+{% if telegram.has_token and telegram.chat_id %}<button class="secondary" formaction="/admin/settings/telegram/test" formnovalidate>Envoyer un test</button>
+<button class="secondary" formaction="/admin/settings/telegram/report" formnovalidate>Envoyer le rapport maintenant</button>{% endif %}
+{% if telegram.has_token %}<button class="danger ghost" formaction="/admin/settings/telegram/forget" formnovalidate>Oublier le jeton</button>{% endif %}
+</div>
+</form>
+
 <section class="card flush" id="sources">
 <div class="card-head"><h2>Sources</h2><span class="meta">Déclarées dans <code>config.toml</code> (<code>[[sources]]</code>)</span></div>
 <div class="scroll"><table><thead><tr><th scope="col">Nom</th><th scope="col">Chemin (conteneur)</th><th scope="col">Mode</th><th scope="col">Description</th></tr></thead><tbody>
-{% for src in sources %}<tr><td><code>{{ src.name }}{{ '' if src.name == 'vault' else ':' }}</code></td><td class="path">{{ src.root }}</td><td><span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></td><td>{{ src.description or ("vault Obsidian principal" if src.name == 'vault' else "—") }}</td></tr>{% endfor %}
+{% for src in sources %}<tr><td class="nowrap"><code>{{ src.name }}{{ '' if src.name == 'vault' else ':' }}</code></td><td class="path">{{ src.root }}</td><td><span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></td><td>{{ src.description or ("vault Obsidian principal" if src.name == 'vault' else "—") }}</td></tr>{% endfor %}
 </tbody></table></div>
 </section>
 

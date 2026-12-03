@@ -28,6 +28,7 @@ from markupsafe import Markup
 from starlette.templating import Jinja2Templates
 
 from kura import __version__, auth, paths, policy
+from kura.admin import help as help_text
 from kura.admin import kpi
 from kura.admin.security import (
     LOGIN_NONCE_COOKIE,
@@ -37,9 +38,11 @@ from kura.admin.security import (
     Session,
     load_or_create_key,
 )
+from kura.categories import LEVEL_LABEL, LEVEL_TONE, LEVELS, CategoryError, effective
 from kura.httpsec import client_ip, host_allowed, origin_allowed
-from kura.indexer import note_row_facts_sql
+from kura.indexer import UNCLASSIFIED_SQL, note_row_facts_sql
 from kura.logs import redact_text
+from kura.notify import WEEKDAYS, Notifier, NotifyError, folder_anomalies, inbox_counts
 from kura.services import Services
 from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, parse_iso, utcnow
@@ -63,6 +66,13 @@ MESSAGES = {
     "totp_off": "TOTP désactivé.",
     "session_revoked": "Session révoquée.",
     "conflict": "Conflit mis à jour.",
+    "category": "Catégorie enregistrée.",
+    "category_deleted": "Catégorie supprimée.",
+    "folders": "Catégories des dossiers enregistrées.",
+    "telegram": "Notifications enregistrées.",
+    "telegram_test": "Message de test envoyé.",
+    "telegram_report": "Rapport envoyé.",
+    "telegram_forget": "Jeton du bot oublié, Telegram désactivé.",
 }
 log = logging.getLogger("kura.admin")
 
@@ -74,9 +84,9 @@ TONES = {
     "suspended": "warn", "open": "warn", "rate_limited": "warn", "invalid_argument": "warn",
     "conflict": "warn", "invalid_path": "warn", "not_found": "warn",
     "revoked": "err", "forbidden": "err", "internal": "err", "failed": "err", "locked": "err",
-    "mcp": "info", "security": "err",
+    "mcp": "info", "security": "err", "api": "accent",
 }  # fmt: skip
-ALERT_TONES = {"icloud_placeholder": "warn", "breaker": "warn"}  # défaut : err
+ALERT_TONES = {"icloud_placeholder": "warn", "breaker": "warn", "inbox_backlog": "warn", "notify_failure": "warn"}
 
 
 def fmt_dt(value: Any, mode: str = "short") -> Markup:
@@ -103,7 +113,11 @@ def _env() -> Environment:
     env.filters["bytes"] = kpi.human_bytes
     env.globals["TONES"] = TONES
     env.globals["ALERT_TONES"] = ALERT_TONES
-    env.globals["SENSITIVITIES"] = policy.SENSITIVITIES
+    env.globals["help"] = help_text.render
+    env.globals["LEVELS"] = LEVELS
+    env.globals["LEVEL_TONE"] = LEVEL_TONE
+    env.globals["LEVEL_LABEL"] = LEVEL_LABEL
+    env.globals["WEEKDAYS"] = WEEKDAYS
     env.globals["version"] = __version__
     return env
 
@@ -182,6 +196,7 @@ class AdminApp:
             "nav": name,
             "theme": _theme(request),
             "status_code": status,
+            "categories": self.svc.categories.list(),
             **kw,
         }
         return self.templates.TemplateResponse(request, name, data, status_code=status)
@@ -210,6 +225,8 @@ class AdminApp:
             "git_last": git.last_commit(),
             "git_error": git.last_error,
             "git_pending": db.scalar("SELECT COUNT(*) FROM git_pending"),
+            "inbox": sum(inbox_counts(self.svc).values()),
+            "inbox_threshold": self.svc.runtime.inbox_alert_threshold(),
             "uptime": str(dt.timedelta(seconds=int(utcnow().timestamp() - self.svc.started_at))),
         }
 
@@ -333,6 +350,8 @@ def _set_session_cookie(resp: Response, value: str) -> None:
 def mount_admin(app: FastAPI, svc: Services) -> None:
     A = AdminApp(svc)
     app.state.admin = A
+    notifier = Notifier(svc)
+    app.state.notifier = notifier  # les tests y remplacent l'envoi réseau
     from importlib import resources
 
     static_dir = resources.files("kura.admin") / "static"
@@ -681,7 +700,12 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         if q.get("until"):
             cond.append("ts <= ?")
             params.append(q.get("until") + "T23:59:59.999Z" if len(q.get("until")) == 10 else q.get("until"))
+        if q.get("kind") in ("mcp", "api"):  # appel d'agent, par canal (E55)
+            cond.append("kind = 'mcp' AND channel = ?")
+            params.append(q.get("kind"))
         for key, col in (("token", "token_id"), ("kind", "kind"), ("tool", "tool_or_action"), ("status", "status")):
+            if key == "kind" and q.get(key) in ("mcp", "api"):
+                continue
             if q.get(key):
                 cond.append(f"{col} = ?")
                 params.append(q.get(key))
@@ -745,6 +769,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             "duration_ms",
             "commit_sha",
             "request_id",
+            "channel",
         ]
         w.writerow(cols)
         for r in rows:
@@ -790,11 +815,8 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         c = await A.ctx(request)
         if isinstance(c, Response):
             return c
-        marks = ",".join("?" for _ in policy.SENSITIVITIES)
         rows = svc.db.fetchall(
-            "SELECT path, title, sensitivity, parse_error FROM notes WHERE parse_error IS NOT NULL "  # noqa: S608
-            f"OR sensitivity IS NULL OR sensitivity NOT IN ({marks}) ORDER BY path",
-            policy.SENSITIVITIES,
+            f"SELECT path, title, sensitivity, parse_error FROM notes WHERE {UNCLASSIFIED_SQL} ORDER BY path"  # noqa: S608
         )
         groups: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
@@ -849,6 +871,9 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             agent_cidrs="\n".join(rt.agent_cidrs()),
             admin_cidrs="\n".join(rt.admin_cidrs()),
             retention=rt.audit_retention_days(),
+            inbox_threshold=rt.inbox_alert_threshold(),
+            inbox=inbox_counts(svc),
+            telegram=notifier.config(),
             totp_enabled=A.sec.totp_enabled(),
             sessions=A.sec.list_sessions(),
             current=c.session.sid_hash,
@@ -883,8 +908,11 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 "breaker_notes",
                 "breaker_window_min",
                 "audit_retention_days",
+                "inbox_alert_threshold",
             ):
                 v = str(f.get(k) or "").strip()
+                if k == "inbox_alert_threshold" and k not in f:
+                    continue  # champ absent du formulaire : valeur actuelle conservée
                 if not v.isdigit():
                     raise ValueError(f"{k} doit être un entier > 0")
                 values[k] = int(v)
@@ -966,6 +994,184 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         A.sec.destroy(sid)
         A.audit(c, "session_revoke")
         return RedirectResponse("/admin/settings?ok=session_revoked", status_code=303)
+
+    # -- notifications Telegram (E57) -----------------------------------------------------
+    @app.post("/admin/settings/telegram", include_in_schema=False)
+    async def telegram_post(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        try:
+            day, hour = str(f.get("report_weekday") or "0"), str(f.get("report_hour") or "9")
+            if not (day.isdigit() and hour.isdigit()):
+                raise ValueError("jour ou heure invalide")
+            notifier.save(
+                enabled=bool(f.get("telegram_enabled")),
+                chat_id=str(f.get("telegram_chat_id") or ""),
+                token=str(f.get("telegram_bot_token") or "") or None,
+                alerts=bool(f.get("telegram_alerts")),
+                report=bool(f.get("telegram_report")),
+                weekday=int(day),
+                hour=int(hour),
+            )
+        except ValueError as e:
+            return settings_view(request, c, status=400, error=f"Telegram : {e}")
+        A.audit(c, "telegram_update", enabled=bool(f.get("telegram_enabled")))
+        return RedirectResponse("/admin/settings?ok=telegram#notifications", status_code=303)
+
+    @app.post("/admin/settings/telegram/{action}", include_in_schema=False)
+    async def telegram_action(request: Request, action: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        try:
+            if action == "test":
+                await anyio.to_thread.run_sync(lambda: notifier.send("<b>Kura</b> : message de test ✅"))
+            elif action == "report":
+                await anyio.to_thread.run_sync(lambda: notifier.weekly_report(force=True))
+            elif action == "forget":
+                notifier.forget_token()
+            else:
+                return A.render(request, "error.html", c, status=404, error="Action inconnue.")
+        except NotifyError as e:
+            A.audit(c, f"telegram_{action}", status="failed")
+            return settings_view(request, c, status=502, error=f"Telegram : {e}")
+        A.audit(c, f"telegram_{action}")
+        return RedirectResponse(f"/admin/settings?ok=telegram_{action}#notifications", status_code=303)
+
+    # -- catégories (E50) ------------------------------------------------------------------
+    def categories_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
+        return A.render(request, "categories.html", c, status=status, usage=svc.categories.usage(), **kw)
+
+    def _category_form(f: Any) -> tuple[str, str, int, str | None]:
+        lvl = str(f.get("level") or "1")
+        if not lvl.isdigit():
+            raise CategoryError("niveau : 0 à 4")
+        repl = str(f.get("replaced_by") or "").strip() or None
+        return str(f.get("label") or ""), str(f.get("description") or ""), int(lvl), repl
+
+    @app.get("/admin/categories", include_in_schema=False)
+    async def categories_get(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return categories_view(request, c)
+
+    @app.post("/admin/categories", include_in_schema=False)
+    async def category_create(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        name = str(f.get("name") or "").strip()
+        try:
+            label, desc, level, _ = _category_form(f)
+            svc.categories.create(name, label, desc, level)
+        except CategoryError as e:
+            return categories_view(request, c, status=400, error=str(e), draft=dict(f))
+        A.audit(c, "category_create", name=name)
+        return RedirectResponse("/admin/categories?ok=category", status_code=303)
+
+    @app.post("/admin/categories/{name}", include_in_schema=False)
+    async def category_update(request: Request, name: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        try:
+            label, desc, level, repl = _category_form(f)
+            svc.categories.update(name, label, desc, level, repl)
+        except CategoryError as e:
+            return categories_view(request, c, status=400, error=f"{name} : {e}")
+        A.audit(c, "category_update", name=name, replaced_by=repl)
+        return RedirectResponse("/admin/categories?ok=category", status_code=303)
+
+    @app.get("/admin/categories/{name}/confirm-delete", include_in_schema=False)
+    async def category_confirm(request: Request, name: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        if name not in svc.categories.names():
+            return HTMLResponse("", status_code=404)
+        return A.render(
+            request,
+            "confirm_generic.html",
+            c,
+            title=f"Supprimer la catégorie « {name} » ?",
+            detail="Refusé tant qu'une note, un jeton, un dossier ou une catégorie l'utilise encore.",
+            action=f"/admin/categories/{name}/delete",
+            label="Supprimer",
+            danger=True,
+        )
+
+    @app.post("/admin/categories/{name}/delete", include_in_schema=False)
+    async def category_delete(request: Request, name: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        try:
+            svc.categories.delete(name)
+        except CategoryError as e:
+            return categories_view(request, c, status=400, error=f"{name} : {e}")
+        A.audit(c, "category_delete", name=name)
+        return RedirectResponse("/admin/categories?ok=category_deleted", status_code=303)
+
+    # -- arborescence (E53) ----------------------------------------------------------------
+    def folders_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
+        assigned = svc.folders.assigned()
+        counts: dict[str, int] = {}
+        for (path,) in svc.db.fetchall("SELECT path FROM notes"):
+            folder = path.rsplit("/", 1)[0] if "/" in path else ""
+            counts[folder] = counts.get(folder, 0) + 1
+        rows = []
+        for d in sorted(svc.indexer.dirs | set(assigned)):
+            cat, origin = effective(d, assigned)
+            local = d.split(":", 1)[1] if ":" in d.split("/", 1)[0] else d
+            rows.append(
+                {
+                    "path": d,
+                    "name": local.rsplit("/", 1)[-1],
+                    "depth": local.count("/"),
+                    "own": assigned.get(d),
+                    "effective": cat,
+                    "inherited_from": origin if origin != d else None,
+                    "notes": counts.get(d, 0),
+                    "missing": d not in svc.indexer.dirs,
+                }
+            )
+        return A.render(
+            request,
+            "folders.html",
+            c,
+            status=status,
+            rows=rows,
+            anomalies=folder_anomalies(svc),
+            inbox=inbox_counts(svc),
+            inbox_threshold=svc.runtime.inbox_alert_threshold(),
+            **kw,
+        )
+
+    @app.get("/admin/folders", include_in_schema=False)
+    async def folders_get(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return folders_view(request, c)
+
+    @app.post("/admin/folders", include_in_schema=False)
+    async def folders_post(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        values = {str(k)[4:]: (str(v) or None) for k, v in f.multi_items() if str(k).startswith("cat:")}
+        try:
+            n = svc.folders.set_many(values)
+        except CategoryError as e:
+            return folders_view(request, c, status=400, error=str(e))
+        A.audit(c, "folders_update", changes=n)
+        return RedirectResponse("/admin/folders?ok=folders", status_code=303)
 
 
 def _csv_safe(v: Any) -> Any:
