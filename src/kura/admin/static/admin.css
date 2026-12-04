@@ -260,8 +260,11 @@ ul.plain { list-style: none; margin: 0; padding: 0; } ul.plain li + li { margin-
 
 /* ---- Modale ------------------------------------------------------------------------------- */
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--backdrop); display: grid; place-items: center; padding: var(--s-4); }
-.modal { max-width: 480px; width: 100%; box-shadow: var(--shadow-2); border-radius: var(--r-lg); padding: var(--s-5); margin: 0; }
-.modal h2 { font-size: var(--fs-lg); margin-bottom: var(--s-3); }
+.modal { position: relative; max-width: 640px; width: 100%; max-height: calc(100vh - 32px); overflow: auto; box-shadow: var(--shadow-2); border-radius: var(--r-lg); padding: var(--s-5); margin: 0; }
+.modal h2 { font-size: var(--fs-lg); margin-bottom: var(--s-3); padding-right: 40px; }
+.modal-close { position: absolute; top: var(--s-3); right: var(--s-3); width: 36px; height: 36px; min-height: 0; padding: 0;
+  border-radius: 50%; background: transparent; color: var(--muted); border: 1px solid transparent; font-size: 22px; line-height: 1; }
+.modal-close:hover, .modal-close:focus-visible { background: var(--surface-2); color: var(--fg); border-color: var(--line-strong); }
 .modal .form-actions { justify-content: flex-end; border-top: 0; padding-top: var(--s-3); }
 
 /* ---- pre, diff, secrets ------------------------------------------------------------------- */
@@ -394,7 +397,7 @@ table.tree td.d1, table.tree td.d2, table.tree td.d3, table.tree td.d4, table.tr
 @media (max-width: 480px) { .cat-card .row2 { grid-template-columns: 1fr; } .cat-card .btn-row.end { justify-content: flex-start; } }
 
 /* -- 0.5 : modales larges, matrice des rôles, catalogue (E60/E61) -------------------------- */
-.modal.wide { max-width: 760px; max-height: calc(100vh - 32px); overflow: auto; }
+.modal.wide { max-width: min(1200px, 100%); }
 .form-actions.spread { justify-content: space-between; align-items: center; }
 .modal .form-actions.spread { justify-content: space-between; }
 table.matrix { width: 100%; }

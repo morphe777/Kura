@@ -10,8 +10,11 @@ document.addEventListener("click", function (ev) {
     setTimeout(function () { btn.textContent = old; }, 1500);
   });
 });
-document.addEventListener("keydown", function (ev) {
-  if (ev.key === "Escape") { var m = document.getElementById("modal"); if (m) m.innerHTML = ""; }
+// Fenêtres : fermées par Échap, par la croix, ou par un clic en dehors (sur le fond).
+function closeModal() { var m = document.getElementById("modal"); if (m) m.innerHTML = ""; }
+document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeModal(); });
+document.addEventListener("click", function (ev) {
+  if (ev.target.closest("[data-close-modal]") || ev.target.classList.contains("modal-backdrop")) closeModal();
 });
 // Bulles d'aide « i » (E58) : ouvertes par CSS (survol / focus) ; ici, on les garde dans l'écran
 // en les ouvrant vers la gauche quand elles déborderaient à droite.
