@@ -239,18 +239,21 @@ def _login_and_token(stack, name: str = "ctr@test") -> str:
         r = c.post("/admin/login", data={"csrf_token": csrf, "password": PASSWORD})
         assert r.status_code == 303, r.text
         stack["logged_in"] = True
+    # E61 : les droits passent par un rôle (Lecture + Écriture sur « technical »)
+    r = c.get("/admin/roles")
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
+    r = c.post(
+        "/admin/roles",
+        data={"csrf_token": csrf, "name": f"Rôle {name}", "g": ["technical|read", "technical|write"]},
+    )
+    assert r.status_code == 303, r.text[:500]
     r = c.get("/admin/tokens/new")
+    rid = re.search(rf'name="roles" value="(\d+)"[^>]*>\s*(?:<[^>]+>\s*)*Rôle {re.escape(name)}', r.text)
+    assert rid, "rôle absent du formulaire du jeton"
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
     r = c.post(
         "/admin/tokens/new",
-        data={
-            "csrf_token": csrf,
-            "name": name,
-            "agent": "ctr",
-            "sensitivities": ["technical"],
-            "can_read": "on",
-            "can_write": "on",
-        },
+        data={"csrf_token": csrf, "name": name, "agent": "ctr", "roles": [rid.group(1)]},
     )
     assert r.status_code == 200, r.text[:500]
     return re.search(r'<pre id="tok" class="secret">(kura_[A-Za-z0-9_-]{43})</pre>', r.text).group(1)

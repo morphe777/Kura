@@ -430,3 +430,21 @@ async def test_e64_move_delete_edge_cases(env):
             assert err and d["error"] == "invalid_argument"
             err, d = await call(c, "set_folder_category", folder="1. Projects", category="")
             assert not err and d["category"] is None
+
+
+@pytest.mark.parametrize("tz", ["Europe/Paris", "Pacific/Kiritimati", "Pacific/Pago_Pago", "UTC"])
+def test_e63_trap_dates_round_trip_in_local_time(tz, monkeypatch):
+    """Dates pièges (31/12 tard le soir, 29/02, fin de mois) : JJ-MM-AAAA HH:mm relu à l'identique."""
+    import time
+
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    try:
+        for text in ("31-12-2026 23:59", "29-02-2028 00:00", "30-04-2027 23:30", "01-01-2027 00:01"):
+            d = parse_fm_date(text)
+            assert d is not None and d.tzinfo is not None
+            assert d.astimezone().strftime(FM_DATE_FORMAT) == text
+        assert parse_fm_date("31-02-2027 10:00") is None  # date impossible
+    finally:
+        monkeypatch.undo()
+        time.tzset()
