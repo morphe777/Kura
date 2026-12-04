@@ -75,6 +75,42 @@ HELP: dict[str, str] = {
     "l'ancienne.\n"
     "- L'outil de classement migre les notes (`list_categories` → `replaced_by`)\n"
     "- Supprimer l'ancienne quand plus rien ne l'utilise",
+    # -- En-têtes de page (texte d'explication, revue UI 0.5.1) -------------------------
+    "page_categories": "Kura **tient** la liste des catégories ; seul le **classifier** les attribue aux notes.\n"
+    "- Les droits se donnent par **rôle**\n"
+    "- Le niveau est **visuel**, sans effet sur les droits\n"
+    "- Les agents lisent cette liste avec `list_categories`",
+    "page_roles": "Un rôle donne des **droits par catégorie** et des **capacités**.\n"
+    "- Droits : Lecture, Écriture, Création, Déplacement, Suppression\n"
+    "- Capacités : Arborescence, Classement\n"
+    "- Un jeton porte un ou plusieurs rôles : ses droits sont leur **union**\n"
+    "- Résumé : `L` Lecture, `É` Écriture, `C` Création, `D` Déplacement, `S` Suppression",
+    "page_folders": "Les agents voient le **nom** d'un dossier s'ils lisent sa catégorie (propre ou héritée), "
+    "ou s'il contient une note visible.\n"
+    "- Ils y créent leurs notes : `list_folders`, `create_note(folder=…)`\n"
+    "- La catégorie d'un dossier ne filtre **aucune** note : la note créée en hérite, et elle sert à repérer les "
+    "incohérences",
+    "folders_table": "Catégorie **propre** au dossier, ou **héritée** du dossier parent (*(héritée)*).",
+    "unclassified_folders": "Dossiers sans catégorie, ni propre ni héritée.\n"
+    "- Leur nom n'est visible que des jetons qui y voient déjà une note",
+    "page_unclassified": "Notes invisibles pour tous les agents (*deny by default*), sauf ceux qui ont un droit sur "
+    "**Non classée** (le classifier) :\n"
+    "- front matter absent ou invalide\n"
+    "- `sensitivity` absente ou hors catalogue\n"
+    "- À classer par le classifier ou dans Obsidian",
+    "page_audit": "Journal **append-only** : ni modifiable ni effaçable avant la durée de rétention.\n"
+    "- Les arguments sont gardés **sans le contenu** des notes",
+    "page_conflicts": "Contradictions remontées par les agents (`flag_conflict`). Kura les trace, l'humain tranche.",
+    "page_preview": "Calculé avec **le même moteur de politique** que le serveur : ce que vous voyez ici est "
+    "exactement ce que le jeton voit.",
+    "settings_vault": "Les exclusions affichées sont **intégrées** ou déclarées dans `config.toml` : toujours actives.",
+    "settings_guardian": "Champs du front matter **jamais modifiables** par un agent (noyau fixe affiché).\n"
+    "- Kura écrit lui-même `created`, `updated` (format `JJ-MM-AAAA HH:mm`) et `updated_by`\n"
+    "- Seul le classifier change `sensitivity` (`set_category`)",
+    "settings_network": "Contrôles IP de Kura, appliqués seulement si `trust_source_ip = true` (`config.toml`).\n"
+    "- Réseau, TLS et noms d'hôte : `config.toml`, redémarrage requis",
+    "settings_quotas": "Valeurs **par défaut**, surchargeables jeton par jeton.",
+    "password_new": "**14 caractères** minimum. Une phrase de passe est plus simple à retenir.",
     # -- Rôles -------------------------------------------------------------------------
     "role_name": "Nom du rôle, ex. *Classifier* ou *Lecteur technique*.",
     "role_description": "À quoi sert le rôle, pour s'en souvenir.",
@@ -104,14 +140,12 @@ HELP: dict[str, str] = {
     "token_description": "Usage du jeton, pour s'en souvenir.",
     "token_roles": "Rôles portés par ce jeton : ses droits sont l'**union** des rôles cochés.\n"
     "- Aucun rôle = aucun accès\n"
+    "- `L` Lecture, `É` Écriture, `C` Création, `D` Déplacement, `S` Suppression\n"
+    "- Tout droit au-delà de la Lecture exige le **T-FS** (`tests/tfs/README.md`)\n"
     "- Les rôles se gèrent dans *Rôles*",
-    "token_categories": "Catégories de notes **visibles** par ce jeton.\n"
-    "- Rien de coché = rien de visible\n"
-    "- Une note sans catégorie reste invisible pour tous",
-    "token_rights": "- **Lecture** : chercher, lister, lire\n"
-    "- **Écriture** : modifier les notes visibles (`agent_edit` ≠ false)\n"
-    "- **Création** : créer des notes (dossier choisi via `list_folders`)",
-    "token_sources": "Sources (vault et dossiers annexes) que ce jeton peut voir.",
+    "token_sources": "Sources (vault et dossiers annexes) que ce jeton peut voir.\n"
+    "- *Deny by default* : une source non cochée est invisible\n"
+    "- Chemin d'une source annexe : `nom:dossier/note.md`",
     "token_cidrs": "Réseaux d'où ce jeton est accepté. Vide = tous.\n"
     "- *Appliqué seulement si* `trust_source_ip = true`",
     "token_expires": "Date d'expiration. Vide = sans expiration.\n- Recommandé : 90 jours",
@@ -123,7 +157,8 @@ HELP: dict[str, str] = {
     "- Ajoutés aux globs (`dossier/**`) à l'enregistrement",
     "token_path_deny": "Retire ces dossiers de ce qui est autorisé.\n- Ex. `Journal/**`",
     "token_projects": "Limite aux notes portant **au moins un** de ces projets (`projects:`). Vide = pas de limite.",
-    "token_quotas": "Surcharge des quotas par défaut (Administration) pour ce jeton. Vide = valeur par défaut.",
+    "token_quotas": "Surcharge des quotas par défaut (Administration) pour ce jeton.\n"
+    "- Vide = valeur par défaut, affichée en gris",
 }
 
 _CODE = re.compile(r"`([^`]+)`")

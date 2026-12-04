@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% block title %}Conflits signalés{% endblock %}
 {% block content %}
-{% from "_macros.html" import status %}
+{% from "_macros.html" import status, info %}
 <div class="page-head">
-  <div><h1>Conflits signalés</h1><p class="meta">Contradictions remontées par les agents (<code>flag_conflict</code>).</p></div>
+  <div><h1 class="lbl">Conflits signalés{{ info("page_conflicts") }}</h1></div>
   <nav class="segmented" aria-label="Filtrer par statut">{% for st, lbl in (('open','Ouverts'),('resolved','Résolus'),('dismissed','Ignorés'),('all','Tous')) %}<a href="?status={{ st }}" {% if st == cstatus %}aria-current="page"{% endif %}>{{ lbl }}</a>{% endfor %}</nav>
 </div>
 {% for c in rows %}

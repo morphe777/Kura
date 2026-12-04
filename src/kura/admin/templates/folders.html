@@ -1,9 +1,9 @@
 {% extends "base.html" %}{% block title %}Arborescence{% endblock %}
 {% block content %}
 {% from "_macros.html" import info %}
-<div class="page-head"><h1>Arborescence</h1>
+{% set cat_label = {} %}{% set cat_tone = {} %}{% for c in categories %}{% set _ = cat_label.update({c.name|lower: c.label}) %}{% set _ = cat_tone.update({c.name|lower: LEVEL_TONE.get(c.level, '')}) %}{% endfor %}
+<div class="page-head"><h1 class="lbl">Arborescence{{ info("page_folders") }}</h1>
 <nav class="segmented" aria-label="Sections"><a href="#dossiers">Dossiers</a><a href="#incoherences">Incohérences</a></nav></div>
-<p class="banner info">Les agents voient le <strong>nom</strong> d'un dossier s'il porte (ou hérite) une catégorie cochée sur leur jeton, ou s'il contient une note visible. Ils y créent leurs notes (<code>list_folders</code>, <code>create_note(folder=…)</code>). La catégorie d'un dossier ne filtre aucune note : elle sert à repérer les incohérences.</p>
 
 {% set inbox_total = inbox.values()|sum %}
 <section class="kpis" aria-label="Rangement">
@@ -15,34 +15,36 @@
 
 <form method="post" action="/admin/folders" class="card flush form" id="dossiers">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<div class="card-head"><h2>Dossiers</h2><span class="meta">Catégorie propre ou héritée du dossier parent</span></div>
+<div class="card-head"><h2 class="lbl">Dossiers{{ info("folders_table") }}</h2></div>
 {% if rows %}
 <div class="scroll"><table class="tree fixed"><colgroup><col class="w-folder"><col class="w-cat"><col class="w-eff"><col class="w-n"></colgroup>
 <thead><tr><th scope="col">Dossier</th><th scope="col">Catégorie {{ info("folder_category") }}</th><th scope="col">Effective</th><th scope="col" class="num">Notes</th></tr></thead><tbody>
 {% for r in rows %}<tr{% if r.missing %} class="missing"{% endif %}>
 <td class="folder d{{ [r.depth, 5]|min }}" title="{{ r.path }}">{{ r.name }}{% if ':' in r.path.split('/')[0] and r.depth == 0 %} <span class="tag">{{ r.path.split(':')[0] }}</span>{% endif %}{% if r.missing %} <span class="tag warn">absent du disque</span>{% endif %}</td>
-<td><select name="cat:{{ r.path }}" aria-label="Catégorie de {{ r.path }}"><option value="">{{ '(héritée)' if r.inherited_from else '—' }}</option>{% for cat in categories %}<option value="{{ cat.name }}" {% if cat.name == r.own %}selected{% endif %}>{{ cat.name }}</option>{% endfor %}</select></td>
-<td>{% if r.effective %}<span class="tag {{ LEVEL_TONE.get((categories|selectattr('name', 'equalto', r.effective)|map(attribute='level')|first) , '') }}">{{ r.effective }}</span>{% if r.inherited_from %} <span class="meta" title="Héritée de {{ r.inherited_from }}">héritée</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+<td><select name="cat:{{ r.path }}" aria-label="Catégorie de {{ r.path }}"><option value="">{{ '(héritée)' if r.inherited_from else '—' }}</option>{% for cat in categories %}<option value="{{ cat.name }}" {% if r.own and cat.name|lower == r.own|lower %}selected{% endif %}>{{ cat.label }}</option>{% endfor %}</select></td>
+<td>{% if r.effective %}<span class="tag {{ cat_tone.get(r.effective|lower, '') }}">{{ cat_label.get(r.effective|lower, r.effective) }}</span>{% if r.inherited_from %} <span class="meta" title="Héritée de {{ r.inherited_from }}">héritée</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
 <td class="num">{{ r.notes }}</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="card-body"><div class="form-actions sticky"><button>Enregistrer</button></div></div>
 {% else %}<div class="empty-state"><strong>Aucun dossier</strong>Le prochain scan de l'index les relèvera.</div>{% endif %}
 </form>
 
-<section class="card flush" id="incoherences">
+<div class="grid split-2-1" id="incoherences">
+<section class="card flush">
 <div class="card-head"><h2>Notes hors catégorie de leur dossier</h2><span class="tag {{ 'warn' if anomalies.mismatch else 'ok' }}">{{ anomalies.mismatch|length }}</span></div>
 {% if anomalies.mismatch %}
 <div class="scroll"><table class="fixed"><colgroup><col class="w-mnote"><col class="w-mcat"><col class="w-mfold"><col class="w-morig"></colgroup>
 <thead><tr><th scope="col">Note</th><th scope="col">Catégorie de la note</th><th scope="col">Catégorie du dossier</th><th scope="col">Portée par</th></tr></thead><tbody>
-{% for m in anomalies.mismatch %}<tr><td class="path" title="{{ m.path }}">{{ m.path }}</td><td><span class="tag">{{ m.note }}</span></td><td><span class="tag warn">{{ m.folder }}</span></td><td class="path" title="{{ m.origin }}">{{ m.origin }}</td></tr>{% endfor %}
+{% for m in anomalies.mismatch %}<tr><td class="path" title="{{ m.path }}">{{ m.path }}</td><td><span class="tag">{{ cat_label.get(m.note|lower, m.note) }}</span></td><td><span class="tag warn">{{ cat_label.get(m.folder|lower, m.folder) }}</span></td><td class="path" title="{{ m.origin }}">{{ m.origin }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<div class="empty-state"><strong>Aucune incohérence</strong>Chaque note a la catégorie de son dossier (ou son dossier n'en a pas).</div>{% endif %}
 </section>
 
 <section class="card">
-<div class="card-head"><h2>Dossiers sans catégorie</h2><span class="tag">{{ anomalies.unclassified_folders|length }}</span></div>
-{% if anomalies.unclassified_folders %}<p class="hint">Leur nom n'est visible que par les jetons qui y voient déjà une note.</p>
+<div class="card-head"><h2 class="lbl">Dossiers sans catégorie{{ info("unclassified_folders") }}</h2><span class="tag">{{ anomalies.unclassified_folders|length }}</span></div>
+{% if anomalies.unclassified_folders %}
 <div class="tags spaced">{% for d in anomalies.unclassified_folders %}<code>{{ d.path }}</code>{% endfor %}</div>
 {% else %}<p class="muted">Tous les dossiers ont une catégorie (propre ou héritée).</p>{% endif %}
 </section>
+</div>
 {% endblock %}

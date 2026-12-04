@@ -9,10 +9,9 @@
 <form method="post" action="/admin/settings" class="card form" id="parametres">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <div class="fs-grid">
-<fieldset><legend>Vault</legend>
-<p class="hint">Exclusions intégrées et configurées (toujours actives) :</p>
+<fieldset><legend class="lbl">Vault{{ info("settings_vault") }}</legend>
 <div class="tags spaced">{% for e in builtin_excludes %}<code>{{ e }}</code>{% endfor %}</div>
-<div class="pair align-top">
+<div class="pair stretch">
 <label for="f-excl">{{ lbl("Exclusions supplémentaires", "extra_excludes") }}<textarea id="f-excl" name="extra_excludes" rows="6">{{ extra_excludes }}</textarea></label>
 <div>
 <label for="f-inbox">{{ lbl("Inbox des agents", "inbox_dir") }}<input id="f-inbox" name="inbox_dir" value="{{ inbox_dir }}" required></label>
@@ -20,21 +19,18 @@
 </div>
 </div>
 </fieldset>
-<fieldset><legend>Gardien du front matter</legend>
-<p class="hint">Champs jamais modifiables par un agent (Kura écrit lui-même <code>created</code>, <code>updated</code> au format <code>JJ-MM-AAAA HH:mm</code>, et <code>updated_by</code> ; seul le classifier change <code>sensitivity</code>) :</p>
+<fieldset><legend class="lbl">Gardien du front matter{{ info("settings_guardian") }}</legend>
 <div class="tags spaced">{% for f in core_protected %}<code>{{ f }}</code>{% endfor %}</div>
 <label for="f-prot">{{ lbl("Champs protégés en plus", "protected_fields") }}<textarea id="f-prot" name="protected_fields" rows="3" placeholder="status">{{ protected_fields }}</textarea></label>
 </fieldset>
-<fieldset><legend>Réseau applicatif</legend>
-<p class="hint">trust_source_ip = <strong>{{ "true" if trust_source_ip else "false" }}</strong> (config.toml).{% if not trust_source_ip %} Les CIDR ci-dessous ne sont PAS appliqués.{% endif %}
-Réseau, TLS et noms d'hôte : <code>config.toml</code> (redémarrage requis) — {{ server.public_hostnames|join(', ') }}, port {{ server.port }}.</p>
+<fieldset><legend class="lbl">Réseau applicatif{{ info("settings_network") }}{% if not trust_source_ip %}<span class="tag warn">non appliqués</span>{% else %}<span class="tag ok">appliqués</span>{% endif %}</legend>
+<div class="tags spaced">{% for h in server.public_hostnames %}<code>{{ h }}</code>{% endfor %}<code>port {{ server.port }}</code></div>
 <div class="pair">
 <label for="f-acidr">{{ lbl("CIDR agents", "agent_cidrs") }}<textarea id="f-acidr" name="agent_allowed_cidrs" rows="4">{{ agent_cidrs }}</textarea></label>
 <label for="f-dcidr">{{ lbl("CIDR admin", "admin_cidrs") }}<textarea id="f-dcidr" name="admin_allowed_cidrs" rows="4">{{ admin_cidrs }}</textarea></label>
 </div>
 </fieldset>
-<fieldset class="wide"><legend>Quotas, coupe-circuit et audit</legend>
-<p class="hint">Valeurs par défaut, surchargeables par jeton.</p>
+<fieldset><legend class="lbl">Quotas, coupe-circuit et audit{{ info("settings_quotas") }}</legend>
 <div class="form-grid">
 <label for="f-rpm">{{ lbl("Requêtes / min", "rate_per_min") }}<input id="f-rpm" name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
 <label for="f-rpd">{{ lbl("Requêtes / jour", "rate_per_day") }}<input id="f-rpd" name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
@@ -89,10 +85,10 @@ Réseau, TLS et noms d'hôte : <code>config.toml</code> (redémarrage requis) �
 <h2>Mot de passe</h2>
 <form method="post" action="/admin/settings/password">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<label>Ancien <input type="password" name="old" autocomplete="current-password" required></label>
-<div class="pair">
-<label>Nouveau <span class="hint">14 caractères min.</span><input type="password" name="new" autocomplete="new-password" minlength="14" required></label>
-<label>Confirmation <span class="hint">&nbsp;</span><input type="password" name="confirm" autocomplete="new-password" minlength="14" required></label>
+<div class="form-grid three">
+<label for="p-old">Ancien<input id="p-old" type="password" name="old" autocomplete="current-password" required></label>
+<label for="p-new">{{ lbl("Nouveau", "password_new") }}<input id="p-new" type="password" name="new" autocomplete="new-password" minlength="14" required></label>
+<label for="p-conf">Confirmation<input id="p-conf" type="password" name="confirm" autocomplete="new-password" minlength="14" required></label>
 </div>
 <div class="form-actions"><button class="secondary">Changer le mot de passe</button></div>
 </form>

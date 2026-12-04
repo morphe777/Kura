@@ -16,24 +16,22 @@
 <label for="k-desc">{{ lbl("Description", "token_description") }}<input id="k-desc" name="description" value="{{ s.description if s else '' }}"></label>
 </div>
 </fieldset>
-<fieldset class="wide"><legend>Rôles {{ info("token_roles") }}</legend>
+<fieldset class="wide"><legend class="lbl">Rôles{{ info("token_roles") }}</legend>
 {% set token_roles = s.roles if s else [] %}
 <div class="checks stack">{% for r in roles %}<label class="check role-pick"><input type="checkbox" name="roles" value="{{ r.id }}" {% if r.id in token_roles %}checked{% endif %}> <span><strong>{{ r.name }}</strong>{% if r.description %} <span class="meta">{{ r.description }}</span>{% endif %}<span class="rights-sum">{% for cat in categories %}{% set rs = r.rights_of(cat.name|lower) %}{% if rs %}<span class="tag"><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span>{{ cat.label }} {% for x in rs %}{{ RIGHT_SHORT[x] }}{% endfor %}</span>{% endif %}{% endfor %}{% set rs = r.rights_of(UNCLASSIFIED) %}{% if rs %}<span class="tag warn">Non classée {% for x in rs %}{{ RIGHT_SHORT[x] }}{% endfor %}</span>{% endif %}{% for cap in r.caps|sort %}<span class="tag accent">{{ CAP_LABEL[cap] }}</span>{% endfor %}</span></span></label>{% else %}<p class="meta">Aucun rôle : créez-en un dans <a href="/admin/roles">Rôles</a>.</p>{% endfor %}</div>
-<p class="hint">Droits = union des rôles cochés. L Lecture · É Écriture · C Création · D Déplacement · S Suppression. Tout droit au-delà de la lecture exige le T-FS (<code>tests/tfs/README.md</code>).</p>
 </fieldset>
-<fieldset><legend>Sources {{ info("token_sources") }}</legend>
+<fieldset><legend class="lbl">Sources{{ info("token_sources") }}</legend>
 {% set token_sources = s.sources if s else ['vault'] %}
 <div class="checks stack"><input type="hidden" name="sources_shown" value="1">{% for src in sources %}<label class="check"><input type="checkbox" name="sources" value="{{ src.name }}" {% if src.name in token_sources %}checked{% endif %}> <code>{{ src.name }}</code>{% if src.description %} {{ src.description }}{% endif %} <span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></label>{% endfor %}</div>
-<p class="hint">Deny by default : une source non cochée est invisible. Chemins d'une source annexe : <code>nom:dossier/note.md</code>.</p>
 </fieldset>
 <fieldset><legend>Réseau et expiration</legend>
-<div class="pair align-top">
-<label for="k-cidr"><span class="lbl">CIDR autorisés{{ info("token_cidrs") }}{% if not trust_source_ip %} <span class="tag warn" title="trust_source_ip = false">ignorés</span>{% endif %}</span><textarea id="k-cidr" name="allowed_cidrs" rows="2">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
-<label for="k-exp">{{ lbl("Expiration (heure locale)", "token_expires") }}<input id="k-exp" type="datetime-local" name="expires_at" value="{{ (s.expires_at or '')[:16] if s else '' }}"></label>
+<div class="pair">
+<label for="k-cidr"><span class="lbl">CIDR autorisés{{ info("token_cidrs") }}{% if not trust_source_ip %} <span class="tag warn" title="trust_source_ip = false">ignorés</span>{% endif %}</span><textarea id="k-cidr" class="one-line" name="allowed_cidrs" rows="1" placeholder="198.51.100.0/24">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
+<label for="k-exp">{{ lbl("Expiration (heure locale)", "token_expires") }}<input id="k-exp" class="full" type="datetime-local" name="expires_at" value="{{ (s.expires_at or '')[:16] if s else '' }}"></label>
 </div>
 </fieldset>
 <fieldset class="wide"><legend>Dossiers</legend>
-<div class="pair align-top">
+<div class="form-grid lists">
 <label for="k-allow">{{ lbl("Dossiers autorisés", "token_path_allow") }}<textarea id="k-allow" name="path_allow" rows="5">{{ (s.path_allow if s else [])|join('\n') }}</textarea></label>
 <label for="k-allow-pick">{{ lbl("Ajouter des dossiers autorisés", "token_folder_pick", "allow") }}<select id="k-allow-pick" name="allow_folders" multiple size="5">{% for f in folders %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select></label>
 <label for="k-deny">{{ lbl("Dossiers interdits", "token_path_deny") }}<textarea id="k-deny" name="path_deny" rows="5">{{ (s.path_deny if s else [])|join('\n') }}</textarea></label>
@@ -41,8 +39,7 @@
 </div>
 <label for="k-proj">{{ lbl("Projets autorisés (séparés par des virgules)", "token_projects") }}<input id="k-proj" name="projects_allow" value="{{ (s.projects_allow or [])|join(', ') if s else '' }}"></label>
 </fieldset>
-<fieldset class="wide"><legend>Quotas {{ info("token_quotas") }}</legend>
-<p class="hint">Vide = défaut global (indiqué en gris).</p>
+<fieldset class="wide"><legend class="lbl">Quotas{{ info("token_quotas") }}</legend>
 <div class="form-grid">
 <label>Requêtes / min <input name="rate_per_min" inputmode="numeric" value="{{ s.rate_per_min or '' if s else '' }}" placeholder="{{ defaults.rate_per_min }}"></label>
 <label>Requêtes / jour <input name="rate_per_day" inputmode="numeric" value="{{ s.rate_per_day or '' if s else '' }}" placeholder="{{ defaults.rate_per_day }}"></label>

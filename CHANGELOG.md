@@ -3,6 +3,17 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.5.1] - 2026-12-04
+
+### Modifié
+- Interface revue sur toutes les pages (iPad 820 / 1180 px et desktop) : textes d'explication déplacés dans les bulles « i » (titres de page et de section), formulaires plus larges que hauts, champs alignés (E68).
+- Fenêtres : plus larges, bouton × de fermeture, fermeture par clic hors de la fenêtre.
+- Administration : Vault | Gardien puis Réseau | Quotas côte à côte, mot de passe sur une ligne, statut « non appliqués » des CIDR en étiquette.
+- Jetons : actions rares (Suspendre, Rotation, Révoquer) dans un menu « ⋯ », expiration sous « Dernière utilisation ».
+- Aperçu : tuiles et test de chemin sur une ligne, colonne « Catégorie » avec libellés, filtres Filtrer / Effacer comme l'audit.
+- Arborescence : libellés des catégories, cartes d'incohérences côte à côte. Audit : commit court (7 caractères), type non dupliqué dans le détail.
+- Tableau de bord : sous-titres des tuiles non tronqués, six tuiles en 3 × 2 sur tablette.
+
 ## [0.5.0] - 2026-12-04
 
 ### Ajouté

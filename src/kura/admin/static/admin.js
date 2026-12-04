@@ -74,3 +74,9 @@ document.addEventListener("change", function (ev) {
   var v = t.getAttribute("data-implies");
   form.querySelectorAll('input[name="g"]').forEach(function (i) { if (i.value === v) i.checked = true; });
 });
+// Menu « ⋯ » : un seul ouvert ; refermé après un choix ou un clic ailleurs.
+document.addEventListener("click", function (ev) {
+  document.querySelectorAll("details.menu[open]").forEach(function (d) {
+    if (!d.contains(ev.target) || ev.target.closest(".menu-list button")) d.removeAttribute("open");
+  });
+});

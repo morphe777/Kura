@@ -1,11 +1,10 @@
 {% extends "base.html" %}{% block title %}Catégories{% endblock %}
 {% block content %}
-{% from "_macros.html" import level_tag %}
+{% from "_macros.html" import level_tag, info %}
 <div class="page-head">
-  <div><h1>Catégories <span class="tag">{{ categories|length }}</span></h1></div>
+  <div><h1 class="lbl">Catégories <span class="tag">{{ categories|length }}</span>{{ info("page_categories") }}</h1></div>
   <div class="btn-row"><button hx-get="/admin/categories/new" hx-target="#modal">Nouvelle catégorie</button></div>
 </div>
-<p class="banner info">Kura <strong>tient</strong> la liste des catégories ; seul le <strong>classifier</strong> les attribue aux notes. Les droits se donnent par <a href="/admin/roles">rôle</a>. Le niveau est visuel. Les agents lisent cette liste avec <code>list_categories</code>.</p>
 <section class="card flush">
 <div class="scroll"><table class="cats">
 <thead><tr><th scope="col">Catégorie</th><th scope="col">Niveau</th><th scope="col" class="num">Notes</th><th scope="col" class="num">Rôles</th><th scope="col" class="num">Dossiers</th><th scope="col" class="opt">Remplacée par</th><th scope="col"><span class="visually-hidden">Modifier</span></th></tr></thead>

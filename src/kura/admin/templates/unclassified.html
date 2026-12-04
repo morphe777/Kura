@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Notes non classées{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Notes non classées <span class="tag {{ 'warn' if total else 'ok' }}">{{ total }}</span></h1></div>
-<p class="banner info">Invisibles pour tous les agents (deny by default) : front matter absent ou invalide, ou <code>sensitivity</code> absente ou hors <a href="/admin/categories">catalogue</a>. À classer (outil de classement ou Obsidian).</p>
+{% from "_macros.html" import info %}
+<div class="page-head"><h1 class="lbl">Notes non classées <span class="tag {{ 'warn' if total else 'ok' }}">{{ total }}</span>{{ info("page_unclassified") }}</h1></div>
 {% for folder, notes in groups.items() %}
 <section class="card flush"><div class="card-head"><h2 class="path">{{ folder }}</h2><span class="tag">{{ notes|length }}</span></div>
 <div class="scroll"><table class="fixed"><colgroup><col class="w-note"><col class="w-title"><col class="w-issue"></colgroup><thead><tr><th scope="col">Note</th><th scope="col">Titre</th><th scope="col">Problème</th></tr></thead><tbody>

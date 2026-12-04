@@ -6,7 +6,7 @@
 <div class="grid">
 <section class="card"><h2>Requête</h2><dl class="rows">
 <dt>Date</dt><dd>{{ e.ts|dt("full") }}</dd>
-<dt>Type</dt><dd><span class="tag {{ TONES.get(e.kind, '') }}">{{ e.kind }}</span>{% if e.kind == 'mcp' %} <span class="tag {{ TONES.get(e.channel, '') }}">{{ e.channel }}</span>{% endif %}</dd>
+{% set kind = e.channel if e.kind == 'mcp' and e.channel else e.kind %}<dt>Type</dt><dd><span class="tag {{ TONES.get(kind, '') }}">{{ kind }}</span></dd>
 <dt>Jeton</dt><dd>{{ e.token_name or "—" }}{% if e.token_id %}<div class="meta"><code>{{ e.token_id }}</code></div>{% endif %}</dd>
 <dt>IP</dt><dd>{{ e.ip or "—" }}{% if not trust_source_ip %}<div class="meta">vue par le conteneur (trust_source_ip = false)</div>{% endif %}</dd>
 <dt>Outil / action</dt><dd><code>{{ e.tool_or_action }}</code></dd>

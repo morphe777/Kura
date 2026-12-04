@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block title %}Rôles{% endblock %}
 {% block content %}
+{% from "_macros.html" import info %}
 <div class="page-head">
-  <div><h1>Rôles <span class="tag">{{ roles|length }}</span></h1></div>
+  <div><h1 class="lbl">Rôles <span class="tag">{{ roles|length }}</span>{{ info("page_roles") }}</h1></div>
   <div class="btn-row"><button hx-get="/admin/roles/new" hx-target="#modal">Nouveau rôle</button></div>
 </div>
-<p class="banner info">Un rôle donne des <strong>droits par catégorie</strong> (Lecture, Écriture, Création, Déplacement, Suppression) et des <strong>capacités</strong> (Arborescence, Classement). Un jeton porte un ou plusieurs rôles : ses droits sont leur <strong>union</strong>.</p>
 <section class="card flush">
 <div class="scroll"><table>
 <thead><tr><th scope="col">Rôle</th><th scope="col">Droits par catégorie</th><th scope="col">Capacités</th><th scope="col" class="opt">Jetons</th><th scope="col"><span class="visually-hidden">Modifier</span></th></tr></thead>
@@ -20,5 +20,4 @@
 {% else %}<tr><td colspan="5"><div class="empty-state"><strong>Aucun rôle</strong><button hx-get="/admin/roles/new" hx-target="#modal">Créer le premier rôle</button></div></td></tr>{% endfor %}
 </tbody></table></div>
 </section>
-<p class="hint">L = Lecture · É = Écriture · C = Création · D = Déplacement · S = Suppression. Écriture, Déplacement et Suppression ajoutent la Lecture.</p>
 {% endblock %}
