@@ -252,6 +252,57 @@ class Vault:
             raise
         return target
 
+    def move_exclusive(self, src: Path, directory: Path, filename: str) -> Path:
+        """Déplace ``src`` vers ``directory/filename`` sans jamais écraser : le nom est réservé (O_EXCL),
+        puis remplacé atomiquement par le fichier source. Lève ``FileExistsError`` si le nom est pris."""
+        dfd = os.open(directory, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC)
+        try:
+            fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o644, dir_fd=dfd)
+            os.close(fd)
+        finally:
+            os.close(dfd)
+        target = directory / filename
+        try:
+            os.replace(src, target)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(target)
+            raise
+        return target
+
+    def trash_dir(self) -> Path:
+        """Corbeille Obsidian de la source (``.trash`` à la racine), créée s'il le faut ; jamais un lien."""
+        target = self.root_real / ".trash"
+        try:
+            st = os.lstat(target)
+        except FileNotFoundError:
+            os.mkdir(target, 0o755)
+            st = os.lstat(target)
+        if not stat.S_ISDIR(st.st_mode):
+            raise paths.PathNotFound("corbeille .trash invalide")
+        return target
+
+    def ensure_dir(self, rel: str) -> tuple[list[str], Path]:
+        """Crée les dossiers manquants de ``rel`` (chemin dans la source). Renvoie (dossiers créés,
+        en chemins canoniques ; chemin disque)."""
+        rel = paths.validate_rel(rel)
+        if paths.dir_excluded(rel, self.excludes()):
+            raise paths.InvalidPath("dossier exclu")
+        created: list[str] = []
+        built = ""
+        for part in rel.split("/"):
+            parent_rel, built = built, f"{built}/{part}" if built else part
+            try:
+                paths.safe_resolve(self.root, built, expect="dir")
+            except paths.PathNotFound:
+                parent = paths.safe_resolve(self.root, parent_rel, expect="dir") if parent_rel else self.root_real
+                target = parent / part
+                if os.path.lexists(target):
+                    raise
+                os.mkdir(target, 0o755)
+                created.append(self.canon(built))
+        return created, paths.safe_resolve(self.root, rel, expect="dir")
+
     def ensure_inbox(self) -> tuple[str, Path]:
         """Dossier d'Inbox des agents (créé s'il manque). Renvoie (chemin canonique, chemin disque)."""
         rel = paths.validate_rel(self.inbox_dir())

@@ -94,7 +94,11 @@ def test_backup_restore_roundtrip(env, monkeypatch, identity, tmp_path):
     ident_file, recipient = identity
     cdir = write_config(env, monkeypatch, recipients=[recipient])
     svc = build_services(load_settings())
-    tid, plain = svc.tokens.create(TokenSpec(name="ava@claude", agent="ava", sensitivities=["technical"]))
+    tid, plain = svc.tokens.create(
+        TokenSpec(
+            name="ava@claude", agent="ava", roles=[svc.roles.create("Lecteur", "", set(), {("technical", "read")})]
+        )
+    )
     svc.git.sweep()
     commits = subprocess.run(
         ["git", f"--git-dir={env.git_dir}", "rev-list", "--all", "--count"], capture_output=True, text=True, check=True
@@ -205,7 +209,11 @@ def test_check_detects_bad_modes_and_missing_vault(env, monkeypatch, identity):
 def test_cli_tokens_and_index(env, monkeypatch, capsys):
     write_config(env, monkeypatch, extra="allow_unencrypted = true")
     svc = build_services(load_settings())
-    tid, _ = svc.tokens.create(TokenSpec(name="ava@claude", agent="ava", sensitivities=["technical"]))
+    tid, _ = svc.tokens.create(
+        TokenSpec(
+            name="ava@claude", agent="ava", roles=[svc.roles.create("Lecteur", "", set(), {("technical", "read")})]
+        )
+    )
     assert cli.main(["token", "list"]) == 0
     assert "ava@claude" in capsys.readouterr().out
     assert cli.main(["token", "suspend", "ava@claude"]) == 0

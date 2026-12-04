@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import pytest
 
 from kura import frontmatter as fmod
+from kura.util import parse_fm_date
 from tests.conftest import make_settings
 from tests.helpers import call, make_token, mcp_client, running_app
 from tests.vaultgen import git
@@ -119,7 +121,13 @@ async def test_frontmatter_preserved_and_server_fields(env):
         assert "# commentaire conservé" in inner and "projects: [genki]" in inner
         fm = fmod.parse(text).frontmatter
         assert fm["updated_by"] == "ava@claude"
-        assert fm["updated"] == dt.datetime.now().astimezone().date()
+        # E63 : Kura écrit updated au format Obsidian de l'utilisateur, JJ-MM-AAAA HH:mm, heure locale.
+        assert re.fullmatch(r"\d{2}-\d{2}-\d{4} \d{2}:\d{2}", fm["updated"])
+        assert parse_fm_date(fm["updated"]).date() in {
+            dt.datetime.now(dt.UTC).date(),
+            dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1),
+            dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1),
+        }
         assert fm["created"] == dt.date(2026, 11, 1) and fm["sensitivity"] == "technical"
         assert body.rstrip().endswith("Ajout.")
 
@@ -235,31 +243,30 @@ async def test_create_note(env):
             assert err and r["error"] == "forbidden"
             err, r = await call(c, "create_note", title="x", content="y", sensitivity="public")
             assert err and r["error"] == "invalid_argument"
+            # E62 : un agent ne choisit pas la catégorie ; l'Inbox n'en a pas → note non classée.
+            err, r = await call(c, "create_note", title="x", content="y", sensitivity="personal")
+            assert err and r["error"] == "forbidden"
             err, r = await call(
                 c,
                 "create_note",
                 title="Idée : réseau/VLAN",
                 content="Corps.",
-                sensitivity="personal",
                 projects=["genki"],
                 tags=["idee"],
             )
             assert not err, r
             assert r["path"] == "0. Inbox-Agents/Idée réseau VLAN.md" and len(r["id"]) == 26
-            err, r2 = await call(
-                c, "create_note", title="Idée : réseau/VLAN", content="Encore.", sensitivity="technical"
-            )
+            err, r2 = await call(c, "create_note", title="Idée : réseau/VLAN", content="Encore.")
             assert r2["path"] == "0. Inbox-Agents/Idée réseau VLAN-2.md"
-            err, r3 = await call(c, "create_note", title="../../etc/passwd", content="x", sensitivity="technical")
+            err, r3 = await call(c, "create_note", title="../../etc/passwd", content="x")
             assert not err and r3["path"].startswith("0. Inbox-Agents/") and ".." not in r3["path"]
-            err, r4 = await call(c, "create_note", title=".cachée", content="x", sensitivity="technical")
+            err, r4 = await call(c, "create_note", title=".cachée", content="x")
             assert not err and r4["path"] == "0. Inbox-Agents/cachée.md"
         fm = fmod.parse((env.vault / r["path"]).read_text()).frontmatter
         assert list(fm) == [
             "id",
             "title",
             "type",
-            "sensitivity",
             "projects",
             "agent_edit",
             "status",
@@ -268,7 +275,7 @@ async def test_create_note(env):
             "updated_by",
             "tags",
         ]
-        assert fm["agent_edit"] is True and fm["updated_by"] == "ava@llm" and fm["sensitivity"] == "personal"
+        assert fm["agent_edit"] is True and fm["updated_by"] == "ava@llm" and "sensitivity" not in fm
         assert files_in(env, r["commit"]) == [r["path"]]
         # visible immédiatement (réindexation synchrone)
         assert app.state.services.db.scalar("SELECT COUNT(*) FROM notes WHERE path=?", (r["path"],)) == 1
@@ -279,12 +286,12 @@ async def test_create_respects_projects_allow_and_inbox_scope(env):
         _, tok = make_token(app, projects_allow=["genki"], can_create=True)
         _, tok2 = make_token(app, "scoped@x", path_allow=["1. Projects/**"], can_create=True)
         async with mcp_client(app, tok) as c:
-            err, r = await call(c, "create_note", title="t", content="c", sensitivity="technical")
+            err, r = await call(c, "create_note", title="t", content="c")
             assert err and r["error"] == "invalid_argument"
-            err, r = await call(c, "create_note", title="t", content="c", sensitivity="technical", projects=["genki"])
+            err, r = await call(c, "create_note", title="t", content="c", projects=["genki"])
             assert not err
         async with mcp_client(app, tok2) as c:
-            err, r = await call(c, "create_note", title="t", content="c", sensitivity="technical")
+            err, r = await call(c, "create_note", title="t", content="c")
             assert err and r["error"] == "forbidden"
 
 
@@ -294,7 +301,7 @@ async def test_no_tmp_left_after_writes(env):
         async with mcp_client(app, tok) as c:
             d = await read(c, env.files["memento"])
             await call(c, "append_to_note", path=env.files["memento"], content="x", expected_etag=d["etag"])
-            await call(c, "create_note", title="T", content="c", sensitivity="technical")
+            await call(c, "create_note", title="T", content="c")
     assert not list(env.vault.rglob("*.kura.tmp"))
 
 
@@ -394,11 +401,11 @@ async def test_flag_conflict(env):
             err, r4 = await call(c, "flag_conflict", path=env.files["memento"], description="Sans section.")
             assert not err
         body = fmod.parse((env.vault / env.files["genki"]).read_text()).body
-        today = dt.datetime.now().astimezone().date().isoformat()
-        assert (
-            f"## À vérifier\n\nRien pour l'instant.\n\n> [!warning] Conflit signalé par ava@x le {today} : "
-            "La base est PostgreSQL selon l'autre note."
-        ) in body
+        assert re.search(
+            r"## À vérifier\n\nRien pour l'instant\.\n\n> \[!warning\] Conflit signalé par ava@x le "
+            r"\d{2}-\d{2}-\d{4} \d{2}:\d{2} : La base est PostgreSQL selon l'autre note\.",
+            body,
+        )
         assert "Conflit" not in (env.vault / env.files["frozen"]).read_text()
         assert "## À vérifier\n\n> [!warning]" in (env.vault / env.files["memento"]).read_text()
         rows = svc.db.fetchall("SELECT path, written_to_note, status, evidence FROM conflicts ORDER BY id")

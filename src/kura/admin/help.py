@@ -62,18 +62,36 @@ HELP: dict[str, str] = {
     "- Envoyé au premier passage après ce moment (toutes les 15 min)\n"
     "- En cas d'échec : relancé, et le 1er échec lève une alerte",
     # -- Catégories ---------------------------------------------------------------------
-    "category_name": "Valeur écrite dans `sensitivity:` des notes.\n"
-    "- Minuscules, chiffres, tirets : `^[a-z][a-z0-9-]{1,31}$`\n"
-    "- **Non modifiable** ensuite",
-    "category_label": "Nom lisible, affiché dans l'admin et donné aux agents.",
+    "category_name": "Valeur écrite dans `sensitivity:` des notes, en anglais, ex. `Security-Sensitive`.\n"
+    "- Proposé depuis le libellé : accents retirés, une majuscule par mot\n"
+    "- Comparé **sans tenir compte de la casse**\n"
+    "- **Figé** une fois créé",
+    "category_label": "Nom affiché partout, ex. *Sécurité Sensible*.\n- Modifiable à tout moment",
     "category_description": "Ce que la catégorie contient : aide l'outil de classement et les agents à choisir.",
     "category_level": "Niveau **visuel** de sensibilité (couleur, tri).\n"
     "- `0` Public → `4` Critique\n"
-    "- *Ne donne aucun droit* : un jeton voit les catégories cochées, rien d'autre",
+    "- *Ne donne aucun droit* : les droits viennent des rôles",
     "category_replaced_by": "Pour **renommer** : créer la nouvelle catégorie, puis indiquer ici qu'elle remplace "
     "l'ancienne.\n"
     "- L'outil de classement migre les notes (`list_categories` → `replaced_by`)\n"
     "- Supprimer l'ancienne quand plus rien ne l'utilise",
+    # -- Rôles -------------------------------------------------------------------------
+    "role_name": "Nom du rôle, ex. *Classifier* ou *Lecteur technique*.",
+    "role_description": "À quoi sert le rôle, pour s'en souvenir.",
+    "role_rights": "Droits **par catégorie** :\n"
+    "- **Lecture** : chercher, lister, lire\n"
+    "- **Écriture** : modifier le contenu et les métadonnées\n"
+    "- **Création** : créer une note qui aura cette catégorie\n"
+    "- **Déplacement**, **Suppression** (corbeille `.trash`)\n"
+    "- Écriture, Déplacement, Suppression ajoutent la Lecture\n"
+    "- *Non classée* : notes sans catégorie (le classifier en a besoin)",
+    "role_caps": "Capacités globales :\n"
+    "- **Arborescence** : créer des sous-dossiers (jamais au 1er niveau)\n"
+    "- **Classement** : changer la catégorie d'une note ou d'un dossier — *le classifier seulement*",
+    # -- Gardien du front matter -------------------------------------------------------
+    "protected_fields": "Champs du front matter qu'**aucun agent** ne peut modifier, en plus du noyau fixe.\n"
+    "- Un nom de champ par ligne, ex. `status`\n"
+    "- Le classifier passe aussi par cette règle (sauf `sensitivity` via `set_category`)",
     # -- Arborescence -------------------------------------------------------------------
     "folder_category": "Catégorie du dossier, **héritée** par ses sous-dossiers.\n"
     "- Rend le **nom** du dossier visible aux jetons de cette catégorie (pour y créer des notes)\n"
@@ -84,6 +102,9 @@ HELP: dict[str, str] = {
     "token_agent": "Agent qui utilise le jeton (ex. *Claude Code*).",
     "token_llm": "Modèle derrière l'agent (information, pour l'audit).",
     "token_description": "Usage du jeton, pour s'en souvenir.",
+    "token_roles": "Rôles portés par ce jeton : ses droits sont l'**union** des rôles cochés.\n"
+    "- Aucun rôle = aucun accès\n"
+    "- Les rôles se gèrent dans *Rôles*",
     "token_categories": "Catégories de notes **visibles** par ce jeton.\n"
     "- Rien de coché = rien de visible\n"
     "- Une note sans catégorie reste invisible pour tous",

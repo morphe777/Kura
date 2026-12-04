@@ -22,6 +22,7 @@
   <nav aria-label="Navigation principale">
     <a href="/admin/" {% if nav == 'dashboard.html' %}aria-current="page"{% endif %}>Tableau de bord</a>
     <a href="/admin/tokens" {% if nav in ('tokens.html','token_form.html','preview.html','token_secret.html') %}aria-current="page"{% endif %}>Jetons</a>
+    <a href="/admin/roles" {% if nav == 'roles.html' %}aria-current="page"{% endif %}>Rôles</a>
     <a href="/admin/audit" {% if nav in ('audit.html','audit_detail.html','commit.html') %}aria-current="page"{% endif %}>Audit</a>
     <a href="/admin/categories" {% if nav == 'categories.html' %}aria-current="page"{% endif %}>Catégories</a>
     <a href="/admin/folders" {% if nav == 'folders.html' %}aria-current="page"{% endif %}>Arborescence</a>

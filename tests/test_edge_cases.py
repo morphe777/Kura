@@ -63,9 +63,9 @@ def test_auth_corrupt_rows_fail_closed():
     assert ev(row(expires_at="pas une date")).reason == "invalid_expiry"
     assert ev(row(expires_at="2026-12-02T11:59:59")).reason == "expired"  # naïf = UTC
     assert ev(row(expires_at="2026-12-03T00:00:00Z")).principal is not None
-    # listes corrompues → vides (donc aucune sensibilité → rien de visible)
-    p = ev(row(sensitivities="{pas du json", path_allow='"x"', allowed_cidrs="nope")).principal
-    assert p is not None and not p.scope.sensitivities and p.scope.path_allow == ()
+    # listes corrompues → vides ; sans rôle (droits passés à part, E61) → rien de visible
+    p = ev(row(path_allow='"x"', allowed_cidrs="nope")).principal
+    assert p is not None and not p.scope.grants and p.scope.path_allow == ()
     # quotas invalides → défauts
     p = ev(row(rate_per_min=True, rate_per_day=-5, bytes_per_hour="9")).principal
     assert p.limits == LIM
@@ -167,16 +167,12 @@ def test_frontmatter_edge_cases():
 
 # -- opérations : validation des arguments -------------------------------------------------
 def principal(svc, **spec):
-    tid, plain = svc.tokens.create(
-        TokenSpec(
-            name=spec.pop("name", "edge@test"),
-            agent="edge",
-            sensitivities=spec.pop("sensitivities", ["technical", "personal"]),
-            can_write=True,
-            can_create=True,
-            **spec,
-        )
-    )
+    from .helpers import legacy_grants
+
+    name = spec.pop("name", "edge@test")
+    sens = spec.pop("sensitivities", ["technical", "personal"])
+    rid = svc.roles.create(f"r-{name}", "", set(), legacy_grants(sens, True, True, True))
+    tid, plain = svc.tokens.create(TokenSpec(name=name, agent="edge", roles=[rid], **spec))
     out = evaluate(
         svc.tokens.get(tid),
         hash_token(plain),
@@ -185,6 +181,7 @@ def principal(svc, **spec):
         trust_source_ip=False,
         default_limits=svc.runtime.default_limits(),
         excludes=svc.runtime.excludes(),
+        **svc.access(tid),
     )
     return out.principal
 
@@ -239,7 +236,7 @@ def test_create_note_validation_and_domain(env):
         base = {
             "title": "Titre",
             "content": "corps",
-            "sensitivity": "technical",
+            "sensitivity": None,
             "type": "note",
             "projects": None,
             "domain": None,
@@ -252,7 +249,10 @@ def test_create_note_validation_and_domain(env):
     assert code(create, title="a\nb")[0] == "invalid_argument"
     assert code(create, type="roman")[0] == "invalid_argument"
     assert code(create, domain="cuisine")[0] == "invalid_argument"
-    assert code(create, sensitivity="health")[0] == "forbidden"  # hors des sensibilités du jeton
+    # E62 : seul le classifier attribue une catégorie (l'Inbox n'en a pas : la note sera non classée).
+    assert code(create, sensitivity="health")[0] == "forbidden"
+    assert code(create, sensitivity="technical")[0] == "forbidden"
+    assert code(create, sensitivity="inconnue")[0] == "invalid_argument"
     r = create(title="Avec domaine", domain="tech", tags=["a"], projects=None)
     path = r.data["path"]
     assert path.startswith("0. Inbox-Agents/")

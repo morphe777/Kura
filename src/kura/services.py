@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import ipaddress
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -23,7 +24,9 @@ from kura.db import Database
 from kura.gitwriter import GitWriter
 from kura.indexer import Indexer
 from kura.paths import PRIMARY_SOURCE, InvalidPath, dir_excluded, validate_rel
+from kura.policy import PROTECTED_FIELDS
 from kura.ratelimit import RateLimiter
+from kura.roles import RoleStore
 from kura.tokens import TokenStore
 from kura.util import parse_iso, utcnow
 from kura.vault import Sources, Vault
@@ -41,9 +44,11 @@ EDITABLE_SETTINGS = (
     "admin_allowed_cidrs",
     "audit_retention_days",
     "inbox_alert_threshold",
+    "protected_fields",
 )
 
-DEFAULT_INBOX_ALERT = 20  # notes en attente dans l'Inbox des agents avant alerte (E56)
+DEFAULT_INBOX_ALERT = 20
+FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")  # notes en attente dans l'Inbox des agents avant alerte (E56)
 
 
 class Runtime:
@@ -88,6 +93,10 @@ class Runtime:
     def audit_retention_days(self) -> int:
         return int(self.get("audit_retention_days", self.settings.limits.audit_retention_days))
 
+    def protected_fields(self) -> tuple[str, ...]:
+        """Champs du front matter protégés EN PLUS du noyau fixe (E62), réglés dans l'administration."""
+        return tuple(str(x) for x in self.get("protected_fields", []))
+
     def inbox_alert_threshold(self) -> int:
         return int(self.get("inbox_alert_threshold", DEFAULT_INBOX_ALERT))
 
@@ -113,6 +122,10 @@ class Runtime:
                 if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in v):
                     raise ValueError("exclusions invalides")
                 clean[k] = v
+            elif k == "protected_fields":
+                if not isinstance(v, list) or not all(isinstance(x, str) and FIELD_RE.match(x) for x in v):
+                    raise ValueError("champs protégés : un nom de champ par ligne (lettres, chiffres, _ et -)")
+                clean[k] = sorted(set(v) - PROTECTED_FIELDS)
             elif k in ("agent_allowed_cidrs", "admin_allowed_cidrs"):
                 if not isinstance(v, list):
                     raise ValueError("liste de CIDR attendue")
@@ -145,9 +158,15 @@ class Services:
     breaker: CircuitBreaker
     categories: CategoryStore
     folders: FolderStore
+    roles: RoleStore
     gits: dict[str, GitWriter] = field(default_factory=dict)  # tous les dépôts, par source
     started_at: float = field(default_factory=time.time)
     http_limiter: RateLimiter = field(default_factory=RateLimiter)
+
+    def access(self, token_id: str) -> dict[str, Any]:
+        """Arguments de droits pour :func:`kura.auth.evaluate` : union des rôles + catalogue (E60, E61)."""
+        grants, caps = self.roles.access(token_id)
+        return {"grants": grants, "caps": caps, "catalog": self.categories.keys()}
 
     def git_for(self, path: str) -> GitWriter:
         """Dépôt git de la source d'un chemin canonique (le principal par défaut)."""
@@ -218,6 +237,7 @@ def build_services(settings: Settings) -> Services:
     vault = Sources(vaults)
     indexer = Indexer(db, vault, alerts)
     categories = CategoryStore(db)
+    categories.normalize_names()
     return Services(
         settings=settings,
         db=db,
@@ -233,4 +253,5 @@ def build_services(settings: Settings) -> Services:
         breaker=CircuitBreaker(snippet_weight=settings.limits.search_snippet_weight),
         categories=categories,
         folders=FolderStore(db, categories),
+        roles=RoleStore(db, categories),
     )

@@ -93,10 +93,8 @@ def test_policy_sources_deny_by_default():
     s = policy.Scope(sources=frozenset({"docs"}), exclude=("**/.*",))
     assert not policy.visibility(s, policy.NoteFacts("docs:.git/x.md", True, "technical")).allowed
     assert not policy.visibility(both, policy.NoteFacts("Bad:x.md", True, "technical")).allowed
-    # aller-retour JSON (fonction SQL) ; un scope JSON sans « src » = vault seul
+    # aller-retour JSON (fonction SQL)
     assert policy.Scope.from_json(both.to_json()).sources == both.sources
-    legacy = '{"s":["technical"],"a":[],"d":[],"p":null,"r":true,"w":false,"c":false,"x":[]}'
-    assert policy.Scope.from_json(legacy).sources == frozenset({"vault"})
 
 
 def test_config_validation(env):
@@ -194,9 +192,9 @@ async def test_mcp_with_sources(env):
             assert err and r["error"] == "forbidden" and "lecture seule" in r["message"]
             err, r = await call(c, "flag_conflict", path="docs:top.md", description="contradiction")
             assert not err and r["written_to_note"] is False
-            err, r = await call(c, "create_note", title="Essai", content="x", sensitivity="technical", source="docs")
+            err, r = await call(c, "create_note", title="Essai", content="x", source="docs")
             assert err and r["error"] == "forbidden"
-            err, r = await call(c, "create_note", title="Essai", content="x", sensitivity="technical", source="zzz")
+            err, r = await call(c, "create_note", title="Essai", content="x", source="zzz")
             assert err and r["error"] == "invalid_argument"
             # source en écriture : commit dans SON dépôt
             err, d = await call(c, "read_note", path="lab:carnet.md")
@@ -204,9 +202,7 @@ async def test_mcp_with_sources(env):
             assert not err and r["commit"], r
             log = app.state.services.gits["lab"].last_commit()["subject"]
             assert "carnet.md" in log
-            err, r = await call(
-                c, "create_note", title="Idée labo", content="corps", sensitivity="technical", source="lab"
-            )
+            err, r = await call(c, "create_note", title="Idée labo", content="corps", source="lab")
             assert not err and r["path"] == "lab:0. Inbox-Agents/Idée labo.md" and r["commit"], r
             assert (env.root / "lab" / "0. Inbox-Agents" / "Idée labo.md").is_file()
         svc = app.state.services

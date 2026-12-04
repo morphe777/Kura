@@ -270,14 +270,14 @@ def folder_anomalies(svc: Services) -> dict[str, list[dict[str, Any]]]:
     - ``mismatch`` : note dont la catégorie diffère de celle (propre ou héritée) de son dossier ;
     - ``unclassified_folders`` : dossiers sans catégorie (ni propre, ni héritée)."""
     assigned = svc.folders.assigned()
-    known = svc.categories.names()
+    known = svc.categories.keys()
     mismatch = []
     for r in svc.db.fetchall("SELECT path, title, sensitivity FROM notes WHERE sensitivity IS NOT NULL ORDER BY path"):
-        if r["sensitivity"] not in known:
+        if str(r["sensitivity"]).lower() not in known:
             continue
         folder = folder_of(r["path"])
         cat, origin = effective(folder, assigned)
-        if cat is not None and cat != r["sensitivity"]:
+        if cat is not None and cat.lower() != str(r["sensitivity"]).lower():  # E60 : casse ignorée
             mismatch.append(
                 {"path": r["path"], "title": r["title"], "note": r["sensitivity"], "folder": cat, "origin": origin}
             )

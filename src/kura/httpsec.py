@@ -107,6 +107,7 @@ class McpGate:
             trust_source_ip=rt.trust_source_ip,
             default_limits=rt.default_limits(),
             excludes=rt.excludes(),
+            **(svc.access(row["id"]) if row else {}),
         )
         principal = outcome.principal
         if principal is None:

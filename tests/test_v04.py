@@ -12,6 +12,7 @@ import pytest
 from kura.admin import help as help_text
 from kura.categories import CategoryError, effective
 from kura.notify import Notifier, NotifyError, check_inbox, folder_anomalies, render_report, report_kpis
+from kura.roles import RoleError
 from kura.tokens import TokenError, TokenSpec
 from tests.conftest import make_settings
 from tests.helpers import ADMIN_BASE, call, http, make_token, mcp_client, running_app
@@ -141,18 +142,20 @@ async def test_e50_new_category_makes_notes_visible_only_to_tokens_that_check_it
             err, d = await call(m, "read_note", path=env.files["unknown_sens"])
             assert not err and d["sensitivity"] == "public"
             err, cats = await call(m, "list_categories")
-        by = {c["name"]: c for c in cats["categories"]}
-        assert by["public"]["allowed"] and not by["health"]["allowed"] and by["health"]["level"] == 4
+        by = {c["name"].lower(): c for c in cats["categories"]}
+        assert by["public"]["your_rights"] == ["read"] and not by["health"]["your_rights"]
+        assert by["health"]["level"] == 4
 
 
 async def test_e50_token_rejects_category_outside_catalog(env):
     async with running_app(make_settings(env)) as app:
-        with pytest.raises(TokenError, match="catégorie inconnue"):
+        # E61 : les catégories vivent dans les rôles ; un rôle refuse une catégorie hors catalogue.
+        with pytest.raises(RoleError, match="catégorie inconnue"):
             make_token(app, sensitivities=["secret"])
-        app.state.services.categories.create("secret", "Secret", level=4)
-        make_token(app, sensitivities=["secret"])
+        app.state.services.categories.create("Secret", "Secret", level=4)
+        make_token(app, "s@test", sensitivities=["secret"])
     with pytest.raises(TokenError):
-        TokenSpec(name="x", agent="x", sensitivities=["nope"]).validate()
+        TokenSpec(name="x", agent="x", roles=[99]).validate(known_roles={1})
 
 
 async def test_e50_delete_refused_while_used_and_replaced_by(env):
@@ -166,7 +169,7 @@ async def test_e50_delete_refused_while_used_and_replaced_by(env):
             cats.delete("sante")  # « health » pointe vers elle
         with pytest.raises(CategoryError, match="elle-même"):
             cats.update("sante", "x", "", 4, "sante")
-        with pytest.raises(CategoryError, match="nom invalide"):
+        with pytest.raises(CategoryError, match="nom technique invalide"):
             cats.create("Bad Name", "x")
         cats.create("vide", "Vide")
         cats.delete("vide")
@@ -174,7 +177,7 @@ async def test_e50_delete_refused_while_used_and_replaced_by(env):
         _, tok = make_token(app, sensitivities=["health"])
         async with mcp_client(app, tok) as m:
             _, d = await call(m, "list_categories")
-        assert {c["name"]: c for c in d["categories"]}["health"]["replaced_by"] == "sante"
+        assert {c["name"]: c for c in d["categories"]}["Health"]["replaced_by"] == "sante"
 
 
 async def test_e50_create_note_requires_catalog_category(env):
@@ -208,7 +211,7 @@ async def test_e53_list_folders_hides_names_outside_token_categories(env):
             err, d = await call(m, "list_folders")
         assert not err
         paths = {f["path"] for f in d["folders"]}
-        assert "6. Vide" in paths  # aucune note, mais catégorie cochée sur le jeton
+        assert "6. Vide" in paths  # aucune note, mais le jeton lit cette catégorie
         assert "2. Perso" in paths  # contient une note visible
         assert not any("Santé" in p for p in paths)  # nom d'un dossier santé jamais révélé
         assert "3. Finance" not in paths and "Templates" not in paths
@@ -217,7 +220,7 @@ async def test_e53_list_folders_hides_names_outside_token_categories(env):
         async with mcp_client(app, htok) as m:
             _, d = await call(m, "list_folders")
         paths = {f["path"]: f for f in d["folders"]}
-        assert paths["2. Perso/Santé/Maladies"]["category"] == "health"  # héritée
+        assert paths["2. Perso/Santé/Maladies"]["category"] == "Health"  # héritée, nom canonique
 
 
 async def test_e52_create_note_in_chosen_folder(env):
@@ -226,24 +229,18 @@ async def test_e52_create_note_in_chosen_folder(env):
         svc.folders.set_many({"2. Perso/Santé": "health"})
         _, tok = make_token(app, can_create=True, sensitivities=["technical", "personal"])
         async with mcp_client(app, tok) as m:
-            err, d = await call(
-                m, "create_note", title="Idée", content="x", sensitivity="technical", folder="1. Projects/Genki"
-            )
+            err, d = await call(m, "create_note", title="Idée", content="x", folder="1. Projects/Genki")
             assert not err and d["path"] == "1. Projects/Genki/Idée.md"
-            err, d = await call(
-                m, "create_note", title="Idée", content="x", sensitivity="technical", folder="1. Projects/Genki/"
-            )
+            err, d = await call(m, "create_note", title="Idée", content="x", folder="1. Projects/Genki/")
             assert not err and d["path"] == "1. Projects/Genki/Idée-2.md"
             # dossier dont le jeton ne voit pas le nom : comme s'il n'existait pas
-            err, d = await call(
-                m, "create_note", title="X", content="x", sensitivity="personal", folder="2. Perso/Santé"
-            )
+            err, d = await call(m, "create_note", title="X", content="x", folder="2. Perso/Santé")
             assert err and d["error"] == "not_found"
-            err, d = await call(m, "create_note", title="X", content="x", sensitivity="technical", folder="Nulle/Part")
+            err, d = await call(m, "create_note", title="X", content="x", folder="Nulle/Part")
             assert err and d["error"] == "not_found"
-            err, d = await call(m, "create_note", title="X", content="x", sensitivity="technical", folder="../dehors")
+            err, d = await call(m, "create_note", title="X", content="x", folder="../dehors")
             assert err and d["error"] == "invalid_path"
-            err, d = await call(m, "create_note", title="Sans dossier", content="x", sensitivity="technical")
+            err, d = await call(m, "create_note", title="Sans dossier", content="x")
             assert not err and d["path"].startswith("0. Inbox-Agents/")
         assert (env.vault / "1. Projects" / "Genki" / "Idée.md").exists()
 
@@ -254,9 +251,7 @@ async def test_e52_create_respects_path_deny(env):
         async with mcp_client(app, tok) as m:
             _, d = await call(m, "list_folders")
             assert "1. Projects/Memento" not in {f["path"] for f in d["folders"]}
-            err, d = await call(
-                m, "create_note", title="X", content="x", sensitivity="technical", folder="1. Projects/Memento"
-            )
+            err, d = await call(m, "create_note", title="X", content="x", folder="1. Projects/Memento")
         assert err and d["error"] == "not_found"
 
 
@@ -266,7 +261,7 @@ async def test_e53_anomalies_note_vs_folder_category(env):
         svc.folders.set_many({"2. Perso": "personal"})
         a = folder_anomalies(svc)
         mism = {m["path"]: m for m in a["mismatch"]}
-        assert mism[env.files["health"]]["folder"] == "personal" and mism[env.files["health"]]["note"] == "health"
+        assert mism[env.files["health"]]["folder"] == "Personal" and mism[env.files["health"]]["note"] == "health"
         assert env.files["journal"] not in mism
         assert {"path": "3. Finance"} in a["unclassified_folders"]
         with pytest.raises(CategoryError):
@@ -412,14 +407,21 @@ async def test_e50_admin_categories_crud(env):
         )
         assert r.status_code == 303
         r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "Bad!", "label": "x"})
-        assert r.status_code == 400 and "nom invalide" in r.text
+        assert r.status_code == 400 and "nom technique invalide" in r.text
+        # E60 : nom technique vide → dérivé du libellé ; la casse ne crée pas de doublon
+        r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "", "label": "Sécurité Sensible 2"})
+        assert r.status_code == 303 and "Securite-Sensible-2" in app.state.services.categories.names()
+        r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "FAMILLE", "label": "x"})
+        assert r.status_code == 400 and "existe déjà" in r.text
+        r = await c.get("/admin/categories/famille/edit", headers={"HX-Request": "true"})
+        assert r.status_code == 200 and 'action="/admin/categories/famille"' in r.text
         r = await c.post(
             "/admin/categories/famille",
             data={"csrf_token": csrf, "label": "Famille proche", "level": "3", "replaced_by": ""},
         )
         assert r.status_code == 303
         r = await c.get("/admin/categories")
-        assert "Famille proche" in r.text and 'class="info"' in r.text
+        assert "Famille proche" in r.text and "/admin/categories/famille/edit" in r.text
         r = await c.get("/admin/categories/famille/confirm-delete")
         assert r.status_code == 200 and "/admin/categories/famille/delete" in r.text
         r = await c.post("/admin/categories/health/delete", data={"csrf_token": csrf})
@@ -439,7 +441,7 @@ async def test_e53_admin_folders_page_and_save(env):
         assert r.status_code == 303
         r = await c.get("/admin/folders")
         assert "Notes hors catégorie de leur dossier" in r.text
-        assert app.state.services.folders.assigned() == {"2. Perso": "personal"}
+        assert app.state.services.folders.assigned() == {"2. Perso": "Personal"}  # nom canonique (E60)
 
 
 # -- E58 : bulles d'aide ------------------------------------------------------------------------
@@ -465,7 +467,8 @@ async def test_e58_every_config_screen_has_help_bubbles(env):
             ("/admin/settings", 15),
             ("/admin/tokens/new", 12),
             (f"/admin/tokens/{tid}/edit", 12),
-            ("/admin/categories", 10),
+            ("/admin/categories/new", 4),
+            ("/admin/roles/new", 4),
             ("/admin/folders", 1),
         ):
             r = await c.get(url)

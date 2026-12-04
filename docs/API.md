@@ -1,4 +1,4 @@
-# API REST de Kura (0.4)
+# API REST de Kura (0.5)
 
 Pour les processus externes qui ne parlent pas MCP. **Mêmes outils, mêmes droits, même audit** que `/mcp` :
 chaque outil est défini une seule fois (`src/kura/api.py`) et servi deux fois (E55).
@@ -40,12 +40,23 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"query": "pare-feu", "limit": 5}' https://kura-mcp.example.test/api/v1/tools/search_notes
 
 curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"title": "Idée", "content": "…", "sensitivity": "technical", "folder": "1. Projects/Genki"}' \
+  -d '{"title": "Idée", "content": "…", "folder": "1. Projects/Genki"}' \
   https://kura-mcp.example.test/api/v1/tools/create_note
 ```
 
-## Outils (0.4)
+## Outils (0.5)
 
-`whoami`, `get_guide`, `list_categories`, `list_folders`, `search_notes`, `list_notes`, `read_note`,
-`edit_note`, `replace_section`, `append_to_note`, `update_frontmatter`, `create_note` (`folder` : dossier
-choisi avec `list_folders`), `flag_conflict`. Arguments exacts : `GET /api/v1/tools`.
+Proposés selon les droits du jeton (rôles, E61). Arguments exacts : `GET /api/v1/tools`. Ce que chaque outil
+fait et ne fait pas : `get_coherence_rules` et `docs/COHERENCE.md`.
+
+| Groupe | Outils |
+|---|---|
+| Toujours | `whoami`, `get_guide`, `get_coherence_rules`, `list_categories`, `list_folders` |
+| Lecture | `search_notes`, `list_notes`, `read_note`, `list_changes`, `backlinks`, `broken_links`, `flag_conflict` |
+| Écriture | `edit_note`, `replace_section`, `append_to_note`, `update_frontmatter` |
+| Création | `create_note` (`folder` : dossier choisi avec `list_folders` ; la catégorie est **héritée** du dossier) |
+| Déplacement | `move_note` (même source ; renommer = déplacer) |
+| Suppression | `delete_note` (corbeille `.trash/` de la source) |
+| Classement (classifier) | `set_category`, `set_folder_category` |
+
+Kura écrit `created`, `updated` (`JJ-MM-AAAA HH:mm`) et `updated_by` ; les champs protégés sont refusés (E62).

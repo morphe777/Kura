@@ -2,11 +2,11 @@
 
 Règles (simples, à retenir) :
 - Kura est **propriétaire** de la liste : l'admin la crée et la modifie, les agents la lisent
-  (outil ``list_categories``). Kura n'attribue jamais une catégorie à une note et ne modifie
-  jamais un fichier pour classer.
-- Un jeton voit les notes des catégories cochées, **rien d'autre**. Le niveau (0 à 4) est
-  seulement visuel : il ne donne aucun droit.
-- Une valeur de ``sensitivity`` hors catalogue rend la note invisible (deny by default).
+  (outil ``list_categories``). Seul le classifier (capacité Classement) attribue une catégorie.
+- Un **libellé** libre et modifiable (« Sécurité Sensible ») ; un **nom technique** figé, écrit dans
+  ``sensitivity:`` (« Security-Sensitive »), comparé sans tenir compte de la casse (E60).
+- Les droits viennent des rôles (E61). Le niveau (0 à 4) est seulement visuel.
+- Une valeur de ``sensitivity`` hors catalogue compte comme « non classée ».
 - Pas de renommage : on crée la nouvelle catégorie, on marque l'ancienne « remplacée par » ;
   l'outil de classement migre les notes ; on supprime l'ancienne quand plus rien ne l'utilise.
 - La catégorie d'un dossier est héritée par ses sous-dossiers (sauf s'ils en ont une).
@@ -14,9 +14,9 @@ Règles (simples, à retenir) :
 
 from __future__ import annotations
 
-import json
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,7 +24,17 @@ from kura.db import Database
 from kura.paths import InvalidPath, join_source, split_source, validate_rel
 from kura.util import iso
 
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,31}$")
+
+
+def tech_name(text: str) -> str:
+    """Nom technique proposé depuis un libellé (E60) : accents retirés, un mot par segment, chaque mot
+    avec une majuscule initiale, séparés par des tirets. « sécurité sensible » → « Securite-Sensible »."""
+    ascii_ = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    words = [w for w in re.split(r"[^A-Za-z0-9]+", ascii_) if w]
+    name = "-".join(w[:1].upper() + w[1:].lower() for w in words)
+    return name[:32].rstrip("-")
+
 
 # Niveaux visuels (E50) : libellé et ton de couleur de l'admin.
 LEVELS: tuple[tuple[int, str, str], ...] = (
@@ -78,39 +88,66 @@ class CategoryStore:
 
     def get(self, name: str) -> Category | None:
         for c in self.list():
-            if c.name == name:
+            if c.name.lower() == name.lower():
                 return c
         return None
 
     def names(self) -> frozenset[str]:
+        """Noms canoniques (casse du catalogue)."""
         with self._lock:
             if self._names is None:
                 self._names = frozenset(r[0] for r in self.db.fetchall("SELECT name FROM categories"))
             return self._names
+
+    def keys(self) -> frozenset[str]:
+        """Clés de comparaison (minuscules) : ce que la politique reçoit dans le Scope."""
+        return frozenset(n.lower() for n in self.names())
+
+    def canonical(self, value: str) -> str | None:
+        """Nom canonique d'une valeur, quelle que soit sa casse ; None si hors catalogue."""
+        low = value.lower()
+        for n in self.names():
+            if n.lower() == low:
+                return n
+        return None
+
+    def normalize_names(self) -> int:
+        """Reprise 0.5 (E60) : noms techniques en « Title-Case » (« security-sensitive » →
+        « Security-Sensitive »). Les notes ne sont pas modifiées : la comparaison ignore la casse.
+        Idempotent ; renvoie le nombre de catégories renommées."""
+        changed = 0
+        with self.db.tx() as conn:
+            for (name,) in conn.execute("SELECT name FROM categories").fetchall():
+                new = tech_name(name)
+                if new == name or new.lower() != name.lower() or not NAME_RE.match(new):
+                    continue
+                conn.execute("UPDATE categories SET name=? WHERE name=?", (new, name))
+                conn.execute("UPDATE categories SET replaced_by=? WHERE replaced_by=?", (new, name))
+                conn.execute("UPDATE folder_categories SET category=? WHERE category=?", (new, name))
+                changed += 1
+        self._invalidate()
+        return changed
 
     def _invalidate(self) -> None:
         with self._lock:
             self._names = None
 
     def usage(self) -> dict[str, dict[str, int]]:
-        """Nombre de notes, de jetons (non révoqués) et de dossiers par catégorie."""
-        out: dict[str, dict[str, int]] = {c: {"notes": 0, "tokens": 0, "folders": 0} for c in self.names()}
-        for name, n in self.db.fetchall(
-            "SELECT sensitivity, COUNT(*) FROM notes WHERE sensitivity IS NOT NULL GROUP BY sensitivity"
+        """Nombre de notes, de rôles et de dossiers par catégorie (clé : nom canonique)."""
+        by_key = {c.lower(): c for c in self.names()}
+        out: dict[str, dict[str, int]] = {c: {"notes": 0, "roles": 0, "folders": 0} for c in self.names()}
+        for key, n in self.db.fetchall(
+            "SELECT lower(sensitivity), COUNT(*) FROM notes WHERE sensitivity IS NOT NULL AND parse_error IS NULL "
+            "GROUP BY lower(sensitivity)"
         ):
-            if name in out:
-                out[name]["notes"] = int(n)
-        for (raw,) in self.db.fetchall("SELECT sensitivities FROM tokens WHERE status <> 'revoked'"):
-            try:
-                vals = json.loads(raw or "[]")
-            except ValueError:
-                continue
-            for v in vals if isinstance(vals, list) else []:
-                if v in out:
-                    out[v]["tokens"] += 1
-        for name, n in self.db.fetchall("SELECT category, COUNT(*) FROM folder_categories GROUP BY category"):
-            if name in out:
-                out[name]["folders"] = int(n)
+            if key in by_key:
+                out[by_key[key]]["notes"] = int(n)
+        for key, n in self.db.fetchall("SELECT category, COUNT(DISTINCT role_id) FROM role_rights GROUP BY category"):
+            if key in by_key:
+                out[by_key[key]]["roles"] = int(n)
+        for name, n in self.db.fetchall("SELECT lower(category), COUNT(*) FROM folder_categories GROUP BY 1"):
+            if name in by_key:
+                out[by_key[name]]["folders"] = int(n)
         return out
 
     # -- écriture (admin) ---------------------------------------------------------------
@@ -122,18 +159,20 @@ class CategoryStore:
         if level not in LEVEL_LABEL:
             raise CategoryError("niveau : 0 à 4")
         if replaced_by is not None:
-            if replaced_by == name:
+            if replaced_by.lower() == name.lower():
                 raise CategoryError("une catégorie ne peut pas se remplacer elle-même")
-            if replaced_by not in self.names():
+            if self.canonical(replaced_by) is None:
                 raise CategoryError("« remplacée par » doit viser une catégorie existante")
 
-    def create(self, name: str, label: str, description: str = "", level: int = 1) -> None:
-        name = name.strip()
+    def create(self, name: str, label: str, description: str = "", level: int = 1) -> str:
+        """Crée une catégorie ; ``name`` vide = nom technique dérivé du libellé. Renvoie le nom."""
+        name = name.strip() or tech_name(label)
         if not NAME_RE.match(name):
             raise CategoryError(
-                "nom invalide : minuscules, chiffres et tirets, 2 à 32 caractères, commence par une lettre"
+                "nom technique invalide : lettres sans accent, chiffres et tirets, 2 à 32 caractères, "
+                "commence par une lettre"
             )
-        if name in self.names():
+        if self.canonical(name) is not None:
             raise CategoryError("cette catégorie existe déjà")
         self._check(label, description, level, None, name)
         now = iso()
@@ -142,11 +181,17 @@ class CategoryStore:
             (name, label.strip(), description.strip(), level, now, now),
         )
         self._invalidate()
+        return name
 
     def update(self, name: str, label: str, description: str, level: int, replaced_by: str | None) -> None:
-        if name not in self.names():
+        """Le libellé, la description, le niveau et « remplacée par » changent ; le nom technique, jamais."""
+        found = self.canonical(name)
+        if found is None:
             raise CategoryError("catégorie inconnue")
+        name = found
         self._check(label, description, level, replaced_by, name)
+        if replaced_by is not None:
+            replaced_by = self.canonical(replaced_by)
         self.db.execute(
             "UPDATE categories SET label=?, description=?, level=?, replaced_by=?, updated_at=? WHERE name=?",
             (label.strip(), description.strip(), level, replaced_by, iso(), name),
@@ -154,13 +199,15 @@ class CategoryStore:
         self._invalidate()
 
     def delete(self, name: str) -> None:
-        """Refusée tant qu'une note, un jeton, un dossier ou une autre catégorie l'utilise."""
-        if name not in self.names():
+        """Refusée tant qu'une note, un rôle, un dossier ou une autre catégorie l'utilise."""
+        found = self.canonical(name)
+        if found is None:
             raise CategoryError("catégorie inconnue")
+        name = found
         u = self.usage().get(name, {})
         used = [
             f"{u[k]} {lbl}"
-            for k, lbl in (("notes", "note(s)"), ("tokens", "jeton(s)"), ("folders", "dossier(s)"))
+            for k, lbl in (("notes", "note(s)"), ("roles", "rôle(s)"), ("folders", "dossier(s)"))
             if u.get(k)
         ]
         if self.db.scalar("SELECT 1 FROM categories WHERE replaced_by = ?", (name,)):
@@ -219,7 +266,6 @@ class FolderStore:
 
     def set_many(self, values: dict[str, str | None]) -> int:
         """Pose (ou retire, valeur vide) la catégorie de dossiers. Renvoie le nombre de changements."""
-        known = self.categories.names()
         current = self.assigned()
         changes = 0
         now = iso()
@@ -227,8 +273,10 @@ class FolderStore:
             for raw, cat in values.items():
                 path = normalize_folder(raw)
                 if cat:
-                    if cat not in known:
+                    canon = self.categories.canonical(cat)
+                    if canon is None:
                         raise CategoryError(f"catégorie inconnue : {cat}")
+                    cat = canon
                     if current.get(path) != cat:
                         conn.execute(
                             "INSERT INTO folder_categories (path, category, updated_at) VALUES (?,?,?) "

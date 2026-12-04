@@ -134,7 +134,8 @@ Adapter `deploy/pf.kura.conf.example` : 8443 (MCP) et 8444 (admin) depuis l'IP d
 
 ## 8. Jetons et clients
 
-1. *Jetons → Nouveau jeton* : une paire agent + LLM par jeton, avec les sensibilités et dossiers minimaux. Le jeton s'affiche **une seule fois**, avec les extraits `claude mcp add` et `.mcp.json`.
+0. *Rôles → Nouveau rôle* : cocher les droits par catégorie (Lecture, Écriture, Création, Déplacement, Suppression) et les capacités. Exemple de rôle **Classifier** : Lecture + Écriture + Déplacement sur toutes les catégories **et « Non classée »**, capacités Arborescence et Classement. Depuis 0.5, chaque ancien jeton a un rôle « Jeton <nom> » qui reproduit ses droits 0.4.
+1. *Jetons → Nouveau jeton* : une paire agent + LLM par jeton, avec les rôles et dossiers minimaux. Le jeton s'affiche **une seule fois**, avec les extraits `claude mcp add` et `.mcp.json`.
 2. Vérifier l'**Aperçu de visibilité** de chaque jeton.
 3. Tester depuis chaque agent avec l'outil `whoami`, puis `search_notes`.
 

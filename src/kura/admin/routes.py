@@ -43,6 +43,7 @@ from kura.httpsec import client_ip, host_allowed, origin_allowed
 from kura.indexer import UNCLASSIFIED_SQL, note_row_facts_sql
 from kura.logs import redact_text
 from kura.notify import WEEKDAYS, Notifier, NotifyError, folder_anomalies, inbox_counts
+from kura.roles import CAP_LABEL, RIGHT_LABEL, RIGHT_SHORT, RoleError
 from kura.services import Services
 from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, parse_iso, utcnow
@@ -68,6 +69,8 @@ MESSAGES = {
     "conflict": "Conflit mis à jour.",
     "category": "Catégorie enregistrée.",
     "category_deleted": "Catégorie supprimée.",
+    "role": "Rôle enregistré.",
+    "role_deleted": "Rôle supprimé.",
     "folders": "Catégories des dossiers enregistrées.",
     "telegram": "Notifications enregistrées.",
     "telegram_test": "Message de test envoyé.",
@@ -118,6 +121,11 @@ def _env() -> Environment:
     env.globals["LEVEL_TONE"] = LEVEL_TONE
     env.globals["LEVEL_LABEL"] = LEVEL_LABEL
     env.globals["WEEKDAYS"] = WEEKDAYS
+    env.globals["RIGHTS"] = policy.RIGHTS
+    env.globals["RIGHT_LABEL"] = RIGHT_LABEL
+    env.globals["RIGHT_SHORT"] = RIGHT_SHORT
+    env.globals["CAP_LABEL"] = CAP_LABEL
+    env.globals["UNCLASSIFIED"] = policy.UNCLASSIFIED
     env.globals["version"] = __version__
     return env
 
@@ -197,6 +205,7 @@ class AdminApp:
             "theme": _theme(request),
             "status_code": status,
             "categories": self.svc.categories.list(),
+            "roles": self.svc.roles.list(),
             **kw,
         }
         return self.templates.TemplateResponse(request, name, data, status_code=status)
@@ -239,6 +248,7 @@ class AdminApp:
             trust_source_ip=False,
             default_limits=self.svc.runtime.default_limits(),
             excludes=self.svc.runtime.excludes(),
+            **self.svc.access(token_row["id"]),
         )
         assert out.principal is not None
         return out.principal.scope
@@ -305,6 +315,15 @@ def _opt_int(value: Any) -> int | None:
     return int(s)
 
 
+def _role_ids(values: list[Any]) -> list[int]:
+    out = []
+    for v in values:
+        if not str(v).isdigit():
+            raise TokenError("rôle inconnu")
+        out.append(int(str(v)))
+    return out
+
+
 def spec_from_form(form: Any) -> TokenSpec:
     projects = str(form.get("projects_allow") or "").strip()
     expires = str(form.get("expires_at") or "").strip()
@@ -324,13 +343,10 @@ def spec_from_form(form: Any) -> TokenSpec:
         agent=str(form.get("agent") or "").strip(),
         llm=str(form.get("llm") or "").strip(),
         description=str(form.get("description") or "").strip(),
-        sensitivities=[s for s in form.getlist("sensitivities") if s],
+        roles=_role_ids(form.getlist("roles")),
         path_allow=list(dict.fromkeys(path_allow)),
         path_deny=list(dict.fromkeys(path_deny)),
         projects_allow=[p.strip() for p in projects.split(",") if p.strip()] if projects else None,
-        can_read=form.get("can_read") == "on",
-        can_write=form.get("can_write") == "on",
-        can_create=form.get("can_create") == "on",
         allowed_cidrs=_lines(form.get("allowed_cidrs")),
         expires_at=exp_iso,
         rate_per_min=_opt_int(form.get("rate_per_min")),
@@ -505,7 +521,11 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         c = await A.ctx(request)
         if isinstance(c, Response):
             return c
-        return A.render(request, "tokens.html", c, tokens=svc.tokens.list())
+        token_roles: dict[str, list[str]] = {}
+        for r in svc.roles.list():
+            for tid in [row[0] for row in svc.db.fetchall("SELECT token_id FROM token_roles WHERE role_id=?", (r.id,))]:
+                token_roles.setdefault(tid, []).append(r.name)
+        return A.render(request, "tokens.html", c, tokens=svc.tokens.list(), token_roles=token_roles)
 
     @app.get("/admin/empty", include_in_schema=False)
     async def empty(request: Request) -> Response:
@@ -664,7 +684,11 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         folder = (q.get("folder") or "").strip().rstrip("/")
         sens = q.get("sensitivity") or ""
         meta = {r[0]: r[1] for r in svc.db.fetchall("SELECT path, sensitivity FROM notes")}
-        items = [p for p in visible if (not folder or p.startswith(folder + "/")) and (not sens or meta.get(p) == sens)]
+        items = [
+            p
+            for p in visible
+            if (not folder or p.startswith(folder + "/")) and (not sens or (meta.get(p) or "").lower() == sens.lower())
+        ]
         page = max(1, int(q.get("page") or 1)) if (q.get("page") or "1").isdigit() else 1
         explain = None
         test_path = (q.get("test_path") or "").strip()
@@ -872,6 +896,8 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             admin_cidrs="\n".join(rt.admin_cidrs()),
             retention=rt.audit_retention_days(),
             inbox_threshold=rt.inbox_alert_threshold(),
+            core_protected=sorted(policy.PROTECTED_FIELDS),
+            protected_fields="\n".join(rt.protected_fields()),
             inbox=inbox_counts(svc),
             telegram=notifier.config(),
             totp_enabled=A.sec.totp_enabled(),
@@ -916,6 +942,8 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 if not v.isdigit():
                     raise ValueError(f"{k} doit être un entier > 0")
                 values[k] = int(v)
+            if "protected_fields" in f:
+                values["protected_fields"] = _lines(f.get("protected_fields"))
             if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
                 raise ValueError("ces CIDR admin excluraient votre propre adresse")
             svc.runtime.validate_and_save(values)
@@ -1044,6 +1072,10 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
     def categories_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
         return A.render(request, "categories.html", c, status=status, usage=svc.categories.usage(), **kw)
 
+    def category_modal(request: Request, c: Ctx, cat: Any, status: int = 200, **kw: Any) -> Response:
+        usage = svc.categories.usage().get(cat.name, {}) if cat else {}
+        return A.render(request, "category_modal.html", c, status=status, cat=cat, usage=usage, **kw)
+
     def _category_form(f: Any) -> tuple[str, str, int, str | None]:
         lvl = str(f.get("level") or "1")
         if not lvl.isdigit():
@@ -1058,20 +1090,36 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             return c
         return categories_view(request, c)
 
+    @app.get("/admin/categories/new", include_in_schema=False)
+    async def category_new(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return category_modal(request, c, None)
+
     @app.post("/admin/categories", include_in_schema=False)
     async def category_create(request: Request) -> Response:
         c = await A.ctx(request, post=True)
         if isinstance(c, Response):
             return c
         f = await request.form()
-        name = str(f.get("name") or "").strip()
         try:
             label, desc, level, _ = _category_form(f)
-            svc.categories.create(name, label, desc, level)
+            name = svc.categories.create(str(f.get("name") or ""), label, desc, level)
         except CategoryError as e:
-            return categories_view(request, c, status=400, error=str(e), draft=dict(f))
+            return categories_view(request, c, status=400, error=str(e))
         A.audit(c, "category_create", name=name)
         return RedirectResponse("/admin/categories?ok=category", status_code=303)
+
+    @app.get("/admin/categories/{name}/edit", include_in_schema=False)
+    async def category_edit(request: Request, name: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        cat = svc.categories.get(name)
+        if cat is None:
+            return HTMLResponse("", status_code=404)
+        return category_modal(request, c, cat)
 
     @app.post("/admin/categories/{name}", include_in_schema=False)
     async def category_update(request: Request, name: str) -> Response:
@@ -1092,15 +1140,16 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         c = await A.ctx(request)
         if isinstance(c, Response):
             return c
-        if name not in svc.categories.names():
+        cat = svc.categories.get(name)
+        if cat is None:
             return HTMLResponse("", status_code=404)
         return A.render(
             request,
             "confirm_generic.html",
             c,
-            title=f"Supprimer la catégorie « {name} » ?",
-            detail="Refusé tant qu'une note, un jeton, un dossier ou une catégorie l'utilise encore.",
-            action=f"/admin/categories/{name}/delete",
+            title=f"Supprimer la catégorie « {cat.label} » ?",
+            detail="Refusé tant qu'une note, un rôle, un dossier ou une catégorie l'utilise encore.",
+            action=f"/admin/categories/{cat.name}/delete",
             label="Supprimer",
             danger=True,
         )
@@ -1116,6 +1165,101 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             return categories_view(request, c, status=400, error=f"{name} : {e}")
         A.audit(c, "category_delete", name=name)
         return RedirectResponse("/admin/categories?ok=category_deleted", status_code=303)
+
+    # -- rôles (E61) -------------------------------------------------------------------------
+    def roles_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
+        return A.render(request, "roles.html", c, status=status, **kw)
+
+    def _role_form(f: Any) -> tuple[str, str, set[str], set[tuple[str, str]]]:
+        grants: set[tuple[str, str]] = set()
+        for v in f.getlist("g"):
+            key, _, right = str(v).partition("|")
+            grants.add((key, right))
+        caps = {str(x) for x in f.getlist("caps")}
+        return str(f.get("name") or ""), str(f.get("description") or ""), caps, grants
+
+    @app.get("/admin/roles", include_in_schema=False)
+    async def roles_get(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return roles_view(request, c)
+
+    @app.get("/admin/roles/new", include_in_schema=False)
+    async def role_new(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return A.render(request, "role_modal.html", c, role=None)
+
+    @app.post("/admin/roles", include_in_schema=False)
+    async def role_create(request: Request) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        try:
+            name, desc, caps, grants = _role_form(f)
+            rid = svc.roles.create(name, desc, caps, grants)
+        except RoleError as e:
+            return roles_view(request, c, status=400, error=str(e))
+        A.audit(c, "role_create", role_id=rid, name=name)
+        return RedirectResponse("/admin/roles?ok=role", status_code=303)
+
+    @app.get("/admin/roles/{rid}/edit", include_in_schema=False)
+    async def role_edit(request: Request, rid: int) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        role = svc.roles.get(rid)
+        if role is None:
+            return HTMLResponse("", status_code=404)
+        return A.render(request, "role_modal.html", c, role=role)
+
+    @app.post("/admin/roles/{rid}", include_in_schema=False)
+    async def role_update(request: Request, rid: int) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        f = await request.form()
+        try:
+            name, desc, caps, grants = _role_form(f)
+            svc.roles.update(rid, name, desc, caps, grants)
+        except RoleError as e:
+            return roles_view(request, c, status=400, error=str(e))
+        A.audit(c, "role_update", role_id=rid, name=name, caps=sorted(caps), grants=sorted("|".join(g) for g in grants))
+        return RedirectResponse("/admin/roles?ok=role", status_code=303)
+
+    @app.get("/admin/roles/{rid}/confirm-delete", include_in_schema=False)
+    async def role_confirm(request: Request, rid: int) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        role = svc.roles.get(rid)
+        if role is None:
+            return HTMLResponse("", status_code=404)
+        return A.render(
+            request,
+            "confirm_generic.html",
+            c,
+            title=f"Supprimer le rôle « {role.name} » ?",
+            detail="Refusé tant qu'un jeton porte ce rôle.",
+            action=f"/admin/roles/{rid}/delete",
+            label="Supprimer",
+            danger=True,
+        )
+
+    @app.post("/admin/roles/{rid}/delete", include_in_schema=False)
+    async def role_delete(request: Request, rid: int) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        try:
+            svc.roles.delete(rid)
+        except RoleError as e:
+            return roles_view(request, c, status=400, error=str(e))
+        A.audit(c, "role_delete", role_id=rid)
+        return RedirectResponse("/admin/roles?ok=role_deleted", status_code=303)
 
     # -- arborescence (E53) ----------------------------------------------------------------
     def folders_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:

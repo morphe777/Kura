@@ -1,37 +1,27 @@
 {% extends "base.html" %}{% block title %}Catégories{% endblock %}
 {% block content %}
-{% from "_macros.html" import lbl, level_tag %}
-<div class="page-head"><h1>Catégories <span class="tag">{{ categories|length }}</span></h1></div>
-<p class="banner info">Kura <strong>tient</strong> la liste des catégories (<code>sensitivity</code>) et l'<strong>applique</strong> : un jeton voit les notes des catégories cochées, rien d'autre. Kura ne classe aucune note et ne modifie aucun fichier ; les agents lisent cette liste avec <code>list_categories</code>.</p>
-
-<div class="cat-grid">
+{% from "_macros.html" import level_tag %}
+<div class="page-head">
+  <div><h1>Catégories <span class="tag">{{ categories|length }}</span></h1></div>
+  <div class="btn-row"><button hx-get="/admin/categories/new" hx-target="#modal">Nouvelle catégorie</button></div>
+</div>
+<p class="banner info">Kura <strong>tient</strong> la liste des catégories ; seul le <strong>classifier</strong> les attribue aux notes. Les droits se donnent par <a href="/admin/roles">rôle</a>. Le niveau est visuel. Les agents lisent cette liste avec <code>list_categories</code>.</p>
+<section class="card flush">
+<div class="scroll"><table class="cats">
+<thead><tr><th scope="col">Catégorie</th><th scope="col">Niveau</th><th scope="col" class="num">Notes</th><th scope="col" class="num">Rôles</th><th scope="col" class="num">Dossiers</th><th scope="col" class="opt">Remplacée par</th><th scope="col"><span class="visually-hidden">Modifier</span></th></tr></thead>
+<tbody>
+{% set by_name = {} %}{% for c in categories %}{% set _ = by_name.update({c.name: c.label}) %}{% endfor %}
 {% for cat in categories %}{% set u = usage.get(cat.name, {}) %}
-<form method="post" action="/admin/categories/{{ cat.name }}" class="card form cat-card">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<div class="card-head"><h2><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span><code>{{ cat.name }}</code></h2>{{ level_tag(cat.level) }}</div>
-<p class="usage"><span><strong>{{ u.notes or 0 }}</strong> note{{ 's' if (u.notes or 0) != 1 }}</span><span><strong>{{ u.tokens or 0 }}</strong> jeton{{ 's' if (u.tokens or 0) != 1 }}</span><span><strong>{{ u.folders or 0 }}</strong> dossier{{ 's' if (u.folders or 0) != 1 }}</span>{% if cat.replaced_by %}<span class="tag warn">remplacée par <code>{{ cat.replaced_by }}</code></span>{% endif %}</p>
-<div class="row2">
-<label for="lb-{{ cat.name }}">{{ lbl("Libellé", "category_label", cat.name) }}<input id="lb-{{ cat.name }}" name="label" value="{{ cat.label }}" required maxlength="64"></label>
-<label for="lv-{{ cat.name }}">{{ lbl("Niveau", "category_level", cat.name) }}<select id="lv-{{ cat.name }}" name="level">{% for n, label, tone in LEVELS %}<option value="{{ n }}" {% if n == cat.level %}selected{% endif %}>{{ n }} · {{ label }}</option>{% endfor %}</select></label>
-</div>
-<label for="ds-{{ cat.name }}">{{ lbl("Description", "category_description", cat.name) }}<input id="ds-{{ cat.name }}" name="description" value="{{ cat.description }}" maxlength="500"></label>
-<div class="row2">
-<label for="rp-{{ cat.name }}">{{ lbl("Remplacée par", "category_replaced_by", cat.name) }}<select id="rp-{{ cat.name }}" name="replaced_by"><option value="">—</option>{% for o in categories if o.name != cat.name %}<option value="{{ o.name }}" {% if o.name == cat.replaced_by %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
-<div class="btn-row end"><button>Enregistrer</button><button type="button" class="danger ghost" hx-get="/admin/categories/{{ cat.name }}/confirm-delete" hx-target="#modal" {% if u.notes or u.tokens or u.folders %}disabled title="Encore utilisée"{% endif %}>Supprimer</button></div>
-</div>
-</form>
+<tr>
+<td><span class="cell-main"><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span> {{ cat.label }}</span>{% if cat.description %}<div class="meta">{{ cat.description }}</div>{% endif %}</td>
+<td>{{ level_tag(cat.level) }}</td>
+<td class="num">{{ u.notes or 0 }}</td>
+<td class="num">{{ u.roles or 0 }}</td>
+<td class="num">{{ u.folders or 0 }}</td>
+<td class="opt">{% if cat.replaced_by %}<span class="tag warn">{{ by_name.get(cat.replaced_by, cat.replaced_by) }}</span>{% else %}—{% endif %}</td>
+<td class="actions"><button class="small secondary icon" hx-get="/admin/categories/{{ cat.name }}/edit" hx-target="#modal" aria-label="Modifier {{ cat.label }}" title="Modifier">✎</button></td>
+</tr>
 {% endfor %}
-</div>
-
-<form method="post" action="/admin/categories" class="card form" id="nouvelle">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<h2>Ajouter une catégorie</h2>
-<div class="form-grid cols-id">
-<label for="nc-name">{{ lbl("Nom", "category_name") }}<input id="nc-name" name="name" required pattern="[a-z][a-z0-9\-]{1,31}" placeholder="ex. famille" value="{{ draft.name if draft else '' }}"></label>
-<label for="nc-label">{{ lbl("Libellé", "category_label", "new") }}<input id="nc-label" name="label" required maxlength="64" placeholder="ex. Famille" value="{{ draft.label if draft else '' }}"></label>
-<label for="nc-level">{{ lbl("Niveau", "category_level", "new") }}<select id="nc-level" name="level">{% for n, label, tone in LEVELS %}<option value="{{ n }}" {% if n == 2 %}selected{% endif %}>{{ n }} · {{ label }}</option>{% endfor %}</select></label>
-<label for="nc-desc">{{ lbl("Description", "category_description", "new") }}<input id="nc-desc" name="description" maxlength="500" value="{{ draft.description if draft else '' }}"></label>
-</div>
-<div class="form-actions"><button>Ajouter</button></div>
-</form>
+</tbody></table></div>
+</section>
 {% endblock %}

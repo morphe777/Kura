@@ -16,11 +16,8 @@
 <td><span class="cell-main">{{ t.name }}</span><div class="meta"><code>kura_{{ t.token_prefix }}…</code></div></td>
 <td>{{ t.agent }}{% if t.llm %}<div class="meta">{{ t.llm }}</div>{% endif %}</td>
 <td><div class="tags">
-{% for s in t.sensitivities|fromjson %}<span class="tag">{{ s }}</span>{% endfor %}
+{% for r in token_roles.get(t.id, []) %}<span class="tag accent">{{ r }}</span>{% else %}<span class="tag warn">aucun rôle</span>{% endfor %}
 {% for src in (t.sources|fromjson or ['vault']) if src != 'vault' %}<span class="tag info" title="source">{{ src }}:</span>{% endfor %}
-{% if t.can_read %}<span class="tag accent" title="search / list / read">read</span>{% endif %}
-{% if t.can_write %}<span class="tag warn" title="édition en place">write</span>{% endif %}
-{% if t.can_create %}<span class="tag warn" title="création en Inbox">create</span>{% endif %}
 </div></td>
 <td>{{ status(t.status) }}{% if t.status_reason %}<div class="meta">{{ t.status_reason }}</div>{% endif %}</td>
 <td>{{ t.last_used_at|dt }}{% if t.last_ip and trust_source_ip %}<div class="meta">{{ t.last_ip }}</div>{% endif %}</td>

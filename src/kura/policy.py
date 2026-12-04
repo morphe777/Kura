@@ -21,7 +21,7 @@ from kura.paths import PRIMARY_SOURCE, InvalidPath, excluded_reason, glob_any, s
 
 class Sensitivity(StrEnum):
     """Catégories du contenu initial du catalogue (migration 0003). La liste effective est le
-    catalogue en base (:mod:`kura.categories`, E50) : la politique ne connaît que le jeton."""
+    catalogue en base (:mod:`kura.categories`, E50), passée à la politique dans le :class:`Scope`."""
 
     TECHNICAL = "technical"
     SECURITY_SENSITIVE = "security-sensitive"
@@ -32,20 +32,40 @@ class Sensitivity(StrEnum):
 
 SENSITIVITIES: Final[tuple[str, ...]] = tuple(s.value for s in Sensitivity)
 
+# Droits d'un rôle, par catégorie (E61). Écriture, déplacement et suppression supposent la lecture
+# de la même catégorie (une note invisible n'est jamais touchée) ; la création peut être « à l'aveugle ».
+RIGHTS: Final[tuple[str, ...]] = ("read", "write", "create", "move", "delete")
+# Capacités globales d'un rôle : créer des sous-dossiers ; changer la catégorie d'une note ou d'un dossier.
+CAPS: Final[tuple[str, ...]] = ("tree", "classify")
+# Clé de la ligne « Non classée » : notes sans catégorie, ou catégorie hors catalogue.
+UNCLASSIFIED: Final = "_unclassified"
+
+# Champs du front matter dont Kura est le gardien (E62) : jamais posés par un agent. Kura écrit
+# lui-même created / updated / updated_by ; sensitivity ne change que par set_category (Classement).
 PROTECTED_FIELDS: Final[frozenset[str]] = frozenset(
     {"id", "sensitivity", "agent_edit", "created", "updated", "updated_by"}
 )
+KURA_STAMPED: Final[frozenset[str]] = frozenset({"updated", "updated_by"})
 EDITABLE_FIELDS: Final[frozenset[str]] = frozenset({"title", "type", "projects", "domain", "status", "tags"})
 # « + summary si présent » (docs/specs/03) : modifiable seulement si la clé existe déjà.
 CONDITIONAL_FIELDS: Final[frozenset[str]] = frozenset({"summary"})
 NOTE_TYPES: Final[tuple[str, ...]] = ("note", "decision", "diagram", "journal")
 DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sante", "admin")
 
-ALWAYS_TOOLS: Final[frozenset[str]] = frozenset({"whoami", "get_guide", "list_categories", "list_folders"})
-READ_TOOLS: Final[frozenset[str]] = frozenset({"search_notes", "list_notes", "read_note", "flag_conflict"})
+ALWAYS_TOOLS: Final[frozenset[str]] = frozenset(
+    {"whoami", "get_guide", "get_coherence_rules", "list_categories", "list_folders"}
+)
+READ_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_notes", "list_notes", "read_note", "flag_conflict", "list_changes", "backlinks", "broken_links"}
+)
 WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note", "update_frontmatter"})
 CREATE_TOOLS: Final[frozenset[str]] = frozenset({"create_note"})
-ALL_TOOLS: Final[frozenset[str]] = ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | CREATE_TOOLS
+MOVE_TOOLS: Final[frozenset[str]] = frozenset({"move_note"})
+DELETE_TOOLS: Final[frozenset[str]] = frozenset({"delete_note"})
+CLASSIFY_TOOLS: Final[frozenset[str]] = frozenset({"set_category", "set_folder_category"})
+ALL_TOOLS: Final[frozenset[str]] = (
+    ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | CREATE_TOOLS | MOVE_TOOLS | DELETE_TOOLS | CLASSIFY_TOOLS
+)
 
 
 class Code(StrEnum):
@@ -71,33 +91,50 @@ class Decision:
         return Decision(False, code, reason)
 
 
+Grant = tuple[str, str]  # (clé de catégorie en minuscules ou UNCLASSIFIED, droit)
+
+
+def category_key(name: str) -> str:
+    """Clé de comparaison d'une catégorie : les noms sont comparés sans tenir compte de la casse (E60)."""
+    return name.lower()
+
+
 @dataclass(frozen=True)
 class Scope:
-    """Droits d'un jeton (paire agent + LLM)."""
+    """Droits effectifs d'un jeton : union de ses rôles (E61) + règles propres au jeton."""
 
-    sensitivities: frozenset[str] = frozenset({Sensitivity.TECHNICAL.value})
+    grants: frozenset[Grant] = frozenset({(Sensitivity.TECHNICAL.value, "read")})
+    caps: frozenset[str] = frozenset()
     path_allow: tuple[str, ...] = ()
     path_deny: tuple[str, ...] = ()
     projects_allow: frozenset[str] | None = None
-    can_read: bool = True
-    can_write: bool = False
-    can_create: bool = False
     exclude: tuple[str, ...] = field(default=())
     # Sources visibles (deny by default : une source annexe n'est visible que si elle est listée).
     sources: frozenset[str] = frozenset({PRIMARY_SOURCE})
+    # Catalogue (clés en minuscules) : une catégorie hors catalogue compte comme « non classée ».
+    catalog: frozenset[str] = frozenset(SENSITIVITIES)
+
+    def has(self, key: str, right: str) -> bool:
+        return (key, right) in self.grants
+
+    def keys(self, right: str) -> frozenset[str]:
+        """Catégories (clés) sur lesquelles le jeton a ce droit."""
+        return frozenset(k for k, r in self.grants if r == right)
+
+    def any(self, right: str) -> bool:
+        return any(r == right for _, r in self.grants)
 
     def to_json(self) -> str:
         return json.dumps(
             {
-                "s": sorted(self.sensitivities),
+                "g": sorted([k, r] for k, r in self.grants),
+                "k": sorted(self.caps),
                 "a": list(self.path_allow),
                 "d": list(self.path_deny),
                 "p": None if self.projects_allow is None else sorted(self.projects_allow),
-                "r": self.can_read,
-                "w": self.can_write,
-                "c": self.can_create,
                 "x": list(self.exclude),
                 "src": sorted(self.sources),
+                "cat": sorted(self.catalog),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -112,15 +149,14 @@ class Scope:
 def _scope_from_json(raw: str) -> Scope:
     d = json.loads(raw)
     return Scope(
-        sensitivities=frozenset(str(x) for x in d["s"]),
+        grants=frozenset((str(k), str(r)) for k, r in d["g"]),
+        caps=frozenset(str(x) for x in d["k"]),
         path_allow=tuple(str(x) for x in d["a"]),
         path_deny=tuple(str(x) for x in d["d"]),
         projects_allow=None if d["p"] is None else frozenset(str(x) for x in d["p"]),
-        can_read=bool(d["r"]),
-        can_write=bool(d["w"]),
-        can_create=bool(d["c"]),
         exclude=tuple(str(x) for x in d["x"]),
         sources=frozenset(str(x) for x in d.get("src", [PRIMARY_SOURCE])),
+        catalog=frozenset(str(x) for x in d["cat"]),
     )
 
 
@@ -149,15 +185,23 @@ def normalize_projects(value: object) -> frozenset[str]:
     return frozenset()
 
 
-CATEGORY_RE: Final = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+CATEGORY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,31}$")
 
 
 def valid_sensitivity(value: object) -> str | None:
-    """Forme d'une catégorie (E50). L'appartenance au catalogue est garantie par le jeton :
-    ses catégories sont validées contre le catalogue, et une catégorie utilisée ne se supprime pas."""
+    """Forme d'une catégorie (E50, E60) : lettres sans accent, chiffres et tirets."""
     if isinstance(value, str) and CATEGORY_RE.match(value):
         return value
     return None
+
+
+def note_key(scope: Scope, sensitivity: object) -> str:
+    """Clé de la note dans la matrice des droits : sa catégorie si elle est au catalogue, sinon
+    « non classée » (absente, mal formée ou hors catalogue)."""
+    sens = valid_sensitivity(sensitivity)
+    if sens is None or category_key(sens) not in scope.catalog:
+        return UNCLASSIFIED
+    return category_key(sens)
 
 
 def is_agent_editable(value: object) -> bool:
@@ -189,53 +233,49 @@ def path_in_scope(scope: Scope, path: str) -> Decision:
 
 
 def visibility(scope: Scope, note: NoteFacts) -> Decision:
-    """Visible si et seulement si (docs/specs/01) : .md hors exclusions, front matter parsable,
-    ``sensitivity`` valide ET autorisée, chemin autorisé, ``projects_allow`` satisfait.
-    Le droit ``can_read`` est aussi exigé : sans lui, rien n'est visible."""
-    if not scope.can_read:
-        return Decision.deny(Code.NOT_FOUND, "invisible : le jeton n'a pas le droit de lecture")
+    """Visible si et seulement si : .md hors exclusions, front matter parsable, chemin autorisé,
+    droit de LECTURE sur la catégorie de la note (ou sur « non classée »), ``projects_allow`` satisfait."""
     p = path_in_scope(scope, note.path)
     if not p.allowed:
         return p
     if not note.frontmatter_ok:
         detail = f" ({note.parse_error})" if note.parse_error else ""
         return Decision.deny(Code.NOT_FOUND, f"invisible : front matter absent ou invalide{detail}")
-    sens = valid_sensitivity(note.sensitivity)
-    if sens is None:
-        if note.sensitivity is None:
-            return Decision.deny(Code.NOT_FOUND, "invisible : sensitivity absente (deny by default)")
-        return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={note.sensitivity!r} hors catalogue")
-    if sens not in scope.sensitivities:
-        return Decision.deny(Code.NOT_FOUND, f"invisible : sensitivity={sens} non autorisée")
+    key = note_key(scope, note.sensitivity)
+    if not scope.has(key, "read"):
+        if key == UNCLASSIFIED:
+            what = "absente" if note.sensitivity is None else f"{note.sensitivity!r} hors catalogue"
+            return Decision.deny(Code.NOT_FOUND, f"invisible : note non classée (sensitivity {what})")
+        return Decision.deny(Code.NOT_FOUND, f"invisible : pas de lecture sur la catégorie {note.sensitivity}")
     if scope.projects_allow is not None:
         projects = normalize_projects(note.projects)
         if not projects & scope.projects_allow:
             return Decision.deny(Code.NOT_FOUND, "invisible : aucun projet de la note dans projects_allow")
-    return Decision.ok(f"visible : sensitivity={sens}")
+    return Decision.ok(f"visible : {'non classée' if key == UNCLASSIFIED else note.sensitivity}")
 
 
-def write_access(scope: Scope, note: NoteFacts) -> Decision:
-    """Édition en place : visible ET ``can_write`` ET ``agent_edit`` modifiable."""
+_RIGHT_LABEL: Final = {"write": "l'écriture", "move": "le déplacement", "delete": "la suppression"}
+
+
+def write_access(scope: Scope, note: NoteFacts, right: str = "write") -> Decision:
+    """Modifier (``write``), déplacer (``move``) ou supprimer (``delete``) une note : visible ET droit
+    sur sa catégorie ET ``agent_edit`` modifiable."""
     v = visibility(scope, note)
     if not v.allowed:
         return v
-    if not scope.can_write:
-        return Decision.deny(Code.FORBIDDEN, "lecture seule : le jeton n'a pas le droit d'écriture")
+    key = note_key(scope, note.sensitivity)
+    if not scope.has(key, right):
+        return Decision.deny(Code.FORBIDDEN, f"le jeton n'a pas {_RIGHT_LABEL.get(right, right)} sur cette catégorie")
     if not is_agent_editable(note.agent_edit):
         return Decision.deny(Code.FORBIDDEN, "lecture seule : agent_edit n'est pas true")
-    return Decision.ok("visible et inscriptible")
+    return Decision.ok("visible et modifiable")
 
 
-def create_access(scope: Scope, sensitivity: object, known: frozenset[str] | None = None) -> Decision:
-    """``known`` = catalogue des catégories (E50) ; ``None`` = contenu initial."""
-    if not scope.can_create:
-        return Decision.deny(Code.FORBIDDEN, "le jeton n'a pas le droit de création")
-    catalog = frozenset(SENSITIVITIES) if known is None else known
-    sens = valid_sensitivity(sensitivity)
-    if sens is None or sens not in catalog:
-        return Decision.deny(Code.INVALID_ARGUMENT, "sensitivity inconnue (voir list_categories)")
-    if sens not in scope.sensitivities:
-        return Decision.deny(Code.FORBIDDEN, "sensitivity non autorisée pour ce jeton")
+def create_access(scope: Scope, key: str) -> Decision:
+    """Créer une note qui aura la catégorie ``key`` (héritée de son dossier, ou UNCLASSIFIED)."""
+    if not scope.has(key, "create"):
+        what = "non classée" if key == UNCLASSIFIED else key
+        return Decision.deny(Code.FORBIDDEN, f"le jeton n'a pas la création sur la catégorie {what}")
     return Decision.ok()
 
 
@@ -257,7 +297,8 @@ def folder_visibility(scope: Scope, folder: str, category: str | None, has_visib
         return d
     if has_visible_note:
         return Decision.ok("contient une note visible")
-    if category is not None and category in scope.sensitivities:
+    key = category_key(category) if category is not None else None
+    if key is not None and key in scope.catalog and (scope.has(key, "read") or scope.has(key, "create")):
         return Decision.ok(f"catégorie du dossier : {category}")
     return Decision.deny(Code.NOT_FOUND, "invisible : ni catégorie autorisée, ni note visible")
 
@@ -267,13 +308,16 @@ def inbox_path_allowed(scope: Scope, path: str) -> Decision:
     return path_in_scope(scope, path)
 
 
-def frontmatter_update(fields: Mapping[str, object], existing_keys: Iterable[str]) -> Decision:
+def frontmatter_update(
+    fields: Mapping[str, object], existing_keys: Iterable[str], extra_protected: Iterable[str] = ()
+) -> Decision:
+    """``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62)."""
     if not fields:
         return Decision.deny(Code.INVALID_ARGUMENT, "aucun champ fourni")
     existing = set(existing_keys)
-    protected = sorted(k for k in fields if k in PROTECTED_FIELDS)
+    protected = sorted(k for k in fields if k in PROTECTED_FIELDS or k in set(extra_protected))
     if protected:
-        return Decision.deny(Code.FORBIDDEN, f"champ protégé : {', '.join(protected)}")
+        return Decision.deny(Code.FORBIDDEN, f"champ protégé (gardé par Kura) : {', '.join(protected)}")
     for k, v in fields.items():
         if k in CONDITIONAL_FIELDS and k not in existing:
             return Decision.deny(Code.INVALID_ARGUMENT, f"clé {k} modifiable seulement si déjà présente")
@@ -304,13 +348,21 @@ def _check_field_value(key: str, value: object) -> str | None:
 
 
 def allowed_tools(scope: Scope) -> frozenset[str]:
+    """Outils offerts : ceux dont le jeton a le droit sur AU MOINS une catégorie (la décision fine
+    se prend note par note). Classement : capacité ``classify``."""
     tools = set(ALWAYS_TOOLS)
-    if scope.can_read:
+    if scope.any("read"):
         tools |= READ_TOOLS
-        if scope.can_write:
+        if scope.any("write"):
             tools |= WRITE_TOOLS
-    if scope.can_create:
+        if scope.any("move"):
+            tools |= MOVE_TOOLS
+        if scope.any("delete"):
+            tools |= DELETE_TOOLS
+    if scope.any("create"):
         tools |= CREATE_TOOLS
+    if "classify" in scope.caps and scope.any("read"):
+        tools |= CLASSIFY_TOOLS
     return frozenset(tools)
 
 

@@ -161,16 +161,21 @@ async def test_readonly_token_tools(env):
         _, tok = make_token(app)
         async with mcp_client(app, tok) as c:
             names = {t.name for t in (await c.list_tools()).tools}
-            # E50/E53 : list_categories et list_folders sont toujours offerts (leur contenu dépend du jeton).
+            # E50/E53 : list_categories et list_folders sont toujours offerts (leur contenu dépend du jeton) ;
+            # E64/E65/E66 : get_coherence_rules toujours, list_changes / backlinks / broken_links avec la lecture.
             assert names == {
                 "whoami",
                 "get_guide",
+                "get_coherence_rules",
                 "list_categories",
                 "list_folders",
                 "search_notes",
                 "list_notes",
                 "read_note",
                 "flag_conflict",
+                "list_changes",
+                "backlinks",
+                "broken_links",
             }
             for tool, args in [
                 ("edit_note", {"path": "a.md", "old_text": "a", "new_text": "b", "expected_etag": "0" * 64}),
@@ -182,7 +187,14 @@ async def test_readonly_token_tools(env):
         _, tok2 = make_token(app, "creator@x", can_read=False, can_create=True)
         async with mcp_client(app, tok2) as c:
             names = {t.name for t in (await c.list_tools()).tools}
-            assert names == {"whoami", "get_guide", "list_categories", "list_folders", "create_note"}
+            assert names == {
+                "whoami",
+                "get_guide",
+                "get_coherence_rules",
+                "list_categories",
+                "list_folders",
+                "create_note",
+            }
 
 
 async def test_admin_session_not_accepted_on_mcp(env):

@@ -195,3 +195,51 @@ def first_h1(body: str) -> str | None:
         if h.level == 1:
             return h.text
     return None
+
+
+# --- liens (E65) ----------------------------------------------------------------------------
+
+_WIKI = re.compile(r"!?\[\[([^\[\]|#^\n]*)(?:[#^][^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]")
+_MDLINK = re.compile(r"!?\[[^\]\n]*\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+\"[^\"\n]*\")?\)")
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _prose_lines(text: str) -> list[str]:
+    """Lignes hors blocs de code clôturés, code en ligne retiré."""
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        m = _FENCE.match(line)
+        if m:
+            mark = m.group(1)[0] * 3
+            if fence is None:
+                fence = mark
+                continue
+            if mark == fence:
+                fence = None
+                continue
+        if fence is None:
+            out.append(_INLINE_CODE.sub("", line))
+    return out
+
+
+def extract_links(text: str) -> list[tuple[str, str]]:
+    """Liens internes d'une note : ``(cible, type)`` avec type ``wiki`` (``[[Note#titre|alias]]``) ou
+    ``md`` (``[texte](dossier/Note.md)``). Les URL externes et les ancres seules sont ignorées."""
+    from urllib.parse import unquote
+
+    out: list[tuple[str, str]] = []
+    for line in _prose_lines(text):
+        for m in _WIKI.finditer(line):
+            target = m.group(1).strip()
+            if target:
+                out.append((target, "wiki"))
+        for m in _MDLINK.finditer(line):
+            raw = (m.group(1) or m.group(2) or "").strip()
+            if not raw or raw.startswith("#") or _SCHEME.match(raw):
+                continue
+            target = unquote(raw.split("#", 1)[0]).strip()
+            if target:
+                out.append((target, "md"))
+    return out

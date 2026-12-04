@@ -20,6 +20,11 @@
 </div>
 </div>
 </fieldset>
+<fieldset><legend>Gardien du front matter</legend>
+<p class="hint">Champs jamais modifiables par un agent (Kura écrit lui-même <code>created</code>, <code>updated</code> au format <code>JJ-MM-AAAA HH:mm</code>, et <code>updated_by</code> ; seul le classifier change <code>sensitivity</code>) :</p>
+<div class="tags spaced">{% for f in core_protected %}<code>{{ f }}</code>{% endfor %}</div>
+<label for="f-prot">{{ lbl("Champs protégés en plus", "protected_fields") }}<textarea id="f-prot" name="protected_fields" rows="3" placeholder="status">{{ protected_fields }}</textarea></label>
+</fieldset>
 <fieldset><legend>Réseau applicatif</legend>
 <p class="hint">trust_source_ip = <strong>{{ "true" if trust_source_ip else "false" }}</strong> (config.toml).{% if not trust_source_ip %} Les CIDR ci-dessous ne sont PAS appliqués.{% endif %}
 Réseau, TLS et noms d'hôte : <code>config.toml</code> (redémarrage requis) — {{ server.public_hostnames|join(', ') }}, port {{ server.port }}.</p>

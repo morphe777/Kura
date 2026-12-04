@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import os
 import re
 import unicodedata
@@ -17,20 +18,23 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from kura import __version__, paths, policy
+from kura import __version__, coherence, paths, policy
 from kura import frontmatter as fmod
 from kura import markdown as md
 from kura.auth import Principal
 from kura.categories import effective, folder_of, parent_of
 from kura.frontmatter import jsonable
 from kura.indexer import note_row_facts_sql, projects_of
+from kura.links import Resolver, by_path, target_key
+from kura.policy import UNCLASSIFIED
 from kura.services import Services
-from kura.util import iso, new_id, today
-from kura.vault import FileTooLarge, NoteFile
+from kura.util import fm_now, iso, new_id, utcnow
+from kura.vault import FileTooLarge, NoteFile, Vault
 
 NOT_FOUND_MESSAGE = "Note introuvable."
 MAX_INPUT_CHARS = 200_000
 MAX_NOTE_BYTES = 2_000_000
+MAX_NEW_FOLDER_LEVELS = 3  # sous-dossiers créés d'un coup par un agent (capacité Arborescence)
 ETAG_RE = re.compile(r"^[0-9a-f]{64}$")
 _SLUG_BAD = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f\x7f]')
 
@@ -166,14 +170,36 @@ class Operations:
         }
 
     def _scope_sql(self, p: Principal) -> tuple[str, list[Any]]:
-        sens = sorted(p.scope.sensitivities & self.svc.categories.names())
-        if not sens or not p.scope.can_read:
+        """Filtre SQL des notes visibles : préfiltre sur les catégories lisibles, puis la fonction de
+        politique (seule juge) pour chaque ligne candidate."""
+        keys = p.scope.keys("read")
+        if not keys:
             return "0", []
-        marks = ",".join("?" for _ in sens)
-        return (
-            f"n.sensitivity IN ({marks}) AND kura_visible(?, {note_row_facts_sql()}) = 1",
-            [*sens, p.scope.to_json()],
+        visible = f"kura_visible(?, {note_row_facts_sql()}) = 1"
+        if UNCLASSIFIED in keys:  # les non classées ne se préfiltrent pas par catégorie
+            return visible, [p.scope.to_json()]
+        cats = sorted(keys & p.scope.catalog)
+        if not cats:
+            return "0", []
+        marks = ",".join("?" for _ in cats)
+        return f"lower(n.sensitivity) IN ({marks}) AND {visible}", [*cats, p.scope.to_json()]
+
+    def _key_of_category(self, category: str | None) -> str:
+        """Clé de droits d'une catégorie de dossier (ou de note) ; None / hors catalogue → non classée."""
+        if category is None or self.svc.categories.canonical(category) is None:
+            return UNCLASSIFIED
+        return category.lower()
+
+    def _log_change(
+        self, kind: str, path: str, p: Principal, *, old_path: str | None = None, category: str | None = None
+    ) -> None:
+        self.svc.db.execute(
+            "INSERT INTO change_log (ts, kind, path, old_path, category, token_name) VALUES (?,?,?,?,?,?)",
+            (iso(), kind, path, old_path, category, p.name),
         )
+
+    def _protected(self) -> frozenset[str]:
+        return policy.PROTECTED_FIELDS | frozenset(self.svc.runtime.protected_fields())
 
     def _sources_of(self, p: Principal) -> list[dict[str, Any]]:
         out = []
@@ -186,7 +212,7 @@ class Operations:
                     "prefix": "" if v.name == paths.PRIMARY_SOURCE else f"{v.name}:",
                     "description": v.description
                     or ("vault Obsidian principal" if v.name == paths.PRIMARY_SOURCE else ""),
-                    "writable": v.writable and p.scope.can_write,
+                    "writable": v.writable and p.scope.any("write"),
                 }
             )
         return out
@@ -197,16 +223,18 @@ class Operations:
             p.token_id, p.limits.rate_per_min, p.limits.rate_per_day, p.limits.bytes_per_hour
         )
         s = p.scope
+        roles = [r.name for r in self.svc.roles.list() if r.id in set(self.svc.roles.of_token(p.token_id))]
         return OpResult(
             {
                 "token": p.name,
                 "agent": p.agent,
                 "llm": p.llm,
-                "sensitivities": sorted(s.sensitivities),
+                "roles": roles,
+                "rights": self._rights_table(p),
+                "capabilities": {c: (c in s.caps) for c in policy.CAPS},
                 "path_allow": list(s.path_allow) or ["(tout le vault)"],
                 "path_deny": list(s.path_deny),
                 "projects_allow": None if s.projects_allow is None else sorted(s.projects_allow),
-                "rights": {"read": s.can_read, "write": s.can_write, "create": s.can_create},
                 "tools": sorted(policy.allowed_tools(s)),
                 "inbox_dir": self.svc.runtime.inbox_dir(),
                 "sources": self._sources_of(p),
@@ -226,6 +254,22 @@ class Operations:
             }
         )
 
+    def _rights_table(self, p: Principal) -> dict[str, list[str]]:
+        """Droits du jeton par catégorie (nom canonique ; « (non classée) » pour les non classées)."""
+        out: dict[str, list[str]] = {}
+        for c in self.svc.categories.list():
+            rights = [r for r in policy.RIGHTS if p.scope.has(c.name.lower(), r)]
+            if rights:
+                out[c.name] = rights
+        unc = [r for r in policy.RIGHTS if p.scope.has(UNCLASSIFIED, r)]
+        if unc:
+            out["(non classée)"] = unc
+        return out
+
+    def get_coherence_rules(self, p: Principal) -> OpResult:
+        prot = tuple(sorted(self._protected()))
+        return OpResult(coherence.rules(policy.allowed_tools(p.scope), prot))
+
     def get_guide(self, p: Principal) -> OpResult:
         nf = self.svc.vault.read_guide()
         if nf is None or nf.text is None:
@@ -233,31 +277,44 @@ class Operations:
         return OpResult({"path": nf.rel, "etag": nf.etag, "content": nf.parsed.body if nf.parsed.ok else nf.text})
 
     def list_categories(self, p: Principal) -> OpResult:
-        """Catalogue des catégories (E50) : Kura en est propriétaire. ``allowed`` = cochée sur ce jeton."""
-        cats = [c.public() | {"allowed": c.name in p.scope.sensitivities} for c in self.svc.categories.list()]
+        """Catalogue des catégories (E50) : Kura en est propriétaire. ``your_rights`` = droits de ce jeton."""
+        cats = [
+            c.public() | {"your_rights": [r for r in policy.RIGHTS if p.scope.has(c.name.lower(), r)]}
+            for c in self.svc.categories.list()
+        ]
         return OpResult(
             {
                 "categories": cats,
-                "rule": "Une note est visible pour un jeton si sa sensitivity est une catégorie cochée sur ce jeton. "
-                "Le niveau est indicatif. replaced_by : catégorie à utiliser à la place (migration en cours).",
+                "unclassified_rights": [r for r in policy.RIGHTS if p.scope.has(UNCLASSIFIED, r)],
+                "rule": "Seul le classifier attribue une catégorie. Une note créée prend la catégorie de son dossier "
+                "(sinon : non classée). Les noms se comparent sans tenir compte de la casse. Le niveau est "
+                "indicatif. replaced_by : catégorie qui remplace celle-ci (migration par le classifier).",
             }
         )
 
     def folder_tree(self, p: Principal) -> list[dict[str, Any]]:
-        """Dossiers dont le jeton peut voir le NOM (E53), avec leur catégorie et la création possible."""
+        """Dossiers dont le jeton peut voir le NOM (E53), avec catégorie, dates et création possible."""
         assigned = self.svc.folders.assigned()
         where, params = self._scope_sql(p)
         counts: dict[str, int] = {}
-        for (path,) in self.svc.db.fetchall(f"SELECT n.path FROM notes n WHERE {where}", params):  # noqa: S608
+        dates: dict[str, list[str | None]] = {}
+        for path, created, updated in self.svc.db.fetchall(
+            f"SELECT n.path, n.created_ts, n.updated_ts FROM notes n WHERE {where}",  # noqa: S608 - fragments SQL constants
+            params,
+        ):
             folder = folder_of(path)
             counts[folder] = counts.get(folder, 0) + 1
-        with_notes: set[str] = set()
-        for folder in counts:
             cur: str | None = folder
             while cur and not cur.endswith(":"):
-                with_notes.add(cur)
+                d = dates.setdefault(cur, [None, None])
+                if created and (d[0] is None or created < d[0]):
+                    d[0] = created
+                if updated and (d[1] is None or updated > d[1]):
+                    d[1] = updated
                 cur = parent_of(cur)
+        with_notes = set(dates)
         out = []
+        tree_cap = "tree" in p.scope.caps
         for folder in sorted(set(self.svc.indexer.dirs) | with_notes):
             try:
                 source, _local = paths.split_source(folder)
@@ -267,12 +324,17 @@ class Operations:
             if not policy.folder_visibility(p.scope, folder, cat, folder in with_notes).allowed:
                 continue
             v = self.svc.vault.get(source)
+            can_create = bool(v is not None and v.writable and p.scope.has(self._key_of_category(cat), "create"))
+            first, last = dates.get(folder, [None, None])
             out.append(
                 {
                     "path": folder,
-                    "category": cat,
+                    "category": self.svc.categories.canonical(cat) if cat else None,
                     "notes": counts.get(folder, 0),
-                    "can_create": bool(p.scope.can_create and v is not None and v.writable),
+                    "created_at": first,
+                    "updated_at": last,
+                    "can_create": can_create,
+                    "can_create_subfolder": can_create and tree_cap,
                 }
             )
         return out
@@ -289,8 +351,9 @@ class Operations:
                 "truncated": len(tree) > limit,
                 "inbox_dir": self.svc.runtime.inbox_dir(),
                 "rule": "Seuls les dossiers que ce jeton peut voir sont listés. create_note(folder=…) écrit dans un "
-                "dossier où can_create est vrai ; sans folder, la note va dans l'Inbox (à éviter : choisis le bon "
-                "dossier).",
+                "dossier où can_create est vrai ; la note prend la catégorie du dossier. can_create_subfolder : tu "
+                "peux créer un sous-dossier (jamais au premier niveau). Sans folder, la note va dans l'Inbox (à "
+                "éviter). Dates : created_at / updated_at des notes visibles du dossier (UTC).",
             }
         )
 
@@ -501,7 +564,11 @@ class Operations:
         mutate: Callable[[NoteFile], str],
         *,
         check_etag: bool = True,
+        may_change: frozenset[str] = frozenset(),
     ) -> OpResult:
+        """Écriture en place : droits, etag, champs protégés (E62), ``updated`` / ``updated_by`` posés par
+        Kura (E63), écriture atomique, index, commit. ``may_change`` : champs protégés que l'opération a
+        le droit de changer (``sensitivity`` pour set_category)."""
         if check_etag:
             self._check_etag(expected_etag)
         rel, disk = self._resolve(path)
@@ -518,10 +585,10 @@ class Operations:
                 raise OpError("conflict", "La note a changé depuis la lecture : relire puis refaire la modification.")
             new_text = mutate(nf)
             try:
-                new_text = fmod.update_text(new_text, {"updated": today(), "updated_by": p.name})
+                new_text = fmod.update_text(new_text, {"updated": fm_now(), "updated_by": p.name})
             except ValueError:
                 raise OpError("internal", "Front matter non sérialisable.") from None
-            self._assert_protected_unchanged(nf, new_text)
+            self._assert_protected_unchanged(nf, new_text, self._protected() - policy.KURA_STAMPED - may_change)
             data = new_text.encode("utf-8")
             if len(data) > MAX_NOTE_BYTES:
                 raise OpError("invalid_argument", "La note dépasserait la taille maximale.")
@@ -537,14 +604,15 @@ class Operations:
         return OpResult(out, touched=[rel], commit=sha)
 
     @staticmethod
-    def _assert_protected_unchanged(before: NoteFile, after_text: str) -> None:
+    def _assert_protected_unchanged(before: NoteFile, after_text: str, fields: frozenset[str]) -> None:
+        """Garde-fou final (E62) : aucun champ protégé ne change, quel que soit le chemin pris."""
         old = before.parsed.frontmatter or {}
         new = fmod.parse(after_text).frontmatter
         if new is None:
             raise OpError("internal", "Front matter invalide après modification.")
-        for k in ("id", "sensitivity", "agent_edit", "created"):
+        for k in sorted(fields):
             if jsonable(old.get(k)) != jsonable(new.get(k)):
-                raise OpError("forbidden", f"Champ protégé modifié : {k}.")
+                raise OpError("forbidden", f"Champ protégé (gardé par Kura) : {k}.")
 
     def edit_note(
         self, p: Principal, path: object, old_text: object, new_text: object, expected_etag: object, request_id: str
@@ -613,7 +681,7 @@ class Operations:
 
         def mutate(nf: NoteFile) -> str:
             existing = (nf.parsed.frontmatter or {}).keys()
-            d = policy.frontmatter_update(fields, existing)
+            d = policy.frontmatter_update(fields, existing, self.svc.runtime.protected_fields())
             if not d.allowed:
                 raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
             assert nf.text is not None
@@ -622,25 +690,99 @@ class Operations:
             except ValueError:
                 raise OpError("invalid_argument", "Valeurs non sérialisables.") from None
 
-        return self._write(p, path, expected_etag, "update_frontmatter", request_id, mutate)
+        res = self._write(p, path, expected_etag, "update_frontmatter", request_id, mutate)
+        if "title" in fields:
+            res.data["guidance"] = [
+                "Le nom du fichier n'a pas changé (Kura ne renomme pas) : l'aligner sur le titre revient au "
+                "classifier (C10, = déplacement)."
+            ]
+        return res
+
+    def _visible_folders(self, p: Principal) -> dict[str, dict[str, Any]]:
+        return {f["path"]: f for f in self.folder_tree(p)}
+
+    def _target_folder(
+        self, p: Principal, target: Vault, dest: str, visible: dict[str, dict[str, Any]]
+    ) -> tuple[list[str], Any]:
+        """Dossier cible d'une création ou d'un déplacement (E52, E64) : un dossier visible, ou de
+        nouveaux sous-dossiers (capacité Arborescence) sous un dossier visible, jamais au premier niveau.
+        Renvoie (dossiers à créer, chemin disque s'il existe déjà)."""
+        local = target.local(dest)
+        if dest in visible:
+            try:
+                return [], paths.safe_resolve(target.root, local, expect="dir")
+            except paths.PathError:
+                raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).") from None
+        # Dossier absent ou invisible : seul un dossier ABSENT peut être créé (un dossier existant
+        # mais invisible reste introuvable, sans dire qu'il existe).
+        try:
+            paths.safe_resolve(target.root, local, expect="dir")
+            exists = True
+        except paths.PathError:
+            exists = False
+        if exists or "tree" not in p.scope.caps:
+            raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
+        parts = local.split("/")
+        ancestor = None
+        for i in range(len(parts) - 1, 0, -1):
+            cand = target.canon("/".join(parts[:i]))
+            if cand in visible:
+                ancestor = i
+                break
+        if ancestor is None:
+            raise OpError(
+                "forbidden",
+                "Création de dossier refusée : uniquement sous un dossier visible (jamais au premier niveau).",
+            )
+        new_parts = parts[ancestor:]
+        if len(new_parts) > MAX_NEW_FOLDER_LEVELS:
+            raise OpError("invalid_argument", f"Au plus {MAX_NEW_FOLDER_LEVELS} niveaux de dossiers créés d'un coup.")
+        for part in new_parts:
+            if part.startswith(".") or len(part) > 100 or _SLUG_BAD.search(part):
+                raise OpError("invalid_path", f"Nom de dossier invalide : {part!r}.")
+        if paths.dir_excluded(local, p.scope.exclude) or not policy.folder_in_scope(p.scope, dest).allowed:
+            raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
+        return [target.canon("/".join(parts[: ancestor + j + 1])) for j in range(len(new_parts))], None
+
+    def _make_folders(self, p: Principal, target: Vault, dest: str, to_create: list[str]) -> Any:
+        if not to_create:
+            return paths.safe_resolve(target.root, target.local(dest), expect="dir")
+        try:
+            created, disk = target.ensure_dir(target.local(dest))
+        except paths.PathError:
+            raise OpError("invalid_path", "Dossier impossible à créer.") from None
+        for folder in created:
+            self._log_change("folder_created", folder, p)
+        self.svc.indexer.dirs = self.svc.indexer.dirs | frozenset(created)
+        return disk
+
+    def _parse_folder(self, folder: object, source: str | None = None) -> tuple[str, str]:
+        dest = _str_arg("folder", folder, max_len=512, required=False, single_line=True).strip().rstrip("/")
+        try:
+            fsrc, flocal = paths.split_source(dest)
+            flocal = paths.validate_rel(flocal)
+        except paths.InvalidPath as e:
+            raise OpError("invalid_path", f"Dossier invalide : {e.reason}.") from None
+        if source is not None and fsrc != source:
+            raise OpError("invalid_argument", "folder et source désignent deux sources différentes.")
+        return fsrc, paths.join_source(fsrc, flocal)
 
     def create_note(
         self,
         p: Principal,
         title: object,
         content: object,
-        sensitivity: object,
         type: object,
         projects: object,
         domain: object,
         tags: object,
         request_id: str,
+        sensitivity: object = None,
         source: object = None,
         folder: object = None,
     ) -> OpResult:
-        d = policy.create_access(p.scope, sensitivity, self.svc.categories.names())
-        if not d.allowed:
-            raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
+        """Création (E52, E62) : la catégorie est celle du DOSSIER (héritée), sinon « non classée ».
+        ``sensitivity`` n'est acceptée que si elle est celle du dossier, ou pour le classifier."""
         t = _str_arg("title", title, max_len=200, single_line=True).strip()
         if not t:
             raise OpError("invalid_argument", "title est requis.")
@@ -654,44 +796,58 @@ class Operations:
         projs = list(fields_check["projects"])  # type: ignore[call-overload]
         if p.scope.projects_allow is not None and not set(projs) & p.scope.projects_allow:
             raise OpError("invalid_argument", "projects doit contenir un projet autorisé pour ce jeton.")
-        src = _str_arg("source", source, max_len=32, required=False) or paths.PRIMARY_SOURCE
-        dest = _str_arg("folder", folder, max_len=512, required=False, single_line=True).strip().rstrip("/")
-        if dest:
-            try:
-                fsrc, flocal = paths.split_source(dest)
-                flocal = paths.validate_rel(flocal)
-            except paths.InvalidPath as e:
-                raise OpError("invalid_path", f"Dossier invalide : {e.reason}.") from None
-            if source is not None and fsrc != src:
-                raise OpError("invalid_argument", "folder et source désignent deux sources différentes.")
-            src, dest = fsrc, paths.join_source(fsrc, flocal)
+        src_arg = _str_arg("source", source, max_len=32, required=False) or None
+        src = src_arg or paths.PRIMARY_SOURCE
+        dest = ""
+        if folder not in (None, ""):
+            src, dest = self._parse_folder(folder, src_arg)
         target = self.svc.vault.get(src)
         if target is None or src not in p.scope.sources:
             raise OpError("invalid_argument", "Source inconnue ou non autorisée (voir whoami).")
         if not target.writable:
             raise OpError("forbidden", "Source en lecture seule.")
+        to_create: list[str] = []
         if dest:
-            # Écriture libre (E52) : dans un dossier existant dont le jeton voit le nom (list_folders).
-            allowed = {f["path"] for f in self.folder_tree(p) if f["can_create"]}
-            if dest not in allowed:
-                raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
-            try:
-                inbox_disk = paths.safe_resolve(target.root, target.local(dest), expect="dir")
-            except paths.PathError:
-                raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).") from None
+            to_create, _disk = self._target_folder(p, target, dest, self._visible_folders(p))
             inbox_rel = dest
+        else:
+            inbox_rel = target.canon(paths.validate_rel(target.inbox_dir()))
+        # Catégorie héritée du dossier (garde-fou si le classifier ne passe pas).
+        inherited, _o = effective(inbox_rel, self.svc.folders.assigned())
+        inherited = self.svc.categories.canonical(inherited) if inherited else None
+        final = inherited
+        if sensitivity not in (None, ""):
+            if not isinstance(sensitivity, str):
+                raise OpError("invalid_argument", "sensitivity doit être une chaîne.")
+            canon = self.svc.categories.canonical(sensitivity)
+            if canon is None:
+                raise OpError("invalid_argument", "sensitivity inconnue (voir list_categories).")
+            if (inherited is None or canon != inherited) and "classify" not in p.scope.caps:
+                raise OpError(
+                    "forbidden",
+                    "Seul le classifier attribue une catégorie : omets sensitivity, la note prendra celle du "
+                    f"dossier ({inherited or 'aucune : non classée'}).",
+                )
+            final = canon
+        key = final.lower() if final else UNCLASSIFIED
+        d = policy.create_access(p.scope, key)
+        if not d.allowed:
+            raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
+        if dest:
+            inbox_disk = self._make_folders(p, target, dest, to_create)
         else:
             try:
                 inbox_rel, inbox_disk = self.svc.vault.ensure_inbox(src)
             except paths.PathError:
                 raise OpError("internal", "Dossier Inbox indisponible.") from None
         note_id = new_id()
-        now = today()
+        now = fm_now()
         fields: dict[str, Any] = {"id": note_id, "title": t, "type": fields_check["type"]}
         if domain is not None:
             fields["domain"] = domain
+        if final:
+            fields["sensitivity"] = final
         fields |= {
-            "sensitivity": sensitivity,
             "projects": projs,
             "agent_edit": True,
             "status": "active",
@@ -702,6 +858,18 @@ class Operations:
         }
         data = fmod.render_new(fields, c).encode("utf-8")
         base = safe_filename(t)
+        guidance = []
+        if not dest:
+            guidance.append(
+                "Note créée dans l'Inbox : à ranger (classifier, C6). La prochaine fois, choisis le dossier "
+                "avec list_folders."
+            )
+        if final is None:
+            guidance.append("Note non classée : le classifier lui attribuera une catégorie (C1).")
+        if to_create:
+            guidance.append(
+                f"Dossier(s) créé(s) : {', '.join(to_create)} (catégorie héritée ; à confirmer par le classifier, C4)."
+            )
         for n in range(1, 101):
             name = f"{base}.md" if n == 1 else f"{base}-{n}.md"
             try:
@@ -720,9 +888,17 @@ class Operations:
                 sha, warning = self.svc.git_for(rel).commit_agent_write(
                     disk, token_name=p.name, token_id=p.token_id, tool="create_note", request_id=request_id
                 )
-            out: dict[str, Any] = {"path": rel, "id": note_id, "etag": written.etag, "commit": sha}
+            out: dict[str, Any] = {
+                "path": rel,
+                "id": note_id,
+                "etag": written.etag,
+                "commit": sha,
+                "sensitivity": final,
+            }
             if warning:
                 out["warning"] = warning
+            if guidance:
+                out["guidance"] = guidance
             return OpResult(out, touched=[rel], commit=sha)
         raise OpError("conflict", "Trop de notes portent déjà ce titre dans ce dossier.")
 
@@ -738,7 +914,7 @@ class Operations:
         etag = nf.etag
         if writable:
             one_line = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", desc).split())
-            callout = f"> [!warning] Conflit signalé par {p.name} le {today().isoformat()} : {one_line}"
+            callout = f"> [!warning] Conflit signalé par {p.name} le {fm_now()} : {one_line}"
 
             def mutate(cur: NoteFile) -> str:
                 body = cur.parsed.body
@@ -766,3 +942,319 @@ class Operations:
         if warning:
             out["warning"] = warning
         return OpResult(out, touched=[nf.rel], commit=commit)
+
+    # -- arborescence : déplacement, suppression (E64) --------------------------------------
+    def _resolver(self) -> Resolver:
+        return Resolver(r[0] for r in self.svc.db.fetchall("SELECT path FROM notes"))
+
+    def _incoming(self, p: Principal, rel: str, resolver: Resolver | None = None) -> list[dict[str, Any]]:
+        """Liens entrants VISIBLES de ``rel`` (les notes invisibles du jeton ne sont jamais citées)."""
+        resolver = resolver or self._resolver()
+        stem = target_key(rel.rsplit("/", 1)[-1].split(":", 1)[-1])
+        hits: dict[str, list[tuple[str, str]]] = {}
+        for src, target, kind in self.svc.db.fetchall(
+            "SELECT src, target, kind FROM links WHERE target_key = ? AND src <> ?", (stem, rel)
+        ):
+            found = resolver.resolve(src, target, kind)
+            if found and rel in found:
+                hits.setdefault(src, []).append((target, kind))
+        if not hits:
+            return []
+        where, params = self._scope_sql(p)
+        marks = ",".join("?" for _ in hits)
+        rows = self.svc.db.fetchall(
+            f"SELECT n.path, n.title FROM notes n WHERE n.path IN ({marks}) AND {where} ORDER BY n.path",  # noqa: S608
+            [*hits, *params],
+        )
+        return [
+            {
+                "path": r[0],
+                "title": r[1],
+                "links": [t for t, _k in hits[r[0]]],
+                "by_path": any(by_path(t, k) for t, k in hits[r[0]]),
+            }
+            for r in rows
+        ]
+
+    def _check_move(self, p: Principal, nf: NoteFile, right: str, expected_etag: object) -> None:
+        d = policy.write_access(p.scope, nf.facts(), right)
+        if not d.allowed:
+            if d.code is policy.Code.NOT_FOUND:
+                raise not_found()
+            raise OpError("forbidden", d.reason[:1].upper() + d.reason[1:] + ".")
+        if not self.svc.vault.is_writable(nf.rel):
+            raise OpError("forbidden", "Source en lecture seule.")
+        if nf.etag != expected_etag:
+            raise OpError("conflict", "La note a changé depuis la lecture : relire puis recommencer.")
+
+    def move_note(self, p: Principal, path: object, folder: object, expected_etag: object, request_id: str) -> OpResult:
+        """Déplace une note dans la même source (droit Déplacement) : nom et catégorie gardés, liens NON
+        réécrits (classifier, C5). Dossier cible : visible, ou nouveau sous-dossier (Arborescence)."""
+        self._check_etag(expected_etag)
+        rel, disk = self._resolve(path)
+        source, _local = paths.split_source(rel)
+        _fsrc, dest = self._parse_folder(folder, source)
+        target = self.svc.vault.get(source)
+        assert target is not None
+        if dest == folder_of(rel):
+            raise OpError("invalid_argument", "La note est déjà dans ce dossier.")
+        nf0 = self._read(rel, disk)
+        self._check_move(p, nf0, "move", expected_etag)
+        to_create, _ = self._target_folder(p, target, dest, self._visible_folders(p))
+        before = self._incoming(p, rel)
+        dest_disk = self._make_folders(p, target, dest, to_create)
+        name = disk.name
+        stem, ext = name[:-3], name[-3:]
+        with self.svc.vault.lock(rel):
+            nf = self._read(rel, disk)
+            self._check_move(p, nf, "move", expected_etag)
+            for n in range(1, 101):
+                fname = name if n == 1 else f"{stem}-{n}{ext}"
+                try:
+                    new_rel = target.canon(paths.check_note_path(f"{target.local(dest)}/{fname}", p.scope.exclude))
+                except paths.PathError:
+                    raise OpError("invalid_path", "Chemin cible invalide.") from None
+                if not policy.path_in_scope(p.scope, new_rel).allowed:
+                    raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
+                try:
+                    new_disk = target.move_exclusive(disk, dest_disk, fname)
+                except FileExistsError:
+                    continue
+                break
+            else:
+                raise OpError("conflict", "Trop de notes portent déjà ce nom dans le dossier cible.")
+            self.svc.indexer.remove(rel)
+            written = self.svc.vault.read_disk(new_rel, new_disk)
+            self.svc.indexer.index_note(written)
+            sha, warning = self.svc.git_for(new_rel).commit_agent_write(
+                new_disk,
+                token_name=p.name,
+                token_id=p.token_id,
+                tool="move_note",
+                request_id=request_id,
+                removed=(disk,),
+            )
+        key = policy.note_key(p.scope, nf.facts().sensitivity)
+        self._log_change("moved", new_rel, p, old_path=rel, category=key)
+        broken = [b for b in before if b["by_path"]]
+        guidance = []
+        if broken:
+            guidance.append(
+                f"{len(broken)} note(s) visible(s) citent l'ancien chemin : liens cassés à réparer par le "
+                "classifier (C5). Les liens [[Nom]] restent valides."
+            )
+        if fname != name:
+            guidance.append(f"Nom déjà pris dans le dossier cible : la note s'appelle maintenant {fname}.")
+        folder_cat, _o = effective(dest, self.svc.folders.assigned())
+        if self._key_of_category(folder_cat) != key:
+            guidance.append("Catégorie de la note différente de celle du dossier : à revoir par le classifier (C3).")
+        out: dict[str, Any] = {
+            "path": new_rel,
+            "old_path": rel,
+            "etag": written.etag,
+            "commit": sha,
+            "links_to_repair": [b["path"] for b in broken],
+        }
+        if warning:
+            out["warning"] = warning
+        if guidance:
+            out["guidance"] = guidance
+        return OpResult(out, touched=[rel, new_rel], commit=sha)
+
+    def delete_note(self, p: Principal, path: object, expected_etag: object, request_id: str) -> OpResult:
+        """Suppression (droit Suppression) : la note va dans la corbeille ``.trash`` de sa source
+        (récupérable, comme dans Obsidian) ; les liens vers elle ne sont pas retirés (C5)."""
+        self._check_etag(expected_etag)
+        rel, disk = self._resolve(path)
+        target = self.svc.vault.of(rel)
+        before = self._incoming(p, rel)
+        with self.svc.vault.lock(rel):
+            nf = self._read(rel, disk)
+            self._check_move(p, nf, "delete", expected_etag)
+            try:
+                trash = target.trash_dir()
+            except (OSError, paths.PathError):
+                raise OpError("internal", "Corbeille .trash indisponible.") from None
+            name = disk.name
+            stem, ext = name[:-3], name[-3:]
+            for n in range(1, 1001):
+                fname = name if n == 1 else f"{stem} {n}{ext}"
+                try:
+                    target.move_exclusive(disk, trash, fname)
+                except FileExistsError:
+                    continue
+                break
+            else:
+                raise OpError("conflict", "Corbeille saturée pour ce nom.")
+            self.svc.indexer.remove(rel)
+            sha, warning = self.svc.git_for(rel).commit_agent_write(
+                disk, token_name=p.name, token_id=p.token_id, tool="delete_note", request_id=request_id
+            )
+        self._log_change("deleted", rel, p, category=policy.note_key(p.scope, nf.facts().sensitivity))
+        out: dict[str, Any] = {"path": rel, "trash": f".trash/{fname}", "commit": sha}
+        if before:
+            out["links_to_repair"] = [b["path"] for b in before]
+            out["guidance"] = [
+                f"{len(before)} note(s) visible(s) pointent vers la note supprimée : liens à retirer ou "
+                "rediriger par le classifier (C5)."
+            ]
+        if warning:
+            out["warning"] = warning
+        return OpResult(out, touched=[rel], commit=sha)
+
+    # -- classement (capacité Classement, E62) --------------------------------------------
+    def set_category(
+        self, p: Principal, path: object, category: object, expected_etag: object, request_id: str
+    ) -> OpResult:
+        cat = _str_arg("category", category, max_len=64, single_line=True)
+        canon = self.svc.categories.canonical(cat)
+        if canon is None:
+            raise OpError("invalid_argument", "Catégorie inconnue (voir list_categories).")
+        if not p.scope.has(canon.lower(), "write"):
+            raise OpError("forbidden", "Le jeton n'a pas l'écriture sur la catégorie cible.")
+
+        def mutate(nf: NoteFile) -> str:
+            assert nf.text is not None
+            try:
+                return fmod.update_text(nf.text, {"sensitivity": canon})
+            except ValueError:
+                raise OpError("invalid_argument", "Front matter non modifiable.") from None
+
+        res = self._write(
+            p, path, expected_etag, "set_category", request_id, mutate, may_change=frozenset({"sensitivity"})
+        )
+        self._log_change("category_set", res.data["path"], p, category=canon.lower())
+        res.data["sensitivity"] = canon
+        return res
+
+    def set_folder_category(self, p: Principal, folder: object, category: object = None) -> OpResult:
+        _src, dest = self._parse_folder(folder)
+        if not dest or dest.endswith(":"):
+            raise OpError("invalid_argument", "Dossier requis.")
+        if dest not in self._visible_folders(p):
+            raise OpError("not_found", "Dossier introuvable ou non autorisé (voir list_folders).")
+        canon: str | None = None
+        if category not in (None, ""):
+            cat = _str_arg("category", category, max_len=64, single_line=True)
+            canon = self.svc.categories.canonical(cat)
+            if canon is None:
+                raise OpError("invalid_argument", "Catégorie inconnue (voir list_categories).")
+        self.svc.folders.set_many({dest: canon})
+        self._log_change("category_set", dest, p, category=canon.lower() if canon else None)
+        return OpResult(
+            {
+                "folder": dest,
+                "category": canon,
+                "guidance": ["Catégorie héritée par les sous-dossiers ; les notes ne sont pas reclassées (C3)."],
+            }
+        )
+
+    # -- changements et liens (E64, E65) --------------------------------------------------
+    def list_changes(self, p: Principal, hours: object = 24, limit: object = 200) -> OpResult:
+        h = _clamp(hours, 24, 1, 24 * 31, "hours")
+        lim = _clamp(limit, 200, 1, 1000, "limit")
+        since_dt = utcnow() - dt.timedelta(hours=h)
+        since = iso(since_dt)
+        since_ns = int(since_dt.timestamp() * 1_000_000_000)
+        where, params = self._scope_sql(p)
+        rows = self.svc.db.fetchall(
+            "SELECT n.path, n.title, n.sensitivity, n.created_ts, n.updated_ts, n.updated_by FROM notes n "  # noqa: S608
+            f"WHERE {where} AND (n.updated_ts >= ? OR n.created_ts >= ? OR (n.updated_ts IS NULL AND n.mtime >= ?)) "
+            "ORDER BY COALESCE(n.updated_ts, n.created_ts) DESC LIMIT ?",
+            [*params, since, since, since_ns, lim + 1],
+        )
+        notes = [
+            {
+                "path": r[0],
+                "title": r[1],
+                "sensitivity": r[2],
+                "change": "created" if r[3] and r[3] >= since else "modified",
+                "created_at": r[3],
+                "updated_at": r[4],
+                "updated_by": r[5],
+            }
+            for r in rows[:lim]
+        ]
+        visible = self._visible_folders(p)
+        events = []
+        for kind, ts, path, old_path, cat, who in self.svc.db.fetchall(
+            "SELECT kind, ts, path, old_path, category, token_name FROM change_log WHERE ts >= ? ORDER BY ts DESC",
+            (since,),
+        ):
+            if kind in ("deleted", "moved"):
+                # catégorie notée au moment du changement + règles de chemin (la note peut avoir disparu)
+                ok = bool(cat) and p.scope.has(cat, "read") and policy.path_in_scope(p.scope, path).allowed
+            elif kind == "folder_created" or (kind == "category_set" and not path.endswith(".md")):
+                ok = path in visible
+            else:
+                ok = bool(
+                    self.svc.db.scalar(f"SELECT 1 FROM notes n WHERE n.path = ? AND {where}", [path, *params])  # noqa: S608
+                )
+            if ok:
+                ev: dict[str, Any] = {"kind": kind, "at": ts, "path": path, "by": who}
+                if old_path and kind == "moved" and policy.path_in_scope(p.scope, old_path).allowed:
+                    ev["old_path"] = old_path
+                events.append(ev)
+            if len(events) >= lim:
+                break
+        folders: dict[str, int] = {}
+        for n in notes:
+            f = folder_of(n["path"])
+            folders[f] = folders.get(f, 0) + 1
+        return OpResult(
+            {
+                "since": since,
+                "hours": h,
+                "notes": notes,
+                "truncated": len(rows) > lim,
+                "events": events,
+                "folders": [{"path": f, "notes_changed": c} for f, c in sorted(folders.items()) if f in visible],
+                "rule": "Notes créées ou modifiées (dates created / updated du front matter), et déplacements, "
+                "suppressions, dossiers créés, catégories posées par Kura. Filtré par les droits du jeton.",
+            }
+        )
+
+    def backlinks(self, p: Principal, path: object) -> OpResult:
+        nf = self._visible(p, path)
+        items = self._incoming(p, nf.rel)
+        return OpResult(
+            {
+                "path": nf.rel,
+                "backlinks": items,
+                "count": len(items),
+                "rule": "Notes visibles qui pointent vers celle-ci. by_path = le lien cite un chemin (cassé par un "
+                "déplacement) ; un lien [[Nom]] survit à un déplacement qui garde le nom.",
+            }
+        )
+
+    def broken_links(self, p: Principal, folder: object = None, limit: object = 200) -> OpResult:
+        lim = _clamp(limit, 200, 1, 1000, "limit")
+        where, params = self._scope_sql(p)
+        cond, cparams = [where], list(params)
+        if folder not in (None, ""):
+            _s, dest = self._parse_folder(folder)
+            prefix = _folder_prefix(dest)
+            cond.append("substr(n.path, 1, ?) = ?")
+            cparams += [len(prefix), prefix]
+        rows = self.svc.db.fetchall(
+            f"SELECT l.src, l.target, l.kind FROM links l JOIN notes n ON n.path = l.src WHERE {' AND '.join(cond)} "  # noqa: S608
+            "ORDER BY l.src",
+            cparams,
+        )
+        resolver = self._resolver()
+        broken: list[dict[str, Any]] = []
+        total = 0
+        for src, target, kind in rows:
+            if resolver.resolve(src, target, kind) == []:
+                total += 1
+                if len(broken) < lim:
+                    broken.append({"src": src, "link": target, "kind": kind})
+        return OpResult(
+            {
+                "broken": broken,
+                "count": total,
+                "truncated": total > lim,
+                "rule": "Liens des notes visibles qui ne mènent à aucune note. Pièces jointes non vérifiées. "
+                "Réparation : classifier (C5).",
+            }
+        )

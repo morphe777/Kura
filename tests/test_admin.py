@@ -207,6 +207,10 @@ async def test_session_idle_and_absolute_timeout(env):
 
 async def test_token_shown_once_and_only_hash_stored(env):
     async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        rid = svc.roles.create(
+            "Lecteur", "", set(), {("technical", "read"), ("personal", "read"), ("technical", "create")}
+        )
         c = await logged_in(app)
         csrf = await page_csrf(c, "/admin/tokens/new")
         r = await c.post(
@@ -216,9 +220,7 @@ async def test_token_shown_once_and_only_hash_stored(env):
                 "name": "ava@claude",
                 "agent": "ava",
                 "llm": "claude",
-                "sensitivities": ["technical", "personal"],
-                "can_read": "on",
-                "can_create": "on",
+                "roles": [str(rid)],
                 "path_allow": "",
                 "allow_folders": ["1. Projects", "2. Perso"],
                 "path_deny": "2. Perso/Santé/**",
@@ -230,7 +232,8 @@ async def test_token_shown_once_and_only_hash_stored(env):
         lst = await c.get("/admin/tokens")
         assert plain not in lst.text and plain[5:13] in lst.text
         row = app.state.services.tokens.by_name("ava@claude")
-        assert row["path_allow"] == '["1. Projects/**", "2. Perso/**"]' and row["can_write"] == 0
+        assert row["path_allow"] == '["1. Projects/**", "2. Perso/**"]'
+        assert svc.roles.of_token(row["id"]) == [rid]
         await c.aclose()
         raw = b"".join(p.read_bytes() for p in env.data.glob("kura.db*"))
         assert plain.encode() not in raw
@@ -238,7 +241,8 @@ async def test_token_shown_once_and_only_hash_stored(env):
         # le jeton fonctionne
         async with mcp_client(app, plain) as m:
             err, d = await call(m, "whoami")
-            assert d["sensitivities"] == ["personal", "technical"]
+            assert d["roles"] == ["Lecteur"]
+            assert d["rights"] == {"Technical": ["read", "create"], "Personal": ["read"]}
 
 
 async def test_token_defaults_are_safe(env):
@@ -252,13 +256,13 @@ async def test_token_defaults_are_safe(env):
                 "csrf_token": csrf,
                 "name": "min@x",
                 "agent": "min",
-                "can_read": "on",
-                "sensitivities": ["technical"],
             },
         )
+        # E61 : sans rôle coché, aucun droit (deny by default).
         row = app.state.services.tokens.by_name("min@x")
-        assert (row["can_read"], row["can_write"], row["can_create"]) == (1, 0, 0)
-        assert row["sensitivities"] == '["technical"]'
+        assert app.state.services.roles.of_token(row["id"]) == []
+        grants, caps = app.state.services.roles.access(row["id"])
+        assert grants == frozenset() and caps == frozenset()
         r = await c.post("/admin/tokens/new", data={"csrf_token": csrf, "name": "bad name", "agent": "x"})
         assert r.status_code == 400 and "nom invalide" in r.text
         await c.aclose()
@@ -302,6 +306,8 @@ async def test_token_actions_revoke_suspend_rotate(env):
 async def test_token_edit(env):
     async with running_app(make_settings(env)) as app:
         tid, tok = make_token(app)
+        svc = app.state.services
+        rid = svc.roles.create("Santé", "", set(), {("health", "read")})
         c = await logged_in(app)
         r = await c.get(f"/admin/tokens/{tid}/edit")
         csrf = csrf_of(r.text)
@@ -311,14 +317,13 @@ async def test_token_edit(env):
                 "csrf_token": csrf,
                 "name": "agent@test",
                 "agent": "agent",
-                "sensitivities": ["health"],
-                "can_read": "on",
+                "roles": [str(rid)],
                 "rate_per_min": "5",
             },
         )
         assert r.status_code == 303
-        row = app.state.services.tokens.get(tid)
-        assert row["sensitivities"] == '["health"]' and row["rate_per_min"] == 5
+        row = svc.tokens.get(tid)
+        assert svc.roles.of_token(tid) == [rid] and row["rate_per_min"] == 5
         async with mcp_client(app, tok) as m:
             err, d = await call(m, "search_notes", query="zorglubine")
             assert d["count"] == 1
@@ -371,7 +376,7 @@ async def test_preview_equals_server_policy(env):
         assert seen == expected
         # tester un chemin
         r = await c.get(f"/admin/tokens/{tid}/preview", params={"test_path": env.files["health"]})
-        assert "sensitivity=health non autorisée" in r.text
+        assert "pas de lecture sur la catégorie health" in r.text
         r = await c.get(f"/admin/tokens/{tid}/preview", params={"test_path": env.files["frozen"]})
         assert "chemin dans path_deny" in r.text
         tid2, _ = make_token(app, name="w@test", sensitivities=["technical"], can_write=True)

@@ -225,13 +225,12 @@ def test_scan_counts_and_unclassified(env, indexed):
     unclassified = {
         r[0]
         for r in db.fetchall(
-            "SELECT path FROM notes WHERE parse_error IS NOT NULL OR sensitivity IS NULL OR sensitivity NOT IN "
+            "SELECT path FROM notes WHERE parse_error IS NOT NULL OR sensitivity IS NULL OR lower(sensitivity) NOT IN "
             "('technical','security-sensitive','personal','finance','health')"
         )
     }
-    assert unclassified == {
-        env.files[k] for k in ("nofm", "badyaml", "unclosed", "fmlist", "unknown_sens", "no_sens", "case_sens")
-    }
+    # E60 : la casse ne compte plus (« Technical » = Technical) ; case_sens est donc classée.
+    assert unclassified == {env.files[k] for k in ("nofm", "badyaml", "unclosed", "fmlist", "unknown_sens", "no_sens")}
     assert counts["unclassified"] == len(unclassified)
     err = db.scalar("SELECT parse_error FROM notes WHERE path = ?", (env.files["badyaml"],))
     assert "YAML invalide" in err

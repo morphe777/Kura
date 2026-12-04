@@ -149,22 +149,38 @@ class GitWriter:
 
     # -- commits ------------------------------------------------------------------------
     def commit_path(
-        self, disk_path: Path, *, token_name: str, token_id: str | None, tool: str, request_id: str
+        self,
+        disk_path: Path,
+        *,
+        token_name: str,
+        token_id: str | None,
+        tool: str,
+        request_id: str,
+        removed: tuple[Path, ...] = (),
     ) -> str | None:
-        """Commit du seul fichier ``disk_path``. Renvoie le SHA, ou None si rien à commiter.
-        Lève :class:`GitError` en cas d'échec."""
+        """Commit du seul fichier ``disk_path`` (et des fichiers ``removed`` disparus : déplacement,
+        suppression). Renvoie le SHA, ou None si rien à commiter. Lève :class:`GitError` en cas d'échec."""
         if not self.enabled:
             return None
-        rel = self.disk_rel(disk_path)
-        if rel.startswith(".."):
+        rels = [self.disk_rel(d) for d in (disk_path, *removed)]
+        if any(r.startswith("..") for r in rels):
             raise GitError("chemin hors work-tree")
         message = (
-            f"kura({tool}): {rel}\n\nKB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
+            f"kura({tool}): {rels[0]}\n\nKB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
         )
         with self.locked():
-            self._run("add", "--", rel)
+            # Un chemin absent du disque ET jamais suivi n'a rien à commiter (pathspec refusé par git).
+            keep = [
+                r
+                for r in rels
+                if os.path.lexists(Path(os.path.realpath(self.work_tree)) / r)
+                or self._run("ls-files", "--", r).stdout.strip()
+            ]
+            if not keep:
+                return None
+            self._run("add", "-A", "--", *keep)
             if self._has_head():
-                diff = self._run("diff", "--cached", "--quiet", "HEAD", "--", rel, check=False)
+                diff = self._run("diff", "--cached", "--quiet", "HEAD", "--", *keep, check=False)
                 if diff.returncode == 0:
                     return None
             self._run(
@@ -174,19 +190,26 @@ class GitWriter:
                 "-F",
                 "-",
                 "--",
-                rel,
+                *keep,
                 author=token_ident(token_name),
                 input_text=message,
             )
             return self._run("rev-parse", "HEAD").stdout.strip()
 
     def commit_agent_write(
-        self, disk_path: Path, *, token_name: str, token_id: str | None, tool: str, request_id: str
+        self,
+        disk_path: Path,
+        *,
+        token_name: str,
+        token_id: str | None,
+        tool: str,
+        request_id: str,
+        removed: tuple[Path, ...] = (),
     ) -> tuple[str | None, str | None]:
         """(sha, warning). Un échec git n'annule jamais l'écriture : warning + alerte + file d'attente."""
         try:
             sha = self.commit_path(
-                disk_path, token_name=token_name, token_id=token_id, tool=tool, request_id=request_id
+                disk_path, token_name=token_name, token_id=token_id, tool=tool, request_id=request_id, removed=removed
             )
             self.last_error = None
             return sha, None

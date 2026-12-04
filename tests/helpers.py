@@ -61,8 +61,66 @@ async def mcp_client(app, token: str, mode: str = "auto", ip: str = "127.0.0.1")
             yield c
 
 
+def legacy_grants(
+    sensitivities=("technical",), can_read=True, can_write=False, can_create=False, unclassified_create=True
+) -> set[tuple[str, str]]:
+    """Droits 0.4 (catégories cochées + lecture/écriture/création) → droits d'un rôle 0.5, comme la
+    migration 0004 : la création garde l'Inbox (création « non classée »)."""
+    g: set[tuple[str, str]] = set()
+    for s in sensitivities:
+        k = s.lower()
+        if can_read:
+            g.add((k, "read"))
+            if can_write:
+                g.add((k, "write"))
+        if can_create:
+            g.add((k, "create"))
+    if can_create and unclassified_create:
+        g.add(("_unclassified", "create"))
+    return g
+
+
+def legacy_scope(
+    sensitivities=frozenset({"technical"}),
+    *args,
+    can_read=True,
+    can_write=False,
+    can_create=False,
+    caps=frozenset(),
+    **kw,
+):
+    """Scope 0.5 construit avec la forme 0.4 (tests de la politique)."""
+    from kura.policy import SENSITIVITIES, Scope
+
+    names = ("path_allow", "path_deny", "projects_allow", "can_read", "can_write", "can_create", "exclude")
+    pos = dict(zip(names, args, strict=False))
+    can_read = pos.pop("can_read", can_read)
+    can_write = pos.pop("can_write", can_write)
+    can_create = pos.pop("can_create", can_create)
+    kw = pos | kw
+    grants = legacy_grants(sensitivities, can_read, can_write, can_create, unclassified_create=False)
+    kw.setdefault("catalog", frozenset(SENSITIVITIES))
+    return Scope(grants=frozenset(grants), caps=frozenset(caps), **kw)
+
+
 def make_token(app, name: str = "agent@test", **kw) -> tuple[str, str]:
+    """Jeton de test. Forme 0.4 acceptée (``sensitivities``, ``can_read``, ``can_write``, ``can_create``) :
+    un rôle dédié est créé avec ces droits. Forme 0.5 : ``grants`` (ensemble (catégorie, droit)), ``caps``,
+    ou ``roles`` (identifiants)."""
     svc = app.state.services
+    legacy = {k: kw.pop(k) for k in ("sensitivities", "can_read", "can_write", "can_create") if k in kw}
+    grants = kw.pop("grants", None)
+    caps = set(kw.pop("caps", ()))
+    if "roles" not in kw:
+        if grants is None:
+            grants = legacy_grants(
+                legacy.get("sensitivities", ("technical",)),
+                legacy.get("can_read", True),
+                legacy.get("can_write", False),
+                legacy.get("can_create", False),
+            )
+        rid = svc.roles.create(f"r-{name}", "", caps, set(grants))
+        kw["roles"] = [rid]
     spec = TokenSpec(name=name, agent=kw.pop("agent", name.split("@")[0]), llm=kw.pop("llm", "test-llm"), **kw)
     return svc.tokens.create(spec)
 

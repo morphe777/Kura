@@ -20,7 +20,8 @@ from kura import paths
 from kura.alerts import Alerts
 from kura.db import Database
 from kura.frontmatter import jsonable
-from kura.util import dumps, iso
+from kura.links import target_key
+from kura.util import dumps, iso, parse_fm_date
 from kura.vault import FileTooLarge, NoteFile, Sources, Vault
 
 log = logging.getLogger("kura.indexer")
@@ -73,6 +74,9 @@ class Indexer:
         title = note_title(nf.rel, data, body)
         chunks = md.make_chunks(nf.rel, body, title) if nf.text is not None else []
         d = data or {}
+        created = parse_fm_date(d.get("created"))
+        updated = parse_fm_date(d.get("updated"))
+        links = md.extract_links(body) if nf.text is not None else []
         row = {
             "path": nf.rel,
             "id": _str_or_none(d.get("id")),
@@ -90,20 +94,31 @@ class Indexer:
             "frontmatter_json": dumps(jsonable(data)) if data is not None else None,
             "parse_error": None if data is not None else (nf.parsed.error or "front matter invalide"),
             "indexed_at": iso(),
+            "created_ts": iso(created) if created else None,
+            "updated_ts": iso(updated) if updated else None,
+            "updated_by": _str_or_none(d.get("updated_by")),
         }
         with self.db.tx() as conn:
             conn.execute(
                 "INSERT INTO notes (path, id, title, sensitivity, type, domain, projects, agent_edit, status, "
-                "updated, size, mtime, content_hash, frontmatter_json, parse_error, indexed_at) VALUES "
+                "updated, size, mtime, content_hash, frontmatter_json, parse_error, indexed_at, created_ts, "
+                "updated_ts, updated_by) VALUES "
                 "(:path, :id, :title, :sensitivity, :type, :domain, :projects, :agent_edit, :status, :updated, "
-                ":size, :mtime, :content_hash, :frontmatter_json, :parse_error, :indexed_at) "
+                ":size, :mtime, :content_hash, :frontmatter_json, :parse_error, :indexed_at, :created_ts, "
+                ":updated_ts, :updated_by) "
                 "ON CONFLICT(path) DO UPDATE SET id=excluded.id, title=excluded.title, "
                 "sensitivity=excluded.sensitivity, type=excluded.type, domain=excluded.domain, "
                 "projects=excluded.projects, agent_edit=excluded.agent_edit, status=excluded.status, "
                 "updated=excluded.updated, size=excluded.size, mtime=excluded.mtime, "
                 "content_hash=excluded.content_hash, frontmatter_json=excluded.frontmatter_json, "
-                "parse_error=excluded.parse_error, indexed_at=excluded.indexed_at",
+                "parse_error=excluded.parse_error, indexed_at=excluded.indexed_at, "
+                "created_ts=excluded.created_ts, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by",
                 row,
+            )
+            conn.execute("DELETE FROM links WHERE src = ?", (nf.rel,))
+            conn.executemany(
+                "INSERT INTO links (src, target, target_key, kind) VALUES (?,?,?,?)",
+                [(nf.rel, t[:500], target_key(t)[:200], k) for t, k in links[:2000]],
             )
             existing = {
                 r[0]: (r[1], r[2], r[3])
@@ -139,6 +154,7 @@ class Indexer:
     def remove(self, rel: str) -> None:
         with self.db.tx() as conn:
             conn.execute("DELETE FROM chunks WHERE path = ?", (rel,))
+            conn.execute("DELETE FROM links WHERE src = ?", (rel,))
             conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
 
     def _store_error(self, rel: str, size: int, mtime: int, error: str) -> None:
@@ -152,6 +168,7 @@ class Indexer:
         }
         with self.db.tx() as conn:
             conn.execute("DELETE FROM chunks WHERE path = ?", (rel,))
+            conn.execute("DELETE FROM links WHERE src = ?", (rel,))
             conn.execute(
                 "INSERT INTO notes (path, title, size, mtime, parse_error, indexed_at) "
                 "VALUES (:path, :title, :size, :mtime, :err, :at) ON CONFLICT(path) DO UPDATE SET "
@@ -244,6 +261,7 @@ class Indexer:
     def rebuild(self) -> ScanStats:
         with self.db.tx() as conn:
             conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM links")
             conn.execute("DELETE FROM notes")
             conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
         return self.scan(force=True)
@@ -308,8 +326,10 @@ class Indexer:
         return {"notes": int(total), "unclassified": int(unclassified), "chunks": int(chunks)}
 
 
-# Note « non classée » : front matter illisible, sans catégorie, ou catégorie hors catalogue (E50).
-UNCLASSIFIED_SQL = "parse_error IS NOT NULL OR sensitivity IS NULL OR sensitivity NOT IN (SELECT name FROM categories)"
+# Note « non classée » : front matter illisible, sans catégorie, ou catégorie hors catalogue (E50, E60).
+UNCLASSIFIED_SQL = (
+    "parse_error IS NOT NULL OR sensitivity IS NULL OR lower(sensitivity) NOT IN (SELECT lower(name) FROM categories)"
+)
 
 
 def note_row_facts_sql() -> str:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -167,13 +166,19 @@ def cmd_token(args: argparse.Namespace) -> int:
     action = args.token_cmd
     if action == "list":
         rows = store.list()
-        print(f"{'NOM':<28} {'STATUT':<10} {'PRÉFIXE':<10} {'DROITS':<6} {'SENSIBILITÉS':<32} DERNIER USAGE")
+        print(f"{'NOM':<28} {'STATUT':<10} {'PRÉFIXE':<10} {'RÔLES':<40} DERNIER USAGE")
         for t in rows:
-            flags = (("R", "can_read"), ("W", "can_write"), ("C", "can_create"))
-            rights = "".join(c if t[k] else "-" for c, k in flags)
+            roles = ", ".join(
+                r[0]
+                for r in db.fetchall(
+                    "SELECT r.name FROM token_roles tr JOIN roles r ON r.id = tr.role_id WHERE tr.token_id=? "
+                    "ORDER BY r.name",
+                    (t["id"],),
+                )
+            )
             print(
-                f"{t['name']:<28} {t['status']:<10} {t['token_prefix']:<10} {rights:<6} "
-                f"{','.join(json.loads(t['sensitivities'])):<32} {t['last_used_at'] or '—'}"
+                f"{t['name']:<28} {t['status']:<10} {t['token_prefix']:<10} {roles or '(aucun)':<40} "
+                f"{t['last_used_at'] or '—'}"
             )
         return 0
     row = store.by_name(args.name)

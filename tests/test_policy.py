@@ -11,6 +11,8 @@ from kura import policy as P
 from kura.config import BUILTIN_EXCLUDES
 from kura.policy import Code, NoteFacts, Scope
 
+from .helpers import legacy_scope
+
 EX = BUILTIN_EXCLUDES
 
 SENS_SETS = [
@@ -29,15 +31,15 @@ RIGHTS = list(itertools.product([True, False], repeat=3))
 AGENT_EDIT = [True, False, None, "false", "true", 0, 1]
 
 
-def expected_visible(scope: Scope, note: NoteFacts) -> bool:
-    """Oracle indépendant, écrit à partir du texte de la spec."""
-    if not scope.can_read:
+def expected_visible(sens_set, can_read: bool, scope: Scope, note: NoteFacts) -> bool:
+    """Oracle indépendant, écrit à partir du texte de la spec (catégories comparées sans la casse, E60)."""
+    if not can_read:
         return False
     if not note.frontmatter_ok:
         return False
-    if not (isinstance(note.sensitivity, str) and note.sensitivity in P.SENSITIVITIES):
+    if not (isinstance(note.sensitivity, str) and note.sensitivity.lower() in P.SENSITIVITIES):
         return False
-    if note.sensitivity not in scope.sensitivities:
+    if note.sensitivity.lower() not in sens_set:
         return False
     path = note.path
     if scope.path_allow:
@@ -67,11 +69,11 @@ def test_matrix_visibility_and_write():
         SENS_SETS, NOTE_SENS, PATHS, ALLOWS, DENIES, PROJECTS_ALLOW, NOTE_PROJECTS, RIGHTS
     ):
         can_read, can_write, can_create = rights
-        scope = Scope(sens_set, allow, deny, pa, can_read, can_write, can_create, EX)
+        scope = legacy_scope(sens_set, allow, deny, pa, can_read, can_write, can_create, EX)
         for ae in (True, False):
             note = NoteFacts(path, True, ns, np, ae)
             vis = P.visibility(scope, note)
-            assert vis.allowed is expected_visible(scope, note), (scope, note, vis)
+            assert vis.allowed is expected_visible(sens_set, can_read, scope, note), (scope, note, vis)
             if not vis.allowed:
                 assert vis.code is Code.NOT_FOUND
             w = P.write_access(scope, note)
@@ -86,7 +88,7 @@ def test_matrix_visibility_and_write():
 
 @pytest.mark.parametrize("ae", AGENT_EDIT)
 def test_agent_edit_values(ae):
-    scope = Scope(frozenset(P.SENSITIVITIES), can_write=True, exclude=EX)
+    scope = legacy_scope(frozenset(P.SENSITIVITIES), can_write=True, exclude=EX)
     note = NoteFacts("a.md", True, "technical", None, ae)
     assert P.visibility(scope, note).allowed
     w = P.write_access(scope, note)
@@ -98,7 +100,7 @@ def test_agent_edit_values(ae):
 @pytest.mark.parametrize("fm_ok", [False])
 @pytest.mark.parametrize("sens", P.SENSITIVITIES)
 def test_invalid_frontmatter_invisible_everywhere(fm_ok, sens):
-    scope = Scope(frozenset(P.SENSITIVITIES), can_write=True, can_create=True, exclude=EX)
+    scope = legacy_scope(frozenset(P.SENSITIVITIES), can_write=True, can_create=True, exclude=EX)
     note = NoteFacts("a.md", fm_ok, sens, None, True, parse_error="YAML invalide")
     d = P.visibility(scope, note)
     assert not d.allowed and d.code is Code.NOT_FOUND and "invalide" in d.reason
@@ -106,12 +108,12 @@ def test_invalid_frontmatter_invisible_everywhere(fm_ok, sens):
 
 @pytest.mark.parametrize("path", [".obsidian/x.md", "Templates/a.md", "a/.b.md", "a.png", "x.md.icloud"])
 def test_excluded_paths_invisible(path):
-    scope = Scope(frozenset(P.SENSITIVITIES), exclude=EX)
+    scope = legacy_scope(frozenset(P.SENSITIVITIES), exclude=EX)
     assert not P.visibility(scope, NoteFacts(path, True, "technical")).allowed
 
 
 def test_path_deny_case_insensitive_allow_case_sensitive():
-    scope = Scope(frozenset(P.SENSITIVITIES), path_allow=("Work/**",), path_deny=("Work/Secret/**",), exclude=EX)
+    scope = legacy_scope(frozenset(P.SENSITIVITIES), path_allow=("Work/**",), path_deny=("Work/Secret/**",), exclude=EX)
     assert P.visibility(scope, NoteFacts("Work/a.md", True, "technical")).allowed
     assert not P.visibility(scope, NoteFacts("work/a.md", True, "technical")).allowed
     assert not P.visibility(scope, NoteFacts("Work/secret/a.md", True, "technical")).allowed
@@ -136,40 +138,39 @@ def test_frontmatter_update_rules():
 
 
 def test_create_access():
-    s = Scope(frozenset({"technical"}), can_create=True, exclude=EX)
+    """E61 : la création se juge sur la catégorie que la note AURA (celle de son dossier, ou non classée)."""
+    s = legacy_scope(frozenset({"technical"}), can_create=True, exclude=EX)
     assert P.create_access(s, "technical").allowed
     assert P.create_access(s, "health").code is Code.FORBIDDEN
-    assert P.create_access(s, "public").code is Code.INVALID_ARGUMENT
-    assert P.create_access(s, None).code is Code.INVALID_ARGUMENT
-    assert P.create_access(Scope(frozenset({"technical"}), exclude=EX), "technical").code is Code.FORBIDDEN
+    assert P.create_access(s, P.UNCLASSIFIED).code is Code.FORBIDDEN
+    assert P.create_access(legacy_scope(frozenset({"technical"}), exclude=EX), "technical").code is Code.FORBIDDEN
 
 
 def test_tools_by_rights():
-    ro = Scope(can_read=True, exclude=EX)
+    ro = legacy_scope(can_read=True, exclude=EX)
     assert P.allowed_tools(ro) == P.ALWAYS_TOOLS | P.READ_TOOLS
-    rw = Scope(can_read=True, can_write=True, exclude=EX)
+    rw = legacy_scope(can_read=True, can_write=True, exclude=EX)
     assert P.WRITE_TOOLS <= P.allowed_tools(rw)
     assert "create_note" not in P.allowed_tools(rw)
-    c = Scope(can_read=False, can_create=True, exclude=EX)
+    c = legacy_scope(can_read=False, can_create=True, exclude=EX)
     assert P.allowed_tools(c) == P.ALWAYS_TOOLS | {"create_note"}
     # écriture sans lecture : pas d'outil d'écriture (on ne modifie pas ce qu'on ne voit pas)
-    assert not P.WRITE_TOOLS & P.allowed_tools(Scope(can_read=False, can_write=True, exclude=EX))
+    assert not P.WRITE_TOOLS & P.allowed_tools(legacy_scope(can_read=False, can_write=True, exclude=EX))
     assert P.tool_access(ro, "edit_note").code is Code.FORBIDDEN
     assert P.tool_access(ro, "delete_note").code is Code.FORBIDDEN
     assert P.tool_access(ro, "read_note").allowed
-    for forbidden in ("delete_note", "move_note", "rename_note"):
-        assert forbidden not in P.ALL_TOOLS
+    assert "rename_note" not in P.ALL_TOOLS  # renommer = déplacer (move_note), E64
 
 
 def test_scope_json_roundtrip():
-    s = Scope(frozenset({"technical", "health"}), ("a/**",), ("b",), frozenset({"x"}), True, True, False, EX)
+    s = legacy_scope(frozenset({"technical", "health"}), ("a/**",), ("b",), frozenset({"x"}), True, True, False, EX)
     assert Scope.from_json(s.to_json()) == s
-    s2 = Scope(exclude=EX)
+    s2 = legacy_scope(exclude=EX, caps=frozenset({"tree"}))
     assert Scope.from_json(s2.to_json()) == s2
 
 
 def test_sql_functions_match_python():
-    s = Scope(frozenset({"technical"}), projects_allow=frozenset({"genki"}), can_write=True, exclude=EX)
+    s = legacy_scope(frozenset({"technical"}), projects_allow=frozenset({"genki"}), can_write=True, exclude=EX)
     sj = s.to_json()
     assert P.sql_visible(sj, "a.md", 1, "technical", json.dumps(["genki"]), "true") == 1
     assert P.sql_visible(sj, "a.md", 1, "technical", json.dumps(["x"]), "true") == 0
@@ -185,7 +186,7 @@ def test_sql_functions_match_python():
     path=st.text(min_size=1, max_size=40),
 )
 def test_property_unknown_sensitivity_never_visible(sens, path):
-    scope = Scope(frozenset(P.SENSITIVITIES), exclude=EX)
+    scope = legacy_scope(frozenset(P.SENSITIVITIES), exclude=EX)
     d = P.visibility(scope, NoteFacts(path, True, sens))
     if d.allowed:
-        assert sens in P.SENSITIVITIES
+        assert isinstance(sens, str) and sens.lower() in P.SENSITIVITIES

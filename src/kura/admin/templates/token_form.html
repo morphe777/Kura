@@ -16,16 +16,10 @@
 <label for="k-desc">{{ lbl("Description", "token_description") }}<input id="k-desc" name="description" value="{{ s.description if s else '' }}"></label>
 </div>
 </fieldset>
-<fieldset><legend>Catégories visibles {{ info("token_categories") }}</legend>
-<div class="checks">{% for cat in categories %}<label class="check" title="{{ cat.description }}"><input type="checkbox" name="sensitivities" value="{{ cat.name }}" {% if s and cat.name in s.sensitivities %}checked{% endif %}> <span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span> {{ cat.name }}</label>{% endfor %}</div>
-<p class="hint">Liste tenue dans <a href="/admin/categories">Catégories</a>. Pastille : niveau visuel.</p>
-</fieldset>
-<fieldset><legend>Droits {{ info("token_rights") }}</legend>
-<div class="checks stack">
-<label class="check"><input type="checkbox" name="can_read" {% if not s or s.can_read %}checked{% endif %}> Lecture <span class="meta">search / list / read</span></label>
-<label class="check"><input type="checkbox" name="can_write" {% if s and s.can_write %}checked{% endif %}> Écriture <span class="meta">édition en place</span> <span class="tag warn">T-FS requis</span></label>
-<label class="check"><input type="checkbox" name="can_create" {% if s and s.can_create %}checked{% endif %}> Création <span class="meta">dossier choisi</span> <span class="tag warn">T-FS requis</span></label>
-</div>
+<fieldset class="wide"><legend>Rôles {{ info("token_roles") }}</legend>
+{% set token_roles = s.roles if s else [] %}
+<div class="checks stack">{% for r in roles %}<label class="check role-pick"><input type="checkbox" name="roles" value="{{ r.id }}" {% if r.id in token_roles %}checked{% endif %}> <span><strong>{{ r.name }}</strong>{% if r.description %} <span class="meta">{{ r.description }}</span>{% endif %}<span class="rights-sum">{% for cat in categories %}{% set rs = r.rights_of(cat.name|lower) %}{% if rs %}<span class="tag"><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span>{{ cat.label }} {% for x in rs %}{{ RIGHT_SHORT[x] }}{% endfor %}</span>{% endif %}{% endfor %}{% set rs = r.rights_of(UNCLASSIFIED) %}{% if rs %}<span class="tag warn">Non classée {% for x in rs %}{{ RIGHT_SHORT[x] }}{% endfor %}</span>{% endif %}{% for cap in r.caps|sort %}<span class="tag accent">{{ CAP_LABEL[cap] }}</span>{% endfor %}</span></span></label>{% else %}<p class="meta">Aucun rôle : créez-en un dans <a href="/admin/roles">Rôles</a>.</p>{% endfor %}</div>
+<p class="hint">Droits = union des rôles cochés. L Lecture · É Écriture · C Création · D Déplacement · S Suppression. Tout droit au-delà de la lecture exige le T-FS (<code>tests/tfs/README.md</code>).</p>
 </fieldset>
 <fieldset><legend>Sources {{ info("token_sources") }}</legend>
 {% set token_sources = s.sources if s else ['vault'] %}

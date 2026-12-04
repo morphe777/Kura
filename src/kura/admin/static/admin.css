@@ -392,3 +392,22 @@ table.tree td.folder { font-weight: 500; }
 table.tree td.d1, table.tree td.d2, table.tree td.d3, table.tree td.d4, table.tree td.d5 { font-weight: 400; }
 .form label:not(.check) > input.full { width: 100%; }
 @media (max-width: 480px) { .cat-card .row2 { grid-template-columns: 1fr; } .cat-card .btn-row.end { justify-content: flex-start; } }
+
+/* -- 0.5 : modales larges, matrice des rôles, catalogue (E60/E61) -------------------------- */
+.modal.wide { max-width: 760px; max-height: calc(100vh - 32px); overflow: auto; }
+.form-actions.spread { justify-content: space-between; align-items: center; }
+.modal .form-actions.spread { justify-content: space-between; }
+table.matrix { width: 100%; }
+table.matrix th[scope="row"] { font-weight: 500; white-space: nowrap; }
+table.matrix .c { text-align: center; width: 1%; padding-inline: var(--s-2); }
+table.matrix abbr { text-decoration: none; }
+table.matrix input[type="checkbox"] { width: 20px; height: 20px; margin: 0; }
+.rights-sum { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.rights-sum abbr { text-decoration: none; font-weight: 600; letter-spacing: .05em; margin-left: 2px; }
+button.icon { min-width: 36px; padding-inline: var(--s-2); }
+.static { margin: var(--s-1) 0 0; min-height: 40px; display: flex; align-items: center; }
+table.cats td.num { text-align: right; }
+@media (max-width: 600px) {
+  table.matrix .c { padding-inline: 2px; }
+  table.matrix th abbr { font-size: var(--fs-sm); }
+}

@@ -47,3 +47,27 @@ document.addEventListener("click", function (ev) {
   btn.title = "Thème : " + THEMES[next][1] + " (cliquer pour changer)";
   btn.setAttribute("aria-label", "Thème : " + THEMES[next][1]);
 });
+// Catégorie (E60) : nom technique proposé depuis le libellé (accents retirés, une majuscule par
+// mot, tirets), tant que l'utilisateur ne l'a pas saisi lui-même.
+function techName(text) {
+  var words = text.normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); })
+    .join("-").slice(0, 32).replace(/-+$/, "");
+}
+document.addEventListener("input", function (ev) {
+  var t = ev.target;
+  if (t.hasAttribute && t.hasAttribute("data-tech-source")) {
+    var dst = document.getElementById(t.getAttribute("data-tech-source"));
+    if (dst && !dst.dataset.touched) dst.value = techName(t.value);
+  } else if (t.id === "m-name") {
+    t.dataset.touched = t.value ? "1" : "";
+  }
+});
+// Rôles (E61) : Écriture, Déplacement, Suppression cochent la Lecture de la même catégorie.
+document.addEventListener("change", function (ev) {
+  var t = ev.target;
+  if (!t.checked || !t.hasAttribute || !t.hasAttribute("data-implies")) return;
+  var form = t.form;
+  var v = t.getAttribute("data-implies");
+  form.querySelectorAll('input[name="g"]').forEach(function (i) { if (i.value === v) i.checked = true; });
+});

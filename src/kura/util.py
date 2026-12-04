@@ -50,3 +50,43 @@ def json_default(o: Any) -> Any:
 
 def dumps(o: Any) -> str:
     return json.dumps(o, ensure_ascii=False, default=json_default, separators=(",", ":"))
+
+
+# Dates du front matter (E63) : format des notes Obsidian de l'utilisateur, à la française,
+# heure locale du conteneur. Ex. « 04-12-2026 08:57 » = 4 décembre 2026.
+FM_DATE_FORMAT = "%d-%m-%Y %H:%M"
+_FM_PARSE_FORMATS = ("%d-%m-%Y %H:%M", "%d-%m-%Y %H:%M:%S", "%d-%m-%Y", "%d/%m/%Y %H:%M", "%d/%m/%Y")
+
+
+def fm_now(now: dt.datetime | None = None) -> str:
+    """Date-heure à écrire dans ``created`` / ``updated`` (heure locale)."""
+    return (now or dt.datetime.now()).astimezone().strftime(FM_DATE_FORMAT)
+
+
+def parse_fm_date(value: object) -> dt.datetime | None:
+    """Date d'un front matter → datetime UTC. Accepte le format des notes (``JJ-MM-AAAA HH:mm``),
+    ses variantes (sans heure, avec ``/``) et l'ISO ; ``None`` si illisible."""
+    if isinstance(value, dt.datetime):
+        d = value
+    elif isinstance(value, dt.date):
+        d = dt.datetime(value.year, value.month, value.day)
+    elif isinstance(value, str) and value.strip():
+        v = value.strip()
+        found: dt.datetime | None = None
+        for f in _FM_PARSE_FORMATS:
+            try:
+                found = dt.datetime.strptime(v, f)
+                break
+            except ValueError:
+                continue
+        if found is None:
+            try:
+                found = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        d = found
+    else:
+        return None
+    if d.tzinfo is None:
+        d = d.astimezone()  # heure locale du conteneur
+    return d.astimezone(dt.UTC)

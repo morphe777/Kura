@@ -159,8 +159,13 @@ def evaluate(
     trust_source_ip: bool,
     default_limits: Limits,
     excludes: tuple[str, ...],
+    grants: frozenset[tuple[str, str]] = frozenset(),
+    caps: frozenset[str] = frozenset(),
+    catalog: frozenset[str] = frozenset(),
 ) -> AuthOutcome:
-    """Décide si la ligne ``tokens`` trouvée pour ``presented_hash`` authentifie la requête."""
+    """Décide si la ligne ``tokens`` trouvée pour ``presented_hash`` authentifie la requête.
+
+    ``grants`` / ``caps`` : union des rôles du jeton (E61) ; ``catalog`` : clés des catégories (E60)."""
     if row is None:
         # Comparaison factice pour un temps comparable au cas « jeton connu ».
         hmac.compare_digest(presented_hash, "0" * 64)
@@ -183,17 +188,15 @@ def evaluate(
     cidrs = tuple(_json_list(row.get("allowed_cidrs")))
     if trust_source_ip and cidrs and not ip_in_cidrs(ip, cidrs):
         return AuthOutcome(None, "ip_not_allowed")
-    sens = frozenset(_json_list(row.get("sensitivities")))
     pa_raw = row.get("projects_allow")
     projects_allow = None if pa_raw is None else frozenset(_json_list(pa_raw))
     scope = Scope(
-        sensitivities=sens,
+        grants=grants,
+        caps=caps,
+        catalog=catalog,
         path_allow=tuple(_json_list(row.get("path_allow"))),
         path_deny=tuple(_json_list(row.get("path_deny"))),
         projects_allow=projects_allow,
-        can_read=bool(row.get("can_read")),
-        can_write=bool(row.get("can_write")),
-        can_create=bool(row.get("can_create")),
         exclude=excludes,
         sources=frozenset(_json_list(row.get("sources", '["vault"]'))),
     )

@@ -1,0 +1,33 @@
+{% from "_macros.html" import lbl, info %}
+<div class="modal-backdrop"><div class="modal card wide" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+<h2 id="modal-title">{% if role %}Rôle « {{ role.name }} »{% else %}Nouveau rôle{% endif %}</h2>
+{% if error %}<p class="banner err" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ '/admin/roles/' ~ role.id if role else '/admin/roles' }}" class="form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="pair align-top">
+<label for="r-name">{{ lbl("Nom", "role_name") }}<input id="r-name" name="name" value="{{ role.name if role else '' }}" required maxlength="64" placeholder="ex. Classifier" autofocus></label>
+<label for="r-desc">{{ lbl("Description", "role_description") }}<input id="r-desc" name="description" value="{{ role.description if role else '' }}" maxlength="500"></label>
+</div>
+<fieldset><legend>Droits par catégorie {{ info("role_rights") }}</legend>
+<div class="scroll"><table class="matrix">
+<thead><tr><th scope="col">Catégorie</th>{% for r in RIGHTS %}<th scope="col" class="c"><abbr title="{{ RIGHT_LABEL[r] }}">{{ RIGHT_LABEL[r] }}</abbr></th>{% endfor %}</tr></thead>
+<tbody>
+{% set rows = [] %}{% for cat in categories %}{% set _ = rows.append((cat.name|lower, cat.label, LEVEL_TONE.get(cat.level, ''))) %}{% endfor %}{% set _ = rows.append((UNCLASSIFIED, "Non classée", "warn")) %}
+{% for key, label, tone in rows %}
+<tr><th scope="row"><span class="cat-dot {{ tone }}" aria-hidden="true"></span> {{ label }}</th>
+{% for r in RIGHTS %}<td class="c"><input type="checkbox" name="g" value="{{ key }}|{{ r }}" aria-label="{{ RIGHT_LABEL[r] }} — {{ label }}"{% if r != 'read' and r != 'create' %} data-implies="{{ key }}|read"{% endif %}{% if role and (key, r) in role.grants %} checked{% endif %}></td>{% endfor %}</tr>
+{% endfor %}
+</tbody></table></div>
+</fieldset>
+<fieldset><legend>Capacités {{ info("role_caps") }}</legend>
+<div class="checks stack">
+<label class="check"><input type="checkbox" name="caps" value="tree" {% if role and 'tree' in role.caps %}checked{% endif %}> Arborescence <span class="meta">créer des sous-dossiers (jamais au 1er niveau)</span></label>
+<label class="check"><input type="checkbox" name="caps" value="classify" {% if role and 'classify' in role.caps %}checked{% endif %}> Classement <span class="meta">changer la catégorie d'une note ou d'un dossier (classifier)</span></label>
+</div>
+</fieldset>
+{% if role and role.tokens %}<p class="meta">Porté par : {{ role.tokens|join(', ') }}</p>{% endif %}
+<div class="form-actions spread">
+{% if role %}<button type="button" class="danger ghost" hx-get="/admin/roles/{{ role.id }}/confirm-delete" hx-target="#modal" {% if role.tokens %}disabled title="Porté par un jeton"{% endif %}>Supprimer</button>{% else %}<span></span>{% endif %}
+<span class="btn-row"><button type="button" class="secondary" hx-get="/admin/empty" hx-target="#modal">Annuler</button><button>Enregistrer</button></span>
+</div>
+</form></div></div>

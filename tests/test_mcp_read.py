@@ -20,7 +20,7 @@ async def test_whoami_and_guide(env):
         _, tok = make_token(app, sensitivities=["personal"], path_allow=["2. Perso/**"])
         async with mcp_client(app, tok) as c:
             err, d = await call(c, "whoami")
-            assert d["sensitivities"] == ["personal"] and d["rights"] == {"read": True, "write": False, "create": False}
+            assert d["rights"] == {"Personal": ["read"]} and d["capabilities"] == {"tree": False, "classify": False}
             assert d["remaining"]["requests_this_minute"] == 59
             # _Agents.md est technical et hors path_allow : get_guide le sert quand même
             err, d = await call(c, "get_guide")

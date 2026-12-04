@@ -12,6 +12,7 @@ Modifier un outil ici modifie l'API et le MCP en même temps.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import time
@@ -22,7 +23,7 @@ from typing import Annotated, Any
 import anyio
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
-from kura import policy
+from kura import coherence, policy
 from kura.audit import sanitize_args
 from kura.auth import Principal
 from kura.operations import Operations, OpError, OpResult
@@ -46,7 +47,14 @@ HTTP_STATUS: dict[str, int] = {
     "internal": 500,
 }
 
-WRITE_LIKE = policy.WRITE_TOOLS | policy.CREATE_TOOLS | {"flag_conflict"}
+WRITE_LIKE = (
+    policy.WRITE_TOOLS
+    | policy.CREATE_TOOLS
+    | policy.MOVE_TOOLS
+    | policy.DELETE_TOOLS
+    | policy.CLASSIFY_TOOLS
+    | {"flag_conflict"}
+)
 
 
 @dataclass(frozen=True)
@@ -81,8 +89,14 @@ _ETAG = Param("expected_etag", str, "etag renvoyé par read_note.")
 TOOLS: tuple[ToolDef, ...] = (
     ToolDef(
         "whoami",
-        "Tes droits : catégories visibles, dossiers, lecture/écriture/création, quotas restants. À appeler en premier.",
+        "Tes droits : rôles, droits par catégorie, capacités, dossiers, quotas restants. À appeler en premier.",
         lambda o, p, rid, a: o.whoami(p),
+    ),
+    ToolDef(
+        "get_coherence_rules",
+        "Ce que Kura fait et ne fait pas pour la cohérence des données, champs protégés, et ce qui revient au "
+        "classifier. À lire avant d'écrire, déplacer ou supprimer.",
+        lambda o, p, rid, a: o.get_coherence_rules(p),
     ),
     ToolDef(
         "get_guide",
@@ -91,14 +105,14 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "list_categories",
-        "Catalogue des catégories (sensitivity) tenu par Kura : nom, description, niveau, et si ton jeton y a "
-        "accès. À lire avant de créer une note ou de classer.",
+        "Catalogue des catégories (sensitivity) tenu par Kura : nom, libellé, description, niveau, et tes droits "
+        "par catégorie. Seul le classifier attribue une catégorie.",
         lambda o, p, rid, a: o.list_categories(p),
     ),
     ToolDef(
         "list_folders",
-        "Arborescence que ton jeton peut voir : dossiers, catégorie, nombre de notes visibles, et où tu peux "
-        "créer (can_create). À lire avant create_note pour choisir le bon dossier.",
+        "Arborescence que ton jeton peut voir : dossiers, catégorie (héritée), nombre de notes visibles, dates, "
+        "et où tu peux créer (can_create, can_create_subfolder). À lire avant create_note ou move_note.",
         lambda o, p, rid, a: o.list_folders(p, **a),
         (Param("source", str | None, "Limiter à une source (voir whoami).", None),),
     ),
@@ -178,7 +192,8 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef(
         "update_frontmatter",
         "Modifie des métadonnées : title, type, projects, domain, status, tags (et summary si présent). "
-        "id, sensitivity, agent_edit, created, updated, updated_by sont protégés. Exige l'etag lu.",
+        "Champs protégés (gardés par Kura) : id, sensitivity, agent_edit, created, updated, updated_by et ceux "
+        "de get_coherence_rules. Exige l'etag lu.",
         lambda o, p, rid, a: o.update_frontmatter(p, request_id=rid, **a),
         (
             _PATH,
@@ -189,16 +204,22 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "create_note",
-        "Crée une note. Choisis le dossier (folder) avec list_folders ; sans folder, elle va dans l'Inbox des "
-        "agents (à éviter). Seulement si search_notes ne trouve aucune note existante où ranger l'information. "
-        "sensitivity : une catégorie de list_categories cochée sur ton jeton.",
+        "Crée une note. Choisis le dossier (folder) avec list_folders : la note prend la catégorie du dossier "
+        "(ne fournis pas sensitivity). Un sous-dossier absent est créé si tu as la capacité Arborescence. Sans "
+        "folder, elle va dans l'Inbox des agents (à éviter). Seulement si search_notes ne trouve aucune note "
+        "existante où ranger l'information.",
         lambda o, p, rid, a: o.create_note(
             p, request_id=rid, **(a | {"projects": a.get("projects") or [], "tags": a.get("tags") or []})
         ),
         (
             Param("title", str, "Titre (sert de nom de fichier)."),
             Param("content", str, "Corps Markdown."),
-            Param("sensitivity", str, "Catégorie (voir list_categories)."),
+            Param(
+                "sensitivity",
+                str | None,
+                "À omettre : la catégorie est celle du dossier. Réservé au classifier.",
+                None,
+            ),
             Param("type", str, "note | decision | diagram | journal", "note"),
             Param("projects", list[str] | None, "Projets, ex. ['genki'].", None),
             Param("domain", str | None, "tech | securite | perso | finance | sante | admin", None),
@@ -220,10 +241,73 @@ TOOLS: tuple[ToolDef, ...] = (
         ),
         read_only=False,
     ),
+    ToolDef(
+        "list_changes",
+        "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du "
+        "front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+        lambda o, p, rid, a: o.list_changes(p, **a),
+        (
+            Param("hours", int, "Fenêtre en heures (1 à 744).", 24),
+            Param("limit", int, "Nombre maximal de notes (1-1000).", 200),
+        ),
+    ),
+    ToolDef(
+        "backlinks",
+        "Notes visibles qui pointent vers une note (liens [[…]] et Markdown). À consulter avant de déplacer ou "
+        "supprimer.",
+        lambda o, p, rid, a: o.backlinks(p, **a),
+        (_PATH,),
+    ),
+    ToolDef(
+        "broken_links",
+        "Liens des notes visibles qui ne mènent à aucune note (après un déplacement, un renommage, une suppression).",
+        lambda o, p, rid, a: o.broken_links(p, **a),
+        (
+            Param("folder", str | None, "Limiter à un dossier.", None),
+            Param("limit", int, "Nombre maximal de liens (1-1000).", 200),
+        ),
+    ),
+    ToolDef(
+        "move_note",
+        "Déplace une note vers un autre dossier de la même source (nom et catégorie gardés). Dossier cible : "
+        "list_folders ; un sous-dossier absent est créé si tu as la capacité Arborescence. Exige l'etag lu. "
+        "La réponse liste les liens à réparer.",
+        lambda o, p, rid, a: o.move_note(p, request_id=rid, **a),
+        (_PATH, Param("folder", str, "Dossier cible, ex. '1. Projects/Genki/Archives'."), _ETAG),
+        read_only=False,
+    ),
+    ToolDef(
+        "delete_note",
+        "Supprime une note : elle va dans la corbeille .trash de sa source (récupérable). Exige l'etag lu. "
+        "La réponse liste les notes qui pointaient vers elle.",
+        lambda o, p, rid, a: o.delete_note(p, request_id=rid, **a),
+        (_PATH, _ETAG),
+        read_only=False,
+    ),
+    ToolDef(
+        "set_category",
+        "CLASSIFIER : change la catégorie (sensitivity) d'une note. Exige l'etag lu.",
+        lambda o, p, rid, a: o.set_category(p, request_id=rid, **a),
+        (_PATH, Param("category", str, "Nom technique de la catégorie (list_categories)."), _ETAG),
+        read_only=False,
+    ),
+    ToolDef(
+        "set_folder_category",
+        "CLASSIFIER : pose (ou retire, category vide) la catégorie d'un dossier, héritée par ses sous-dossiers.",
+        lambda o, p, rid, a: o.set_folder_category(p, **a),
+        (
+            Param("folder", str, "Dossier, ex. '2. Perso/Santé'."),
+            Param("category", str | None, "Catégorie ; vide pour retirer.", None),
+        ),
+        read_only=False,
+    ),
 )
+# Description de chaque outil : + ce que Kura ne fait pas (source unique : kura.coherence, E66).
+TOOLS = tuple(dataclasses.replace(t, description=t.description + coherence.description_suffix(t.name)) for t in TOOLS)
 
 TOOLS_BY_NAME: dict[str, ToolDef] = {t.name: t for t in TOOLS}
 assert set(TOOLS_BY_NAME) == set(policy.ALL_TOOLS), "chaque outil de la politique a une définition (et inversement)"
+assert set(coherence.TOOLS) == set(policy.ALL_TOOLS), "chaque outil a sa fiche de cohérence (kura.coherence)"
 
 
 def _json_text(data: dict[str, Any]) -> str:
