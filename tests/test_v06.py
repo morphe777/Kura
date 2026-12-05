@@ -337,14 +337,32 @@ def test_e70_migration_0005_on_populated_05_database(env, monkeypatch, tmp_path)
         "INSERT INTO role_rights (role_id, category, \"right\") VALUES (7,'technical','read'), "
         "(7,'technical','write'), (7,'_unclassified','create')"
     )
-    d.execute("INSERT INTO notes (path, title, mtime, size, indexed_at) VALUES ('a.md', 'a', 123, 1, 'x')")
+    d.execute(
+        "INSERT INTO notes (path, title, mtime, size, content_hash, indexed_at) VALUES ('a.md', 'a', 123, 1, 'e', 'x')"
+    )
     monkeypatch.setattr(dbmod, "_migrations", lambda: real)
     d.migrate(backup_dir=tmp_path)
     grants = {(r[0], r[1]) for r in d.fetchall('SELECT category, "right" FROM role_rights WHERE role_id=7')}
     assert grants == {("technical", "read"), ("technical", "write"), ("technical", "meta"), ("_unclassified", "create")}
     assert d.scalar("SELECT mtime FROM notes WHERE path='a.md'") == 0
+    assert d.scalar("SELECT content_hash FROM notes WHERE path='a.md'") == ""  # 0006 : relecture complète
     d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (7, 'health', 'meta')")
     with pytest.raises(Exception, match="CHECK"):
         d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (7, 'health', 'admin')")
     with pytest.raises(Exception, match="FOREIGN KEY"):
         d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (99, 'health', 'read')")
+
+
+def test_e70_scan_restores_notes_indexed_before_06(env):
+    """Bug 0.6.0 (vu en prod) : une note indexée en 0.5 (class_hash NULL, colonnes lues dans les anciennes
+    clés) et inchangée sur disque n'était pas relue par le scan incrémental : hash null dans list_notes_index."""
+    from kura.services import build_services
+
+    svc = build_services(make_settings(env))
+    svc.indexer.scan()
+    g = env.files["genki"]
+    svc.db.execute("UPDATE notes SET class_hash = NULL, sensitivity = 'personal', mtime = 0")  # état 0.5 + 0005
+    svc.indexer.scan()
+    row = svc.db.fetchone("SELECT class_hash, sensitivity FROM notes WHERE path = ?", (g,))
+    assert row[0] == svc.vault.read(g).class_hash and row[1] == "technical"
+    assert svc.db.scalar("SELECT COUNT(*) FROM notes WHERE class_hash IS NULL AND parse_error IS NULL") == 0

@@ -3,6 +3,11 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.6.1] - 2026-12-05
+
+### Corrigé
+- `list_notes_index` renvoyait `hash: null` pour les notes indexées avant 0.6 et inchangées depuis : le scan incrémental ne les relisait pas, et les colonnes de l'index lues dans le front matter (catégorie, id) gardaient les anciennes clés. Le scan relit désormais toute note sans empreinte ; migration 0006 : relecture complète au démarrage.
+
 ## [0.6.0] - 2026-12-05
 
 Classifier local et front matter `kura_*` (E70). Détail et règles : `docs/ECARTS.md` E70.

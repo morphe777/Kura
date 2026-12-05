@@ -206,7 +206,8 @@ class Indexer:
             t0 = time.monotonic()
             stats = ScanStats()
             known = {
-                r[0]: (r[1], r[2], r[3]) for r in self.db.fetchall("SELECT path, mtime, size, content_hash FROM notes")
+                r[0]: (r[1], r[2], r[3], r[4])
+                for r in self.db.fetchall("SELECT path, mtime, size, content_hash, class_hash FROM notes")
             }
             present: set[str] = set()
             dirs: set[str] = set()
@@ -229,7 +230,9 @@ class Indexer:
                     log.exception("index_read_error")
                     stats.errors += 1
                     continue
-                if not force and prev is not None and prev[2] == nf.etag:
+                # Contenu identique : seule la date change. Sauf ligne incomplète (empreinte du classifier
+                # absente : note indexée avant 0.6, E70), qui est relue entièrement.
+                if not force and prev is not None and prev[2] == nf.etag and prev[3] is not None:
                     self.db.execute("UPDATE notes SET mtime = ?, size = ? WHERE path = ?", (nf.mtime_ns, nf.size, rel))
                     stats.unchanged += 1
                     continue
