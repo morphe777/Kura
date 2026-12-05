@@ -111,7 +111,8 @@ HELP: dict[str, str] = {
     "settings_guardian": "Champs du front matter **jamais modifiables** par un agent (noyau fixe affiché).\n"
     "- Toute clé `kura_*` est gérée par Kura : aucun agent ne la crée, la modifie ou la supprime\n"
     "- Kura écrit lui-même `created`, `updated` (format `JJ-MM-AAAA HH:mm`) et `kura_last_editor`\n"
-    "- Seul le classifier change `kura_category` (`set_category`)",
+    "- Seul le classifier pose le classement (`set_classification`) : `kura_category`, `kura_confidence`, "
+    "`kura_class_source`, `kura_classified_at`",
     "settings_network": "Contrôles IP de Kura, appliqués seulement si `trust_source_ip = true` (`config.toml`).\n"
     "- Réseau, TLS et noms d'hôte : `config.toml`, redémarrage requis",
     "settings_quotas": "Valeurs **par défaut**, surchargeables jeton par jeton.",
@@ -121,14 +122,17 @@ HELP: dict[str, str] = {
     "role_description": "À quoi sert le rôle, pour s'en souvenir.",
     "role_rights": "Droits **par catégorie** :\n"
     "- **Lecture** : chercher, lister, lire\n"
-    "- **Écriture** : modifier le contenu et les métadonnées\n"
+    "- **Écriture** : modifier le corps de la note\n"
+    "- **Métadonnées** : modifier le front matter (hors clés `kura_*`)\n"
     "- **Création** : créer une note qui aura cette catégorie\n"
     "- **Déplacement**, **Suppression** (corbeille `.trash`)\n"
-    "- Écriture, Déplacement, Suppression ajoutent la Lecture\n"
+    "- Écriture, Métadonnées, Déplacement, Suppression ajoutent la Lecture\n"
     "- *Non classée* : notes sans catégorie (le classifier en a besoin)",
     "role_caps": "Capacités globales :\n"
     "- **Arborescence** : créer des sous-dossiers (jamais au 1er niveau)\n"
-    "- **Classement** : changer la catégorie d'une note ou d'un dossier — *le classifier seulement*",
+    "- **Classement** : poser le classement d'une note, la catégorie d'un dossier — *le classifier seulement*\n"
+    "- Classement donne la **lecture de toutes les catégories** et ne se combine avec **aucun autre droit** "
+    "(rôle et jeton dédiés)",
     # -- Gardien du front matter -------------------------------------------------------
     "protected_fields": "Champs du front matter qu'**aucun agent** ne peut modifier, en plus du noyau fixe.\n"
     "- Un nom de champ par ligne, ex. `status`\n"

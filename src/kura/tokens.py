@@ -96,6 +96,23 @@ class TokenStore:
     def _roles(self) -> frozenset[int]:
         return frozenset(int(r[0]) for r in self.db.fetchall("SELECT id FROM roles"))
 
+    def _check_classifier(self, roles: list[int]) -> None:
+        """E70 : un jeton qui a Classement ne porte aucun autre droit que la Lecture (jeton dédié)."""
+        if not roles:
+            return
+        marks = ",".join("?" for _ in roles)
+        caps: set[str] = set()
+        for (raw,) in self.db.fetchall(f"SELECT caps FROM roles WHERE id IN ({marks})", roles):  # noqa: S608
+            caps |= set(json.loads(raw or "[]"))
+        if "classify" not in caps:
+            return
+        other = self.db.scalar(
+            f"SELECT COUNT(*) FROM role_rights WHERE role_id IN ({marks}) AND \"right\" <> 'read'",  # noqa: S608
+            roles,
+        )
+        if other or caps - {"classify"}:
+            raise TokenError("jeton Classement : aucun autre droit que la Lecture (jeton dédié au classifier)")
+
     @staticmethod
     def _set_roles(conn: Any, token_id: str, roles: list[int]) -> None:
         conn.execute("DELETE FROM token_roles WHERE token_id=?", (token_id,))
@@ -123,6 +140,7 @@ class TokenStore:
     def create(self, spec: TokenSpec) -> tuple[str, str]:
         """Crée un jeton. Renvoie (id, jeton en clair) — le clair n'est jamais stocké."""
         spec.validate(self._roles())
+        self._check_classifier(spec.roles)
         plain, h, prefix = auth.generate_token()
         tid = new_id()
         p = self._params(spec) | {"id": tid, "token_hash": h, "token_prefix": prefix, "created_at": iso()}
@@ -145,6 +163,7 @@ class TokenStore:
 
     def update(self, token_id: str, spec: TokenSpec) -> None:
         spec.validate(self._roles())
+        self._check_classifier(spec.roles)
         p = self._params(spec) | {"id": token_id}
         try:
             with self.db.tx() as conn:

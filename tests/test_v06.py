@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import pytest
+
 from kura import frontmatter as fmod
+from kura import policy
+from kura.roles import RoleError
+from kura.tokens import TokenError, TokenSpec
 from tests.conftest import make_settings
 from tests.helpers import call, make_token, mcp_client, running_app
 
-TECH_RW = {("technical", "read"), ("technical", "write")}
+TECH_RW = {("technical", "read"), ("technical", "write"), ("technical", "meta")}
 UNC_RW = {("_unclassified", "read"), ("_unclassified", "write")}
 
 
@@ -81,3 +86,154 @@ async def test_e70_replaced_category_new_one_decides(env):
             assert not err and [r["path"] for r in d["results"]] == [env.files["genki"]], d
         async with mcp_client(app, tech) as c:
             assert (await call(c, "read_note", path=env.files["genki"]))[1]["error"] == "not_found"
+
+
+# -- Droits : Métadonnées, Classement (E70) -------------------------------------------------------
+
+
+async def test_e70_meta_right_separate_from_write(env):
+    g = env.files["genki"]
+    async with running_app(make_settings(env)) as app:
+        _, body = make_token(app, "body@test", grants={("technical", "write")})
+        _, meta = make_token(app, "meta@test", grants={("technical", "meta")})
+        async with mcp_client(app, body) as c:
+            assert "update_frontmatter" not in {t.name for t in (await c.list_tools()).tools}
+            err, d = await call(c, "append_to_note", path=g, content="x", expected_etag=await etag(c, g))
+            assert not err, d
+        async with mcp_client(app, meta) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert "update_frontmatter" in names and "edit_note" not in names
+            err, d = await call(c, "update_frontmatter", path=g, fields={"status": "x"}, expected_etag=await etag(c, g))
+            assert not err, d
+            err, d = await call(c, "append_to_note", path=g, content="x", expected_etag=await etag(c, g))
+            assert err and d["error"] == "forbidden"
+
+
+def test_e70_classifier_reads_everything_and_nothing_else():
+    cat = frozenset({"technical", "health"})
+    g = policy.classifier_grants(frozenset({("technical", "write")}), frozenset({"classify"}), cat)
+    assert g == {("technical", "read"), ("health", "read"), (policy.UNCLASSIFIED, "read")}
+    plain = frozenset({("technical", "write")})
+    assert policy.classifier_grants(plain, frozenset(), cat) == plain
+
+
+async def test_e70_classifier_role_and_token_are_dedicated(env):
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        with pytest.raises(RoleError, match="Classement"):
+            svc.roles.create("cls-w", "", {"classify"}, {("technical", "write")})
+        with pytest.raises(RoleError, match="Classement"):
+            svc.roles.create("cls-t", "", {"classify", "tree"}, set())
+        cls = svc.roles.create("cls", "", {"classify"}, set())
+        writer = svc.roles.create("writer", "", set(), {("technical", "write")})
+        with pytest.raises(TokenError, match="Classement"):
+            svc.tokens.create(TokenSpec(name="mix", agent="mix", roles=[cls, writer]))
+        _, tok = svc.tokens.create(TokenSpec(name="classifier", agent="cls", roles=[cls]))
+        async with mcp_client(app, tok) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert {"list_notes_index", "set_classification", "read_note"} <= names
+            assert not names & {"edit_note", "update_frontmatter", "create_note", "move_note", "delete_note"}
+            for key in ("health", "nofm", "unknown_sens"):
+                err, d = await call(c, "read_note", path=env.files[key])
+                assert not err, (key, d)
+
+
+# -- Index et classement (E70) --------------------------------------------------------------------
+
+
+async def classifier(app):
+    rid = app.state.services.roles.create("classifier", "", {"classify"}, set())
+    return make_token(app, "classifier@test", roles=[rid])[1]
+
+
+async def test_e70_list_notes_index_paginated_with_hash_and_state(env):
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        tok = await classifier(app)
+        svc.categories.update("Finance", "Finances", "", 3, "Personal")
+        async with mcp_client(app, tok) as c:
+            items, cursor = [], None
+            while True:
+                err, d = await call(c, "list_notes_index", limit=7, **({"cursor": cursor} if cursor else {}))
+                assert not err, d
+                items += d["items"]
+                cursor = d["next_cursor"]
+                if not cursor:
+                    break
+            by = {i["path"]: i for i in items}
+            assert len(by) == len(items) == svc.db.scalar("SELECT COUNT(*) FROM notes WHERE parse_error IS NULL")
+            genki = by[env.files["genki"]]
+            err, d = await call(c, "read_note", path=env.files["genki"])
+            assert genki["hash"] == d["hash"] and len(d["hash"]) == 64 and d["kura"]["category"] == "technical"
+            assert genki["category"] == "Technical" and not genki["to_classify"] and genki["author"] is None
+            assert by[env.files["nofm"]]["category"] is None and by[env.files["nofm"]]["to_classify"]
+            assert by[env.files["unknown_sens"]]["to_classify"]
+            fin = by[env.files["finance"]]
+            assert fin["replaced_by"] == "Personal" and fin["to_classify"]
+            assert genki["mtime"].endswith("Z")
+            err, d = await call(c, "list_notes_index", cursor="pas valide !")
+            assert err and d["error"] == "invalid_argument"
+
+
+async def test_e70_set_classification_writes_four_keys_only(env):
+    g = env.files["genki"]
+    before = fmod.parse((env.vault / g).read_text()).frontmatter
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        tok = await classifier(app)
+        async with mcp_client(app, tok) as c:
+            h = (await call(c, "read_note", path=g))[1]["hash"]
+            err, d = await call(
+                c,
+                "set_classification",
+                path=g,
+                category="personal",
+                confidence=0.87,
+                source="classifier",
+                expected_hash=h,
+            )
+            assert not err, d
+            assert d["category"] == "Personal" and d["hash"] == h  # l'empreinte ignore les clés kura_*
+            items = (await call(c, "list_notes_index", limit=1000))[1]["items"]
+            assert next(i for i in items if i["path"] == g)["class_source"] == "classifier"
+        after = fmod.parse((env.vault / g).read_text()).frontmatter
+        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        assert changed == set(policy.CLASSIFICATION_FIELDS)
+        assert after["kura_category"] == "Personal" and after["kura_confidence"] == 0.87
+        assert after["updated"] == before["updated"] and after["kura_last_editor"] == "mehdi"
+        n = svc.db.scalar("SELECT COUNT(*) FROM audit_log WHERE tool_or_action='set_classification' AND status='ok'")
+        assert n == 1
+
+
+async def test_e70_set_classification_refusals(env):
+    g = env.files["genki"]
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        tok = await classifier(app)
+        svc.categories.update("Finance", "Finances", "", 3, "Personal")
+        async with mcp_client(app, tok) as c:
+            h = (await call(c, "read_note", path=g))[1]["hash"]
+
+            async def classify(**kw):
+                args = {"path": g, "category": "Technical", "confidence": 0.5, "source": "classifier"}
+                return await call(c, "set_classification", **(args | {"expected_hash": h} | kw))
+
+            assert (await classify(category="Inconnue"))[1]["error"] == "invalid_argument"
+            err, d = await classify(category="Finance")  # remplacée
+            assert err and "Personal" in d["message"]
+            assert (await classify(confidence=1.5))[1]["error"] == "invalid_argument"
+            assert (await classify(source="robot"))[1]["error"] == "invalid_argument"
+            assert (await classify(expected_hash="0" * 64))[1]["error"] == "conflict"
+            assert not (await classify(source="human"))[0]
+            err, d = await classify(category="Personal")  # validé par un humain : pas de retour en arrière
+            assert err and d["error"] == "forbidden"
+            assert not (await classify(category="Personal", source="human"))[0]
+        # Une modification du corps (ici dans Obsidian) change l'empreinte : l'ancien hash est refusé.
+        text = (env.vault / g).read_text().replace("Préambule", "Préambule modifié")
+        (env.vault / g).write_text(text)
+        svc.indexer.scan()
+        async with mcp_client(app, tok) as c:
+            err, d = await call(
+                c, "set_classification", path=g, category="Personal", confidence=1, source="human", expected_hash=h
+            )
+            assert err and d["error"] == "conflict"

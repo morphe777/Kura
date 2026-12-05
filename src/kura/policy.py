@@ -34,7 +34,8 @@ SENSITIVITIES: Final[tuple[str, ...]] = tuple(s.value for s in Sensitivity)
 
 # Droits d'un rôle, par catégorie (E61). Écriture, déplacement et suppression supposent la lecture
 # de la même catégorie (une note invisible n'est jamais touchée) ; la création peut être « à l'aveugle ».
-RIGHTS: Final[tuple[str, ...]] = ("read", "write", "create", "move", "delete")
+# « write » = corps de la note ; « meta » = front matter hors kura_* (E70).
+RIGHTS: Final[tuple[str, ...]] = ("read", "write", "meta", "create", "move", "delete")
 # Capacités globales d'un rôle : créer des sous-dossiers ; changer la catégorie d'une note ou d'un dossier.
 CAPS: Final[tuple[str, ...]] = ("tree", "classify")
 # Clé de la ligne « Non classée » : notes sans catégorie, ou catégorie hors catalogue.
@@ -94,13 +95,14 @@ ALWAYS_TOOLS: Final[frozenset[str]] = frozenset(
 READ_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_notes", "list_notes", "read_note", "flag_conflict", "list_changes", "backlinks", "broken_links"}
 )
-WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note", "update_frontmatter"})
+WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note"})
+META_TOOLS: Final[frozenset[str]] = frozenset({"update_frontmatter"})
 CREATE_TOOLS: Final[frozenset[str]] = frozenset({"create_note"})
 MOVE_TOOLS: Final[frozenset[str]] = frozenset({"move_note"})
 DELETE_TOOLS: Final[frozenset[str]] = frozenset({"delete_note"})
-CLASSIFY_TOOLS: Final[frozenset[str]] = frozenset({"set_category", "set_folder_category"})
+CLASSIFY_TOOLS: Final[frozenset[str]] = frozenset({"list_notes_index", "set_classification", "set_folder_category"})
 ALL_TOOLS: Final[frozenset[str]] = (
-    ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | CREATE_TOOLS | MOVE_TOOLS | DELETE_TOOLS | CLASSIFY_TOOLS
+    ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | META_TOOLS | CREATE_TOOLS | MOVE_TOOLS | DELETE_TOOLS | CLASSIFY_TOOLS
 )
 
 
@@ -228,6 +230,14 @@ def normalize_projects(value: object) -> frozenset[str]:
 CATEGORY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,31}$")
 
 
+def classifier_grants(grants: frozenset[Grant], caps: frozenset[str], catalog: frozenset[str]) -> frozenset[Grant]:
+    """Capacité Classement (E70) : lecture de TOUTES les catégories et de « Non classée », et aucun autre
+    droit (le classifier n'écrit que le classement, par set_classification). Sinon : inchangé."""
+    if "classify" not in caps:
+        return grants
+    return frozenset((k, "read") for k in catalog | {UNCLASSIFIED})
+
+
 def resolve_replacements(pairs: Mapping[str, str | None]) -> tuple[tuple[str, str], ...]:
     """Chaînes « remplacée par » (clés en minuscules) → clé finale ; une boucle mène à « non classée »."""
     out: list[tuple[str, str]] = []
@@ -314,7 +324,12 @@ def visibility(scope: Scope, note: NoteFacts) -> Decision:
     return Decision.ok(f"visible : {'non classée' if key == UNCLASSIFIED else key}")
 
 
-_RIGHT_LABEL: Final = {"write": "l'écriture", "move": "le déplacement", "delete": "la suppression"}
+_RIGHT_LABEL: Final = {
+    "write": "l'écriture",
+    "meta": "les métadonnées",
+    "move": "le déplacement",
+    "delete": "la suppression",
+}
 
 
 def write_access(scope: Scope, note: NoteFacts, right: str = "write") -> Decision:
@@ -433,6 +448,8 @@ def allowed_tools(scope: Scope) -> frozenset[str]:
         tools |= READ_TOOLS
         if scope.any("write"):
             tools |= WRITE_TOOLS
+        if scope.any("meta"):
+            tools |= META_TOOLS
         if scope.any("move"):
             tools |= MOVE_TOOLS
         if scope.any("delete"):

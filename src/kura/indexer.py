@@ -21,7 +21,7 @@ from kura.alerts import Alerts
 from kura.db import Database
 from kura.frontmatter import jsonable
 from kura.links import target_key
-from kura.policy import F_AGENT_EDIT, F_CATEGORY, F_ID, F_LAST_EDITOR
+from kura.policy import F_AGENT_EDIT, F_AUTHOR, F_CATEGORY, F_CLASS_SOURCE, F_ID, F_LAST_EDITOR
 from kura.util import dumps, iso, parse_fm_date
 from kura.vault import FileTooLarge, NoteFile, Sources, Vault
 
@@ -98,22 +98,26 @@ class Indexer:
             "created_ts": iso(created) if created else None,
             "updated_ts": iso(updated) if updated else None,
             "updated_by": _str_or_none(d.get(F_LAST_EDITOR)),
+            "class_hash": nf.class_hash,
+            "author": _str_or_none(d.get(F_AUTHOR)),
+            "class_source": _str_or_none(d.get(F_CLASS_SOURCE)),
         }
         with self.db.tx() as conn:
             conn.execute(
                 "INSERT INTO notes (path, id, title, sensitivity, type, domain, projects, agent_edit, status, "
                 "updated, size, mtime, content_hash, frontmatter_json, parse_error, indexed_at, created_ts, "
-                "updated_ts, updated_by) VALUES "
+                "updated_ts, updated_by, class_hash, author, class_source) VALUES "
                 "(:path, :id, :title, :sensitivity, :type, :domain, :projects, :agent_edit, :status, :updated, "
                 ":size, :mtime, :content_hash, :frontmatter_json, :parse_error, :indexed_at, :created_ts, "
-                ":updated_ts, :updated_by) "
+                ":updated_ts, :updated_by, :class_hash, :author, :class_source) "
                 "ON CONFLICT(path) DO UPDATE SET id=excluded.id, title=excluded.title, "
                 "sensitivity=excluded.sensitivity, type=excluded.type, domain=excluded.domain, "
                 "projects=excluded.projects, agent_edit=excluded.agent_edit, status=excluded.status, "
                 "updated=excluded.updated, size=excluded.size, mtime=excluded.mtime, "
                 "content_hash=excluded.content_hash, frontmatter_json=excluded.frontmatter_json, "
                 "parse_error=excluded.parse_error, indexed_at=excluded.indexed_at, "
-                "created_ts=excluded.created_ts, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by",
+                "created_ts=excluded.created_ts, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by, "
+                "class_hash=excluded.class_hash, author=excluded.author, class_source=excluded.class_source",
                 row,
             )
             conn.execute("DELETE FROM links WHERE src = ?", (nf.rel,))

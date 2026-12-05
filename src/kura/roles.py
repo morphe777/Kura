@@ -1,11 +1,13 @@
 """Rôles (docs/ECARTS.md E61) : ce qu'un jeton a le droit de faire, catégorie par catégorie.
 
 Règles (simples, à retenir) :
-- Un rôle = une matrice **catégorie × droits** (Lecture, Écriture, Création, Déplacement,
-  Suppression) + des **capacités** (Arborescence : créer des sous-dossiers ; Classement : changer
-  une catégorie). La ligne « Non classée » couvre les notes sans catégorie (ou hors catalogue).
+- Un rôle = une matrice **catégorie × droits** (Lecture, Écriture du corps, Métadonnées du front
+  matter, Création, Déplacement, Suppression) + des **capacités** (Arborescence : créer des
+  sous-dossiers ; Classement : poser le classement). La ligne « Non classée » couvre les notes sans
+  catégorie (ou hors catalogue).
+- Classement (E70) : lit toutes les catégories, n'a aucun autre droit (rôle et jeton dédiés).
 - Un jeton porte **un ou plusieurs rôles** : ses droits sont l'**union** de ses rôles.
-- Écriture, Déplacement et Suppression **impliquent la Lecture** de la même catégorie : elle est
+- Écriture, Métadonnées, Déplacement et Suppression **impliquent la Lecture** de la même catégorie : elle est
   ajoutée à l'enregistrement (une note invisible n'est jamais touchée).
 - Un rôle utilisé par un jeton actif ne se supprime pas.
 """
@@ -25,13 +27,17 @@ from kura.util import iso
 RIGHT_LABEL = {
     "read": "Lecture",
     "write": "Écriture",
+    "meta": "Métadonnées",
     "create": "Création",
     "move": "Déplacement",
     "delete": "Suppression",
 }
-RIGHT_SHORT = {"read": "L", "write": "É", "create": "C", "move": "D", "delete": "S"}
+RIGHT_SHORT = {"read": "L", "write": "É", "meta": "M", "create": "C", "move": "D", "delete": "S"}
 CAP_LABEL = {"tree": "Arborescence", "classify": "Classement"}
-IMPLIES_READ = frozenset({"write", "move", "delete"})
+IMPLIES_READ = frozenset({"write", "meta", "move", "delete"})
+CLASSIFIER_ONLY_RULE = (
+    "Classement : rôle dédié, sans autre droit que la Lecture (le classifier lit tout et n'écrit que le classement)"
+)
 
 
 class RoleError(ValueError):
@@ -119,6 +125,8 @@ class RoleStore:
         bad_caps = caps - set(CAPS)
         if bad_caps:
             raise RoleError(f"capacité inconnue : {', '.join(sorted(bad_caps))}")
+        if "classify" in caps and (caps - {"classify"} or any(r != "read" for _k, r in grants)):
+            raise RoleError(CLASSIFIER_ONLY_RULE)
         keys = self.categories.keys() | {UNCLASSIFIED}
         for key, right in grants:
             if key not in keys:

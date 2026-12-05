@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Final
 from urllib.parse import parse_qsl
 
-from kura.policy import Scope
+from kura.policy import Scope, classifier_grants
 
 TOKEN_PREFIX: Final = "kura_"  # noqa: S105 - préfixe public, pas un secret
 TOKEN_BYTES: Final = 32
@@ -192,7 +192,7 @@ def evaluate(
     pa_raw = row.get("projects_allow")
     projects_allow = None if pa_raw is None else frozenset(_json_list(pa_raw))
     scope = Scope(
-        grants=grants,
+        grants=classifier_grants(grants, caps, catalog),
         caps=caps,
         catalog=catalog,
         replaced=replaced,

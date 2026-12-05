@@ -92,8 +92,15 @@ TOOLS: dict[str, ToolCoherence] = {
         "Ne retire pas les liens vers la note supprimée.",
         "C5",
     ),
-    "set_category": ToolCoherence(
-        "Change la catégorie d'une note (classifier seulement), journal des changements.",
+    "list_notes_index": ToolCoherence(
+        "Index du classifier : empreinte (hash hors kura_*), catégorie, source du classement, auteur, à classer.",
+        "Ne classe rien.",
+        "C1, C2, C7",
+    ),
+    "set_classification": ToolCoherence(
+        "Pose le classement d'une note (classifier seulement) : quatre clés kura_*, ni updated ni "
+        "kura_last_editor ; contrôle du hash ; un classement humain n'est pas remplacé par le classifier ; audit, "
+        "commit git, journal.",
         "Ne décide rien : c'est le classifier qui choisit.",
     ),
     "set_folder_category": ToolCoherence(
@@ -111,8 +118,12 @@ TOOLS: dict[str, ToolCoherence] = {
 # File de travail du classifier (ou d'un autre outil de cohérence) : ce que la frontière de Kura
 # laisse hors de Kura. (identifiant, tâche, ce que Kura expose pour la déclencher)
 CLASSIFIER_QUEUE: tuple[tuple[str, str, str], ...] = (
-    ("C1", "Classer les notes non classées (sans catégorie ou hors catalogue).", "list_changes, écran Non classées"),
-    ("C2", "Migrer les notes d'une catégorie remplacée.", "list_categories → replaced_by"),
+    (
+        "C1",
+        "Classer les notes non classées (sans catégorie ou hors catalogue).",
+        "list_notes_index, écran Non classées",
+    ),
+    ("C2", "Reclasser les notes d'une catégorie remplacée.", "list_notes_index → replaced_by"),
     ("C3", "Corriger les notes dont la catégorie diffère de celle de leur dossier.", "écran Arborescence"),
     ("C4", "Donner ou confirmer la catégorie des dossiers sans catégorie ou créés par un agent.", "list_changes"),
     (
@@ -121,7 +132,7 @@ CLASSIFIER_QUEUE: tuple[tuple[str, str, str], ...] = (
         "list_changes, backlinks, broken_links",
     ),
     ("C6", "Vider l'Inbox : ranger les notes au bon endroit.", "compteur et alerte Inbox"),
-    ("C7", "Revoir la catégorie des notes modifiées.", "list_changes"),
+    ("C7", "Revoir la catégorie des notes modifiées.", "list_notes_index (hash changé), list_changes"),
     ("C8", "Détecter les doublons et relier les notes proches.", "list_changes, search_notes"),
     ("C9", "Découper les fiches à données mixtes (ex. fiche personne : identité / santé).", "sujet ouvert"),
     ("C10", "Aligner le nom de fichier sur le titre quand il change (= déplacement).", "list_changes"),

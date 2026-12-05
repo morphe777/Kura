@@ -73,6 +73,7 @@ def legacy_grants(
             g.add((k, "read"))
             if can_write:
                 g.add((k, "write"))
+                g.add((k, "meta"))  # 0.6 (E70) : la migration 0005 donne Métadonnées à qui écrivait
         if can_create:
             g.add((k, "create"))
     if can_create and unclassified_create:

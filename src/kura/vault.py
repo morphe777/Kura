@@ -53,6 +53,13 @@ class NoteFile:
     mtime_ns: int
     size: int
 
+    @property
+    def class_hash(self) -> str:
+        """Empreinte pour le classifier (E70) ; front matter illisible ou fichier non UTF-8 : le fichier brut."""
+        if self.text is None or not self.parsed.ok or self.parsed.frontmatter is None:
+            return self.etag
+        return fm.content_hash(self.parsed.frontmatter, self.parsed.body)
+
     def facts(self) -> NoteFacts:
         data = self.parsed.frontmatter if self.parsed.ok else None
         if data is None:

@@ -22,7 +22,7 @@ from tests.vaultgen import fm
 
 ROOT = Path(__file__).resolve().parent.parent
 DATE_RE = r"\d{2}-\d{2}-\d{4} \d{2}:\d{2}"
-TECH_RW = {("technical", "read"), ("technical", "write")}
+TECH_RW = {("technical", "read"), ("technical", "write"), ("technical", "meta")}
 
 
 def note(env, rel: str, body: str, sens: str | None = "technical") -> None:
@@ -155,29 +155,29 @@ async def test_e62_create_note_inherits_folder_category_and_refuses_agent_choice
             assert err and d["error"] == "forbidden"
 
 
-async def test_e62_set_category_is_classifier_only(env):
+async def test_e62_folder_category_is_classifier_only(env):
+    """E62/E70 : poser la catégorie d'un dossier = capacité Classement (le classifier voit tous les dossiers)."""
     async with running_app(make_settings(env)) as app:
         svc = app.state.services
         _, rw = make_token(app, grants=TECH_RW)
-        _, cls = make_token(
-            app,
-            "classifier@test",
-            grants={("technical", "read"), ("technical", "write"), ("personal", "read"), ("personal", "write")},
-            caps={"classify"},
-        )
-        g = env.files["genki"]
+        _, cls = make_token(app, "classifier@test", grants=set(), caps={"classify"})
         async with mcp_client(app, rw) as c:
-            assert "set_category" not in {t.name for t in (await c.list_tools()).tools}
-            err, d = await call(c, "set_category", path=g, category="Personal", expected_etag=await etag(c, g))
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert not names & {"set_classification", "set_folder_category", "list_notes_index"}
+            err, d = await call(c, "set_folder_category", folder="1. Projects", category="Personal")
             assert err and d["error"] == "forbidden"
         async with mcp_client(app, cls) as c:
-            err, d = await call(c, "set_category", path=g, category="personal", expected_etag=await etag(c, g))
-            assert not err and d["category"] == "Personal", d
             err, d = await call(c, "set_folder_category", folder="1. Projects/Genki", category="Personal")
             assert not err and d["category"] == "Personal"
-        assert "kura_category: Personal" in (env.vault / g).read_text()
-        kinds = {r[0] for r in svc.db.fetchall("SELECT kind FROM change_log")}
-        assert kinds == {"category_set"}
+            err, d = await call(c, "set_folder_category", folder="")
+            assert err and d["error"] in ("invalid_argument", "invalid_path")
+            err, d = await call(c, "set_folder_category", folder="Inexistant/Dossier")
+            assert err and d["error"] == "not_found"
+            err, d = await call(c, "set_folder_category", folder="1. Projects", category="Inconnue")
+            assert err and d["error"] == "invalid_argument"
+            err, d = await call(c, "set_folder_category", folder="1. Projects", category="")
+            assert not err and d["category"] is None
+        assert {r[0] for r in svc.db.fetchall("SELECT kind FROM change_log")} == {"category_set"}
         assert svc.folders.assigned()["1. Projects/Genki"] == "Personal"
 
 
@@ -365,9 +365,11 @@ def test_e67_tokens_migrated_to_roles(env, monkeypatch, tmp_path):
     assert grants == {
         ("technical", "read"),
         ("technical", "write"),
+        ("technical", "meta"),  # migration 0005 (E70)
         ("technical", "create"),
         ("personal", "read"),
         ("personal", "write"),
+        ("personal", "meta"),
         ("personal", "create"),
         ("_unclassified", "create"),
     }
@@ -383,7 +385,7 @@ async def test_e64_move_delete_edge_cases(env):
         (env.vault / ".trash").mkdir(exist_ok=True)
         (env.vault / ".trash" / "Autre.md").write_text("déjà là\n")
         rights = {("technical", r) for r in policy.RIGHTS} | {("personal", "read")}
-        _, tok = make_token(app, grants=rights, caps={"tree", "classify"})
+        _, tok = make_token(app, grants=rights, caps={"tree"})
         async with mcp_client(app, tok) as c:
             src = "1. Projects/Genki/Doublon.md"
             err, d = await call(c, "move_note", path=src, folder="1. Projects/Genki", expected_etag=await etag(c, src))
@@ -404,20 +406,6 @@ async def test_e64_move_delete_edge_cases(env):
             a = "1. Projects/Memento/Autre.md"
             err, d = await call(c, "delete_note", path=a, expected_etag=await etag(c, a))
             assert not err and d["trash"] == ".trash/Autre 2.md"
-            # classement : erreurs
-            g = env.files["genki"]
-            err, d = await call(c, "set_category", path=g, category="Inconnue", expected_etag=await etag(c, g))
-            assert err and d["error"] == "invalid_argument"
-            err, d = await call(c, "set_category", path=g, category="Health", expected_etag=await etag(c, g))
-            assert err and d["error"] == "forbidden"  # pas d'écriture sur la catégorie cible
-            err, d = await call(c, "set_folder_category", folder="")
-            assert err and d["error"] in ("invalid_argument", "invalid_path")
-            err, d = await call(c, "set_folder_category", folder="2. Perso/Santé")
-            assert err and d["error"] == "not_found"
-            err, d = await call(c, "set_folder_category", folder="1. Projects", category="Inconnue")
-            assert err and d["error"] == "invalid_argument"
-            err, d = await call(c, "set_folder_category", folder="1. Projects", category="")
-            assert not err and d["category"] is None
 
 
 @pytest.mark.parametrize("tz", ["Europe/Paris", "Pacific/Kiritimati", "Pacific/Pago_Pago", "UTC"])

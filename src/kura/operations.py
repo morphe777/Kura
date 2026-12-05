@@ -36,6 +36,7 @@ MAX_INPUT_CHARS = 200_000
 MAX_NOTE_BYTES = 2_000_000
 MAX_NEW_FOLDER_LEVELS = 3  # sous-dossiers créés d'un coup par un agent (capacité Arborescence)
 ETAG_RE = re.compile(r"^[0-9a-f]{64}$")
+CLASS_SOURCES = ("classifier", "human")  # human : validé dans l'interface de revue du classifier (E70)
 _SLUG_BAD = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f\x7f]')
 
 
@@ -390,6 +391,9 @@ class Operations:
         body = nf.parsed.body
         out = self._summary(p, nf)
         out["frontmatter"] = jsonable(policy.public_frontmatter(nf.parsed.frontmatter or {}))
+        if "classify" in p.scope.caps:  # le classifier reçoit l'empreinte et son bloc (E70)
+            out["hash"] = nf.class_hash
+            out["kura"] = self._kura_block(nf)
         out["sections"] = md.h2_titles(body)
         out["size"] = nf.size
         if section is not None:
@@ -515,16 +519,7 @@ class Operations:
         if not isinstance(recursive, bool):
             raise OpError("invalid_argument", "recursive doit être un booléen.")
         lim = _clamp(limit, 50, 1, self.limits.list_max, "limit")
-        after = ""
-        if cursor:
-            raw_cursor = _str_arg("cursor", cursor, max_len=2000)
-            try:
-                if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_cursor):
-                    raise ValueError
-                after = base64.urlsafe_b64decode(raw_cursor + "=" * (-len(raw_cursor) % 4)).decode()
-                paths.validate_rel(after)
-            except (binascii.Error, UnicodeDecodeError, ValueError, paths.InvalidPath):
-                raise OpError("invalid_argument", "Curseur invalide.") from None
+        after = self._decode_cursor(cursor)
         prefix = _folder_prefix(folder_s)
         where, params = self._scope_sql(p)
         cond = [where]
@@ -543,9 +538,7 @@ class Operations:
         iparams = [*cparams, *([] if recursive else [len(prefix) + 1]), after, lim + 1]
         rows = self.svc.db.fetchall(sql_items, iparams)
         items = [{"path": r[0], "title": r[1], "type": r[2], "updated": r[3]} for r in rows[:lim]]
-        next_cursor = (
-            base64.urlsafe_b64encode(items[-1]["path"].encode()).decode().rstrip("=") if len(rows) > lim else None
-        )
+        next_cursor = self._encode_cursor(items[-1]["path"]) if len(rows) > lim else None
         folders: list[str] = []
         if not cursor:
             deep = self.svc.db.fetchall(
@@ -557,6 +550,25 @@ class Operations:
             if not prefix:  # racine : les sources annexes visibles apparaissent comme dossiers
                 folders += [f"{v.name}:" for v in self.svc.vault.all()[1:] if v.name in p.scope.sources]
         return OpResult({"folder": folder_s, "items": items, "folders": folders, "next_cursor": next_cursor})
+
+    @staticmethod
+    def _encode_cursor(path: str) -> str:
+        return base64.urlsafe_b64encode(path.encode()).decode().rstrip("=")
+
+    @staticmethod
+    def _decode_cursor(cursor: object) -> str:
+        """Curseur de pagination (chemin de la dernière note de la page précédente) ; vide = début."""
+        if not cursor:
+            return ""
+        raw_cursor = _str_arg("cursor", cursor, max_len=2000)
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_cursor):
+                raise ValueError
+            after = base64.urlsafe_b64decode(raw_cursor + "=" * (-len(raw_cursor) % 4)).decode()
+            paths.validate_rel(after)
+        except (binascii.Error, UnicodeDecodeError, ValueError, paths.InvalidPath):
+            raise OpError("invalid_argument", "Curseur invalide.") from None
+        return after
 
     # -- écriture -------------------------------------------------------------------------
     def _check_etag(self, expected: object) -> str:
@@ -575,6 +587,7 @@ class Operations:
         *,
         check_etag: bool = True,
         may_change: frozenset[str] = frozenset(),
+        right: str = "write",
     ) -> OpResult:
         """Écriture en place : droits, etag, champs protégés (E62, E70), ``updated`` / ``kura_last_editor``
         posés par Kura (E63, E70), écriture atomique, index, commit. ``may_change`` : champs protégés que
@@ -584,7 +597,7 @@ class Operations:
         rel, disk = self._resolve(path)
         with self.svc.vault.lock(rel):
             nf = self._read(rel, disk)
-            d = policy.write_access(p.scope, nf.facts())
+            d = policy.write_access(p.scope, nf.facts(), right)
             if not d.allowed:
                 if d.code is policy.Code.NOT_FOUND:
                     raise not_found()
@@ -702,7 +715,7 @@ class Operations:
             except ValueError:
                 raise OpError("invalid_argument", "Valeurs non sérialisables.") from None
 
-        res = self._write(p, path, expected_etag, "update_frontmatter", request_id, mutate)
+        res = self._write(p, path, expected_etag, "update_frontmatter", request_id, mutate, right="meta")
         if "title" in fields:
             res.data["guidance"] = [
                 "Le nom du fichier n'a pas changé (Kura ne renomme pas) : l'aligner sur le titre revient au "
@@ -1112,30 +1125,126 @@ class Operations:
             out["warning"] = warning
         return OpResult(out, touched=[rel], commit=sha)
 
-    # -- classement (capacité Classement, E62) --------------------------------------------
-    def set_category(
-        self, p: Principal, path: object, category: object, expected_etag: object, request_id: str
+    # -- classement (capacité Classement, E62, E70) ---------------------------------------
+    @staticmethod
+    def _kura_block(nf: NoteFile) -> dict[str, Any]:
+        d = nf.parsed.frontmatter or {}
+        return {
+            "category": d.get(policy.F_CATEGORY),
+            "confidence": d.get(policy.F_CONFIDENCE),
+            "class_source": d.get(policy.F_CLASS_SOURCE),
+            "classified_at": jsonable(d.get(policy.F_CLASSIFIED_AT)),
+            "author": d.get(policy.F_AUTHOR),
+            "last_editor": d.get(policy.F_LAST_EDITOR),
+        }
+
+    def list_notes_index(self, p: Principal, cursor: object = None, limit: object = 200) -> OpResult:
+        """Index du classifier (E70) : toutes les notes visibles, empreinte et état du classement, paginé."""
+        lim = _clamp(limit, 200, 1, 1000, "limit")
+        after = self._decode_cursor(cursor)
+        where, params = self._scope_sql(p)
+        rows = self.svc.db.fetchall(
+            "SELECT n.path, n.class_hash, n.sensitivity, n.class_source, n.author, n.mtime FROM notes n "  # noqa: S608
+            f"WHERE {where} AND n.path > ? ORDER BY n.path LIMIT ?",
+            [*params, after, lim + 1],
+        )
+        replaced = {c.name.lower(): c.replaced_by for c in self.svc.categories.list() if c.replaced_by}
+        items = []
+        for path, h, cat, src, author, mtime in rows[:lim]:
+            canon = self.svc.categories.canonical(cat) if isinstance(cat, str) else None
+            repl = replaced.get(canon.lower()) if canon else None
+            items.append(
+                {
+                    "path": path,
+                    "hash": h,
+                    "category": canon or cat,
+                    "class_source": src,
+                    "author": author,
+                    "mtime": iso(dt.datetime.fromtimestamp(int(mtime) / 1e9, dt.UTC)) if mtime else None,
+                    "replaced_by": repl,
+                    "to_classify": canon is None or repl is not None,
+                }
+            )
+        next_cursor = self._encode_cursor(items[-1]["path"]) if len(rows) > lim else None
+        return OpResult(
+            {
+                "items": items,
+                "next_cursor": next_cursor,
+                "rule": "to_classify : sans catégorie, catégorie hors catalogue ou remplacée (replaced_by). "
+                "Comparer hash à ton dernier passage : identique = rien n'a changé depuis.",
+            }
+        )
+
+    def set_classification(
+        self,
+        p: Principal,
+        path: object,
+        category: object,
+        confidence: object,
+        source: object,
+        expected_hash: object,
+        request_id: str,
     ) -> OpResult:
+        """Pose le classement (E70) : seules les clés kura_category, kura_confidence, kura_class_source et
+        kura_classified_at changent ; ni ``updated`` ni ``kura_last_editor``, et l'empreinte reste la même."""
         cat = _str_arg("category", category, max_len=64, single_line=True)
         canon = self.svc.categories.canonical(cat)
         if canon is None:
             raise OpError("invalid_argument", "Catégorie inconnue (voir list_categories).")
-        if not p.scope.has(canon.lower(), "write"):
-            raise OpError("forbidden", "Le jeton n'a pas l'écriture sur la catégorie cible.")
-
-        def mutate(nf: NoteFile) -> str:
-            assert nf.text is not None
+        target = next((c for c in self.svc.categories.list() if c.name == canon), None)
+        if target is not None and target.replaced_by:
+            raise OpError("invalid_argument", f"Catégorie remplacée par {target.replaced_by} : utiliser celle-ci.")
+        if isinstance(confidence, bool) or not isinstance(confidence, int | float) or not 0 <= confidence <= 1:
+            raise OpError("invalid_argument", "confidence : nombre entre 0 et 1.")
+        if source not in CLASS_SOURCES:
+            raise OpError("invalid_argument", f"source : {' ou '.join(CLASS_SOURCES)}.")
+        if not isinstance(expected_hash, str) or not ETAG_RE.match(expected_hash):
+            raise OpError("conflict", "expected_hash manquant ou invalide : relire la note (read_note).")
+        rel, disk = self._resolve(path)
+        with self.svc.vault.lock(rel):
+            nf = self._read(rel, disk)
+            if not policy.visibility(p.scope, nf.facts()).allowed:
+                raise not_found()
+            if not self.svc.vault.is_writable(rel):
+                raise OpError("forbidden", "Source en lecture seule.")
+            if nf.text is None or not nf.parsed.ok:
+                raise OpError("invalid_argument", "Front matter illisible : à réparer dans Obsidian.")
+            if nf.class_hash != expected_hash:
+                raise OpError("conflict", "La note a changé depuis la lecture : relire puis reclasser.")
+            current = (nf.parsed.frontmatter or {}).get(policy.F_CLASS_SOURCE)
+            if current == "human" and source == "classifier":
+                raise OpError("forbidden", "Classement validé par un humain : le classifier ne le remplace pas.")
+            fields = {
+                policy.F_CATEGORY: canon,
+                policy.F_CONFIDENCE: round(float(confidence), 4),
+                policy.F_CLASS_SOURCE: source,
+                policy.F_CLASSIFIED_AT: fm_now(),
+            }
             try:
-                return fmod.update_text(nf.text, {policy.F_CATEGORY: canon})
+                new_text = fmod.update_text(nf.text, fields)
             except ValueError:
                 raise OpError("invalid_argument", "Front matter non modifiable.") from None
-
-        res = self._write(
-            p, path, expected_etag, "set_category", request_id, mutate, may_change=frozenset({policy.F_CATEGORY})
-        )
-        self._log_change("category_set", res.data["path"], p, category=canon.lower())
-        res.data["category"] = canon
-        return res
+            self._assert_protected_unchanged(nf, new_text, policy.CLASSIFICATION_FIELDS)
+            self.svc.vault.atomic_write(disk, new_text.encode("utf-8"))
+            written = self.svc.vault.read_disk(rel, disk)
+            if written.class_hash != nf.class_hash:  # garde-fou : le classement ne touche pas au contenu
+                raise OpError("internal", "Empreinte modifiée par le classement.")
+            self.svc.indexer.index_note(written)
+            sha, warning = self.svc.git_for(rel).commit_agent_write(
+                disk, token_name=p.name, token_id=p.token_id, tool="set_classification", request_id=request_id
+            )
+        self._log_change("category_set", rel, p, category=canon.lower())
+        out: dict[str, Any] = {
+            "path": rel,
+            "category": canon,
+            "class_source": source,
+            "hash": written.class_hash,
+            "etag": written.etag,
+            "commit": sha,
+        }
+        if warning:
+            out["warning"] = warning
+        return OpResult(out, touched=[rel], commit=sha)
 
     def set_folder_category(self, p: Principal, folder: object, category: object = None) -> OpResult:
         _src, dest = self._parse_folder(folder)

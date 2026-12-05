@@ -286,10 +286,30 @@ TOOLS: tuple[ToolDef, ...] = (
         read_only=False,
     ),
     ToolDef(
-        "set_category",
-        "CLASSIFIER : change la catégorie (kura_category) d'une note. Exige l'etag lu.",
-        lambda o, p, rid, a: o.set_category(p, request_id=rid, **a),
-        (_PATH, Param("category", str, "Nom technique de la catégorie (list_categories)."), _ETAG),
+        "list_notes_index",
+        "CLASSIFIER : toutes les notes visibles avec leur empreinte (hash, hors clés kura_*), catégorie, source du "
+        "classement, auteur (ai = créée par un agent, null = par un humain) et date ; to_classify signale les "
+        "notes sans catégorie, hors catalogue ou d'une catégorie remplacée. Paginé.",
+        lambda o, p, rid, a: o.list_notes_index(p, **a),
+        (
+            Param("cursor", str | None, "next_cursor de la page précédente.", None),
+            Param("limit", int, "Taille de page (1-1000).", 200),
+        ),
+    ),
+    ToolDef(
+        "set_classification",
+        "CLASSIFIER : pose le classement d'une note (kura_category, kura_confidence, kura_class_source, "
+        "kura_classified_at), rien d'autre. Exige le hash lu (read_note ou list_notes_index) : refusé si la note "
+        "a changé, si la catégorie est inconnue ou remplacée, ou si un humain a validé et que source vaut "
+        "classifier.",
+        lambda o, p, rid, a: o.set_classification(p, request_id=rid, **a),
+        (
+            _PATH,
+            Param("category", str, "Nom technique de la catégorie (list_categories)."),
+            Param("confidence", float, "Confiance, de 0 à 1."),
+            Param("source", str, "classifier, ou human (validé dans l'interface de revue)."),
+            Param("expected_hash", str, "hash renvoyé par read_note ou list_notes_index."),
+        ),
         read_only=False,
     ),
     ToolDef(

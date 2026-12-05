@@ -7,7 +7,9 @@ listes ; le corps de la note n'est jamais réécrit par ce module.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -79,6 +81,18 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, bytes):
         return "<binary>"
     return value
+
+
+def content_hash(frontmatter: dict[str, Any], body: str) -> str:
+    """Empreinte du contenu pour le classifier (E70) : SHA-256 du front matter SANS les clés ``kura_*``,
+    normalisé (JSON trié), puis du corps. Poser le classement ne la change donc pas ; toute autre
+    modification (corps, clé libre, dates) la change."""
+    kept = {k: v for k, v in frontmatter.items() if not str(k).lower().startswith("kura_")}
+    canon = json.dumps(jsonable(kept), sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    h = hashlib.sha256(canon.encode("utf-8"))
+    h.update(b"\n\x00\n")
+    h.update(body.encode("utf-8"))
+    return h.hexdigest()
 
 
 def _rt_yaml() -> YAML:
