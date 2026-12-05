@@ -319,3 +319,32 @@ async def test_e70_auto_frontmatter_switch_in_admin(env):
         form.pop("auto_frontmatter")
         r = await c.post("/admin/settings", data=form)
         assert r.status_code == 303 and app.state.services.runtime.auto_frontmatter() is False
+
+
+def test_e70_migration_0005_on_populated_05_database(env, monkeypatch, tmp_path):
+    """Base 0.5 en service (rôles, droits, notes indexées) → 0005 : Métadonnées là où il y avait Écriture,
+    liens rôle ↔ jeton intacts, notes à réindexer."""
+    from kura import db as dbmod
+
+    real = dbmod._migrations()
+    monkeypatch.setattr(dbmod, "_migrations", lambda: [m for m in real if m[0] < 5])
+    d = dbmod.Database(tmp_path / "k.db")
+    d.migrate()
+    d.execute(
+        "INSERT INTO roles (id, name, description, caps, created_at, updated_at) VALUES (7,'Rédacteur','','[]','x','x')"
+    )
+    d.execute(
+        "INSERT INTO role_rights (role_id, category, \"right\") VALUES (7,'technical','read'), "
+        "(7,'technical','write'), (7,'_unclassified','create')"
+    )
+    d.execute("INSERT INTO notes (path, title, mtime, size, indexed_at) VALUES ('a.md', 'a', 123, 1, 'x')")
+    monkeypatch.setattr(dbmod, "_migrations", lambda: real)
+    d.migrate(backup_dir=tmp_path)
+    grants = {(r[0], r[1]) for r in d.fetchall('SELECT category, "right" FROM role_rights WHERE role_id=7')}
+    assert grants == {("technical", "read"), ("technical", "write"), ("technical", "meta"), ("_unclassified", "create")}
+    assert d.scalar("SELECT mtime FROM notes WHERE path='a.md'") == 0
+    d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (7, 'health', 'meta')")
+    with pytest.raises(Exception, match="CHECK"):
+        d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (7, 'health', 'admin')")
+    with pytest.raises(Exception, match="FOREIGN KEY"):
+        d.execute("INSERT INTO role_rights (role_id, category, \"right\") VALUES (99, 'health', 'read')")

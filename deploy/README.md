@@ -134,13 +134,13 @@ Adapter `deploy/pf.kura.conf.example` : 8443 (MCP) et 8444 (admin) depuis l'IP d
 
 ## 8. Jetons et clients
 
-0. *Rôles → Nouveau rôle* : cocher les droits par catégorie (Lecture, Écriture, Création, Déplacement, Suppression) et les capacités. Exemple de rôle **Classifier** : Lecture + Écriture + Déplacement sur toutes les catégories **et « Non classée »**, capacités Arborescence et Classement. Depuis 0.5, chaque ancien jeton a un rôle « Jeton <nom> » qui reproduit ses droits 0.4.
+0. *Rôles → Nouveau rôle* : cocher les droits par catégorie (Lecture, Écriture du corps, Métadonnées du front matter, Création, Déplacement, Suppression) et les capacités. Rôle **Classifier** (0.6) : cocher **seulement** la capacité Classement, aucun droit ; elle donne la lecture de toutes les catégories et de « Non classée », et le jeton du classifier ne porte que ce rôle.
 1. *Jetons → Nouveau jeton* : une paire agent + LLM par jeton, avec les rôles et dossiers minimaux. Le jeton s'affiche **une seule fois**, avec les extraits `claude mcp add` et `.mcp.json`.
 2. Vérifier l'**Aperçu de visibilité** de chaque jeton.
 3. Tester depuis chaque agent avec l'outil `whoami`, puis `search_notes`.
 
 4. Processus externes (sans MCP) : même jeton sur l'**API REST** `https://kura-mcp.example.test/api/v1/tools` (voir `docs/API.md`).
-5. *Catégories* : la liste des catégories (`sensitivity`) se gère dans l'admin. *Arborescence* : donner une catégorie aux dossiers de 1er niveau pour que les agents sachent où écrire (`list_folders`).
+5. *Catégories* : la liste des catégories (`kura_category` dans les notes) se gère dans l'admin ; la description (10 000 caractères) est la définition lue par le classifier. *Arborescence* : donner une catégorie aux dossiers de 1er niveau pour que les agents sachent où écrire (`list_folders`).
 
 ### Notifications Telegram (optionnel)
 
@@ -173,5 +173,11 @@ Démonter `/mnt/kb` sur ava-gui et **retirer l'accès SMB de `agents-share`**. S
 1. Construire `kura:x.y.z`, mettre à jour `KURA_VERSION` dans la stack, puis *Update the stack*.
 2. Les migrations SQLite s'appliquent au démarrage, avec une sauvegarde automatique de la base juste avant.
 3. Retour arrière : image précédente, plus restauration de la base si une migration a eu lieu.
+
+**Passage à 0.6 (front matter `kura_*`) :**
+1. Après la mise à jour, les notes qui n'ont que l'ancien `sensitivity:` sont **non classées** (invisibles des agents, sauf du classifier) : rien ne fuit, mais rien n'est lisible avant la reprise.
+2. *Administration → Gardien du front matter* : le compteur « note(s) à compléter » dit combien de notes Kura va reprendre.
+3. **Après le T-FS**, cocher « Ajout automatique du front matter » : chaque minute, 50 notes inchangées depuis 5 min reçoivent `kura_id` et leurs anciennes clés passent en `kura_*` (`sensitivity` → `kura_category`…), un commit git par passage. Le compteur tombe à 0 en quelques minutes.
+4. Laisser l'interrupteur activé : les nouvelles notes écrites dans Obsidian sont complétées de la même façon.
 
 **Copie hors machine :** elle est **tirée** par le homelab (rsync/SSH depuis PBS, ou Time Machine vers le NAS). Rien ne part vers internet. iCloud n'est pas une sauvegarde.

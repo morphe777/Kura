@@ -3,10 +3,31 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
-## [Non publié]
+## [0.6.0] - 2026-12-05
+
+Classifier local et front matter `kura_*` (E70). Détail et règles : `docs/ECARTS.md` E70.
+
+### Ajouté
+- **Outils du classifier** : `list_notes_index` (toutes les notes, paginé : empreinte, catégorie, source du classement, auteur, date, `to_classify`, `replaced_by`) et `set_classification` (catégorie, confiance, source `classifier` ou `human`, contrôle de l'empreinte attendue).
+- **Empreinte de contenu** par note : SHA-256 du front matter sans les clés `kura_*` et du corps, gardée dans l'index. Poser le classement ne la change pas.
+- **Droit « Métadonnées »** dans les rôles : modifier le front matter (hors `kura_*`), séparé d'« Écriture » (corps de la note).
+- **Front matter libre** : un agent peut poser toute clé (ex. `due`, `priority`) par `update_frontmatter` ou `create_note(frontmatter=…)`, hors clés protégées.
+- **Ajout automatique du front matter** (Administration, désactivé par défaut) : `kura_id` posé sur les notes écrites dans Obsidian, anciennes clés reprises en `kura_*`, compteur des notes à compléter.
+- `kura_author: ai` sur les notes créées par un agent.
+- `docs/BACKLOG.md` : suites du classifier non implémentées.
 
 ### Modifié
-- Catégories : description jusqu'à 10 000 caractères (500 avant), saisie dans un champ multiligne ; `list_categories` la renvoie entière au classifier. Aperçu sur deux lignes dans la liste (E69).
+- Clés gérées par Kura sous le préfixe `kura_` : `kura_id`, `kura_category` (remplace `sensitivity`), `kura_agent_edit`, `kura_last_editor` (remplace `updated_by`). Toute clé `kura_*` est refusée aux agents. `created` / `updated` inchangés.
+- `read_note` : front matter sans les clés `kura_*`, champ `category` (catégorie qui fait foi). Le classifier reçoit en plus `hash` et un bloc `kura`.
+- Sorties des outils : `sensitivity` devient `category` ; dans `list_changes`, `updated_by` devient `last_editor`. `create_note` n'a plus d'argument `sensitivity`.
+- Capacité **Classement** : lecture de toutes les catégories et de « Non classée », aucun autre droit (rôle et jeton dédiés). `set_category` est remplacé par `set_classification`, qui n'écrit ni `updated` ni `kura_last_editor`.
+- Catégorie remplacée : la nouvelle catégorie fait foi pour les droits.
+- Une note sans front matter est non classée (visible du seul rôle « Non classée ») au lieu d'être invisible ; la première écriture crée son front matter.
+- Catégories : description jusqu'à 10 000 caractères (500 avant), champ multiligne, aperçu sur deux lignes dans la liste (E69).
+
+### Migration
+- 0005 : droit `meta` dans les rôles (donné là où il y avait `write`), colonnes du classifier dans l'index, réindexation complète.
+- Les notes qui n'ont que `sensitivity:` sont non classées jusqu'à leur reprise par l'ajout automatique du front matter (à activer après le T-FS).
 
 ## [0.5.1] - 2026-12-04
 
