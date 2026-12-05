@@ -22,6 +22,8 @@
 <fieldset><legend class="lbl">Gardien du front matter{{ info("settings_guardian") }}</legend>
 <div class="tags spaced">{% for f in core_protected %}<code>{{ f }}</code>{% endfor %}</div>
 <label for="f-prot">{{ lbl("Champs protégés en plus", "protected_fields") }}<textarea id="f-prot" name="protected_fields" rows="3" placeholder="status">{{ protected_fields }}</textarea></label>
+<input type="hidden" name="auto_frontmatter_shown" value="1">
+<label class="check" for="f-autofm"><input type="checkbox" id="f-autofm" name="auto_frontmatter" {% if auto_frontmatter %}checked{% endif %}> Ajout automatique du front matter {{ info("auto_frontmatter") }} <span class="tag{{ ' warn' if frontmatter_pending else ' ok' }}">{{ frontmatter_pending }} note(s) à compléter</span></label>
 </fieldset>
 <fieldset><legend class="lbl">Réseau applicatif{{ info("settings_network") }}{% if not trust_source_ip %}<span class="tag warn">non appliqués</span>{% else %}<span class="tag ok">appliqués</span>{% endif %}</legend>
 <div class="tags spaced">{% for h in server.public_hostnames %}<code>{{ h }}</code>{% endfor %}<code>port {{ server.port }}</code></div>

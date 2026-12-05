@@ -42,6 +42,7 @@ from kura.categories import DESCRIPTION_MAX, LEVEL_LABEL, LEVEL_TONE, LEVELS, Ca
 from kura.httpsec import client_ip, host_allowed, origin_allowed
 from kura.indexer import UNCLASSIFIED_SQL, note_row_facts_sql
 from kura.logs import redact_text
+from kura.normalize import pending_count
 from kura.notify import WEEKDAYS, Notifier, NotifyError, folder_anomalies, inbox_counts
 from kura.roles import CAP_LABEL, RIGHT_LABEL, RIGHT_SHORT, RoleError
 from kura.services import Services
@@ -899,6 +900,8 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             inbox_threshold=rt.inbox_alert_threshold(),
             core_protected=[f"{policy.KURA_PREFIX}*", *sorted(policy.PROTECTED_FIELDS)],
             protected_fields="\n".join(rt.protected_fields()),
+            auto_frontmatter=rt.auto_frontmatter(),
+            frontmatter_pending=pending_count(svc),
             inbox=inbox_counts(svc),
             telegram=notifier.config(),
             totp_enabled=A.sec.totp_enabled(),
@@ -945,6 +948,8 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 values[k] = int(v)
             if "protected_fields" in f:
                 values["protected_fields"] = _lines(f.get("protected_fields"))
+            if "auto_frontmatter_shown" in f:  # case à cocher : absente du formulaire quand décochée
+                values["auto_frontmatter"] = "auto_frontmatter" in f
             if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
                 raise ValueError("ces CIDR admin excluraient votre propre adresse")
             svc.runtime.validate_and_save(values)

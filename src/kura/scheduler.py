@@ -59,6 +59,10 @@ class Scheduler:
         jobs: list[tuple[str, Callable[[], float], Callable[[], object]]] = []
         rescan = float(s.vault.rescan_seconds) if not s.vault.watch else 600.0
         jobs.append(("rescan", lambda: rescan, self.svc.indexer.scan))
+        # E70 : ajout automatique du front matter (sans effet tant que l'interrupteur est désactivé).
+        from kura.normalize import normalize
+
+        jobs.append(("frontmatter", lambda: 60.0, lambda: normalize(self.svc)))
         if s.git.enabled:
             jobs.append(("git_sweep", lambda: s.git.sweep_minutes * 60.0, self._sweep))
         jobs.append(("housekeeping", lambda: 6 * 3600.0, lambda: purge_housekeeping(self.svc)))

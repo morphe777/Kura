@@ -45,6 +45,7 @@ EDITABLE_SETTINGS = (
     "audit_retention_days",
     "inbox_alert_threshold",
     "protected_fields",
+    "auto_frontmatter",
 )
 
 DEFAULT_INBOX_ALERT = 20
@@ -97,6 +98,10 @@ class Runtime:
         """Champs du front matter protégés EN PLUS du noyau fixe (E62), réglés dans l'administration."""
         return tuple(str(x) for x in self.get("protected_fields", []))
 
+    def auto_frontmatter(self) -> bool:
+        """Ajout automatique du front matter (E70) : désactivé par défaut."""
+        return bool(self.get("auto_frontmatter", False))
+
     def inbox_alert_threshold(self) -> int:
         return int(self.get("inbox_alert_threshold", DEFAULT_INBOX_ALERT))
 
@@ -126,6 +131,10 @@ class Runtime:
                 if not isinstance(v, list) or not all(isinstance(x, str) and FIELD_RE.match(x) for x in v):
                     raise ValueError("champs protégés : un nom de champ par ligne (lettres, chiffres, _ et -)")
                 clean[k] = sorted(set(v) - PROTECTED_FIELDS)
+            elif k == "auto_frontmatter":
+                if not isinstance(v, bool):
+                    raise ValueError("auto_frontmatter : booléen attendu")
+                clean[k] = v
             elif k in ("agent_allowed_cidrs", "admin_allowed_cidrs"):
                 if not isinstance(v, list):
                     raise ValueError("liste de CIDR attendue")

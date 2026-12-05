@@ -134,6 +134,13 @@ HELP: dict[str, str] = {
     "- Classement donne la **lecture de toutes les catégories** et ne se combine avec **aucun autre droit** "
     "(rôle et jeton dédiés)",
     # -- Gardien du front matter -------------------------------------------------------
+    "auto_frontmatter": "Kura complète **lui-même** le front matter des notes écrites dans Obsidian :\n"
+    "- ajoute `kura_id` (crée le front matter s'il manque)\n"
+    "- reprend les anciennes clés : `sensitivity` → `kura_category`, `id` → `kura_id`, `agent_edit` → "
+    "`kura_agent_edit`, `updated_by` → `kura_last_editor`\n"
+    "- seulement les notes **inchangées depuis 5 min**, 50 par minute, un commit git par passage\n"
+    "- ne touche ni au corps, ni à `created` / `updated`\n"
+    "- **Prérequis** : T-FS réussi (Kura écrit dans le vault)",
     "protected_fields": "Champs du front matter qu'**aucun agent** ne peut modifier, en plus du noyau fixe.\n"
     "- Un nom de champ par ligne, ex. `status`\n"
     "- Le classifier passe aussi par cette règle",

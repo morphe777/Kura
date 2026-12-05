@@ -237,3 +237,85 @@ async def test_e70_set_classification_refusals(env):
                 c, "set_classification", path=g, category="Personal", confidence=1, source="human", expected_hash=h
             )
             assert err and d["error"] == "conflict"
+
+
+# -- Ajout automatique du front matter (E70) ------------------------------------------------------
+
+
+def test_e70_auto_frontmatter_off_by_default_then_completes_and_migrates(env, monkeypatch):
+    import subprocess
+    import time
+
+    from kura import normalize as nmod
+    from kura.normalize import normalize, pending_count
+
+    monkeypatch.setattr(nmod, "BATCH", 10)
+    from kura.services import build_services
+
+    legacy = env.vault / "Ancienne.md"
+    legacy.write_text(
+        "---\nid: 01OLD\ntitle: Ancienne\nsensitivity: health\nagent_edit: false\ncreated: 01-11-2026 10:00\n"
+        "updated: 02-11-2026 11:00\nupdated_by: mehdi\nstatus: todo\n---\nCorps intact.\n"
+    )
+    svc = build_services(make_settings(env))
+    svc.indexer.scan()
+    later = time.time() + 3600  # toutes les notes sont « stables »
+    pending = pending_count(svc)
+    assert pending >= 30  # le vault de test est au format d'avant 0.6
+    assert normalize(svc, now=later).done == []  # interrupteur désactivé par défaut
+    svc.runtime.validate_and_save({"auto_frontmatter": True})
+    nofm_before = (env.vault / env.files["nofm"]).read_text()
+    assert normalize(svc).done == []  # notes modifiées il y a moins de 5 minutes : pas touchées
+    stats = normalize(svc, now=later)
+    assert len(stats.done) == 10 and stats.errors == 0 and len(stats.commits) == 1  # lot borné, un commit
+    while normalize(svc, now=later).done:
+        pass
+    assert pending_count(svc) == 0
+    fm = fmod.parse(legacy.read_text())
+    assert fm.body == "Corps intact.\n"
+    assert fm.frontmatter == {
+        "title": "Ancienne",
+        "created": "01-11-2026 10:00",
+        "updated": "02-11-2026 11:00",
+        "status": "todo",
+        "kura_id": "01OLD",
+        "kura_category": "health",
+        "kura_agent_edit": False,
+        "kura_last_editor": "mehdi",
+    }
+    nofm = fmod.parse((env.vault / env.files["nofm"]).read_text())
+    assert set(nofm.frontmatter) == {"kura_id"} and nofm.body == nofm_before
+    assert "kura_author" not in nofm.frontmatter  # créée par un humain
+    # front matter illisible : jamais réparé
+    assert (env.vault / env.files["badyaml"]).read_text().startswith("---\ntitle: [non fermé")
+    log = subprocess.run(
+        ["git", f"--git-dir={env.git_dir}", "log", "--format=%an %s", "-n", "1"], capture_output=True, text=True
+    ).stdout
+    assert log.startswith("kura kura(frontmatter): ")
+    with pytest.raises(ValueError):
+        svc.runtime.validate_and_save({"auto_frontmatter": "oui"})
+
+
+async def test_e70_auto_frontmatter_switch_in_admin(env):
+    from tests.test_admin import logged_in, page_csrf
+
+    async with running_app(make_settings(env)) as app:
+        c = await logged_in(app)
+        r = await c.get("/admin/settings")
+        assert 'name="auto_frontmatter"' in r.text and "note(s) à compléter" in r.text
+        csrf = await page_csrf(c, "/admin/settings")
+        form = {
+            "csrf_token": csrf,
+            "inbox_dir": "0. Inbox-Agents",
+            "auto_frontmatter_shown": "1",
+            "auto_frontmatter": "on",
+            **{k: "100" for k in ("rate_per_min", "rate_per_day", "bytes_per_hour", "breaker_notes")},
+            "breaker_window_min": "10",
+            "audit_retention_days": "365",
+        }
+        r = await c.post("/admin/settings", data=form)
+        assert r.status_code == 303, r.text
+        assert app.state.services.runtime.auto_frontmatter() is True
+        form.pop("auto_frontmatter")
+        r = await c.post("/admin/settings", data=form)
+        assert r.status_code == 303 and app.state.services.runtime.auto_frontmatter() is False

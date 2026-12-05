@@ -157,16 +157,20 @@ class GitWriter:
         tool: str,
         request_id: str,
         removed: tuple[Path, ...] = (),
+        others: tuple[Path, ...] = (),
     ) -> str | None:
         """Commit du seul fichier ``disk_path`` (et des fichiers ``removed`` disparus : déplacement,
-        suppression). Renvoie le SHA, ou None si rien à commiter. Lève :class:`GitError` en cas d'échec."""
+        suppression ; ``others`` : autres fichiers d'un même lot, E70). Renvoie le SHA, ou None si rien
+        à commiter. Lève :class:`GitError` en cas d'échec."""
         if not self.enabled:
             return None
-        rels = [self.disk_rel(d) for d in (disk_path, *removed)]
+        rels = [self.disk_rel(d) for d in (disk_path, *others, *removed)]
         if any(r.startswith("..") for r in rels):
             raise GitError("chemin hors work-tree")
+        more = f" (+{len(others)})" if others else ""
         message = (
-            f"kura({tool}): {rels[0]}\n\nKB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
+            f"kura({tool}): {rels[0]}{more}\n\n"
+            f"KB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
         )
         with self.locked():
             # Un chemin absent du disque ET jamais suivi n'a rien à commiter (pathspec refusé par git).
