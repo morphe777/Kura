@@ -22,7 +22,7 @@ from pathlib import Path
 
 from kura import frontmatter as fm
 from kura import paths
-from kura.policy import NoteFacts
+from kura.policy import F_AGENT_EDIT, F_CATEGORY, NoteFacts
 
 log = logging.getLogger("kura.vault")
 
@@ -60,9 +60,9 @@ class NoteFile:
         return NoteFacts(
             path=self.rel,
             frontmatter_ok=True,
-            sensitivity=data.get("sensitivity"),
+            category=data.get(F_CATEGORY),
             projects=data.get("projects"),
-            agent_edit=data.get("agent_edit", True),
+            agent_edit=data.get(F_AGENT_EDIT, True),
         )
 
 
@@ -147,16 +147,14 @@ class Vault:
         return paths.safe_resolve(self.root, rel, expect="file")
 
     def _classify(self, parsed: fm.ParsedNote) -> fm.ParsedNote:
-        """Source en lecture seule avec ``default_sensitivity`` : une note sans front matter ou
-        sans ``sensitivity`` prend cette valeur (jamais écrite : la source n'est pas modifiable).
+        """Source en lecture seule avec ``default_sensitivity`` : une note sans ``kura_category`` (ou
+        sans front matter) prend cette catégorie (jamais écrite : la source n'est pas modifiable).
         Un front matter invalide reste invalide (deny by default)."""
         if self.default_sensitivity is None or self.writable:
             return parsed
-        if not parsed.has_frontmatter:
-            return fm.ParsedNote(True, {"sensitivity": self.default_sensitivity}, None, "", "", parsed.body)
-        if parsed.ok and parsed.frontmatter is not None and "sensitivity" not in parsed.frontmatter:
-            data = dict(parsed.frontmatter) | {"sensitivity": self.default_sensitivity}
-            return fm.ParsedNote(True, data, None, parsed.fm_block, parsed.fm_yaml, parsed.body)
+        if parsed.ok and parsed.frontmatter is not None and F_CATEGORY not in parsed.frontmatter:
+            data = dict(parsed.frontmatter) | {F_CATEGORY: self.default_sensitivity}
+            return fm.ParsedNote(parsed.has_frontmatter, data, None, parsed.fm_block, parsed.fm_yaml, parsed.body)
         return parsed
 
     def read_disk(self, rel: str, disk: Path) -> NoteFile:

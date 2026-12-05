@@ -19,8 +19,8 @@ def _docs(env):
     root = env.root / "docs"
     (root / "guides").mkdir(parents=True)
     (root / "guides" / "install.md").write_text("# Installer\n\nÉtapes kubernetes.\n")
-    (root / "guides" / "secret.md").write_text("---\nsensitivity: finance\n---\nkubernetes budget\n")
-    (root / "broken.md").write_text("---\nsensitivity: [\n---\nkubernetes cassé\n")
+    (root / "guides" / "secret.md").write_text("---\nkura_category: finance\n---\nkubernetes budget\n")
+    (root / "broken.md").write_text("---\nkura_category: [\n---\nkubernetes cassé\n")
     (root / "top.md").write_text("---\ntitle: Haut\n---\nkubernetes racine\n")
     (root / ".cache").mkdir()
     (root / ".cache" / "x.md").write_text("caché kubernetes\n")
@@ -31,7 +31,7 @@ def _lab(env):
     """Source « lab » en écriture, avec son propre dépôt git."""
     root = env.root / "lab"
     root.mkdir()
-    (root / "carnet.md").write_text("---\nsensitivity: technical\n---\n# Carnet\n\nlabo kubernetes\n")
+    (root / "carnet.md").write_text("---\nkura_category: technical\n---\n# Carnet\n\nlabo kubernetes\n")
     init_git(env.root / "lab.git", root)
     return root
 
@@ -132,13 +132,13 @@ def test_index_and_read_only_source(env):
     svc.indexer.scan()
     rows = {r[0]: r[1] for r in svc.db.fetchall("SELECT path, sensitivity FROM notes")}
     assert rows["docs:guides/install.md"] == "technical"  # default_sensitivity (sans front matter)
-    assert rows["docs:top.md"] == "technical"  # front matter sans sensitivity
+    assert rows["docs:top.md"] == "technical"  # front matter sans kura_category
     assert rows["docs:guides/secret.md"] == "finance"  # la valeur explicite prime
     assert rows["docs:broken.md"] is None  # front matter invalide : reste non classé
     assert "docs:.cache/x.md" not in rows and "lab:carnet.md" in rows
     assert env.files["genki"] in rows  # vault principal : chemins nus
     nf = svc.vault.read("docs:guides/install.md")
-    assert nf.rel == "docs:guides/install.md" and nf.parsed.frontmatter == {"sensitivity": "technical"}
+    assert nf.rel == "docs:guides/install.md" and nf.parsed.frontmatter == {"kura_category": "technical"}
     assert (env.root / "docs/guides/install.md").read_text().startswith("# Installer")  # jamais écrit
     assert svc.vault.is_writable("lab:carnet.md") and not svc.vault.is_writable("docs:top.md")
     assert not svc.vault.is_writable("zzz:x.md")

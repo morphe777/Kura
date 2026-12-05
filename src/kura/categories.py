@@ -22,6 +22,7 @@ from typing import Any
 
 from kura.db import Database
 from kura.paths import InvalidPath, join_source, split_source, validate_rel
+from kura.policy import resolve_replacements
 from kura.util import iso
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,31}$")
@@ -71,6 +72,15 @@ class Category:
         }
 
 
+# E69 : la description définit la catégorie pour le classifier (ce qui y entre, ce qui n'y entre pas).
+DESCRIPTION_MAX = 10_000
+
+
+def _clean_description(text: str) -> str:
+    """Fins de ligne normalisées (un navigateur envoie CRLF) et blancs de bord retirés."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 class CategoryStore:
     """Catalogue en base, avec un cache des noms invalidé à chaque modification."""
 
@@ -98,6 +108,11 @@ class CategoryStore:
             if self._names is None:
                 self._names = frozenset(r[0] for r in self.db.fetchall("SELECT name FROM categories"))
             return self._names
+
+    def replacements(self) -> tuple[tuple[str, str], ...]:
+        """Catégories remplacées (E70) : ancienne clé → clé qui fait foi (fin de chaîne)."""
+        rows = self.db.fetchall("SELECT name, replaced_by FROM categories")
+        return resolve_replacements({str(n).lower(): (str(r).lower() if r else None) for n, r in rows})
 
     def keys(self) -> frozenset[str]:
         """Clés de comparaison (minuscules) : ce que la politique reçoit dans le Scope."""
@@ -154,8 +169,8 @@ class CategoryStore:
     def _check(self, label: str, description: str, level: int, replaced_by: str | None, name: str) -> None:
         if not label.strip() or len(label) > 64:
             raise CategoryError("libellé requis (64 caractères max)")
-        if len(description) > 500:
-            raise CategoryError("description : 500 caractères max")
+        if len(description) > DESCRIPTION_MAX:
+            raise CategoryError(f"description : {DESCRIPTION_MAX} caractères max")
         if level not in LEVEL_LABEL:
             raise CategoryError("niveau : 0 à 4")
         if replaced_by is not None:
@@ -174,11 +189,12 @@ class CategoryStore:
             )
         if self.canonical(name) is not None:
             raise CategoryError("cette catégorie existe déjà")
+        description = _clean_description(description)
         self._check(label, description, level, None, name)
         now = iso()
         self.db.execute(
             "INSERT INTO categories (name, label, description, level, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-            (name, label.strip(), description.strip(), level, now, now),
+            (name, label.strip(), description, level, now, now),
         )
         self._invalidate()
         return name
@@ -189,12 +205,13 @@ class CategoryStore:
         if found is None:
             raise CategoryError("catégorie inconnue")
         name = found
+        description = _clean_description(description)
         self._check(label, description, level, replaced_by, name)
         if replaced_by is not None:
             replaced_by = self.canonical(replaced_by)
         self.db.execute(
             "UPDATE categories SET label=?, description=?, level=?, replaced_by=?, updated_at=? WHERE name=?",
-            (label.strip(), description.strip(), level, replaced_by, iso(), name),
+            (label.strip(), description, level, replaced_by, iso(), name),
         )
         self._invalidate()
 

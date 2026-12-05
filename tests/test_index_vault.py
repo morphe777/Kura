@@ -23,7 +23,9 @@ from tests.vaultgen import GENKI
 
 def test_parse_variants():
     assert fmod.parse(GENKI).ok
-    assert fmod.parse("pas de fm").error == "front matter absent"
+    # E70 : pas de front matter = front matter vide (note « non classée »), pas une erreur.
+    nofm = fmod.parse("pas de fm")
+    assert nofm.ok and nofm.frontmatter == {} and not nofm.has_frontmatter and nofm.body == "pas de fm"
     assert fmod.parse("---\ntitle: x\n").error == "front matter non fermé"
     assert "YAML invalide" in fmod.parse("---\ntitle: [x\n---\n").error
     assert fmod.parse("---\n- a\n---\n").error == "front matter n'est pas un dictionnaire"
@@ -39,18 +41,18 @@ def test_update_preserves_order_unknown_keys_and_comments():
     block, inner, body = fmod.split(out)
     keys = [line.split(":")[0] for line in inner.splitlines() if line and not line.startswith(" ")]
     assert keys == [
-        "id",
+        "kura_id",
         "title",
         "type",
         "domain",
-        "sensitivity",
+        "kura_category",
         "projects",
-        "agent_edit",
+        "kura_agent_edit",
         "status",
         "custom_key",
         "created",
         "updated",
-        "updated_by",
+        "kura_last_editor",
         "tags",
     ]
     assert "# commentaire conservé" in inner
@@ -67,8 +69,13 @@ def test_update_new_key_appended_and_dates():
     data = fmod.parse(out).frontmatter
     assert data["updated"] == dt.date(2026, 12, 3)
     assert "updated: 2026-12-03" in out
+    # E70 : sans front matter, le bloc est créé ; un front matter invalide reste refusé.
+    assert fmod.update_text("pas de fm", {"a": 1}) == "---\na: 1\n---\npas de fm"
     with pytest.raises(ValueError):
-        fmod.update_text("pas de fm", {"a": 1})
+        fmod.update_text("---\ntitle: [x\n---\n", {"a": 1})
+    # Retrait de clés (reprise des anciennes clés, E70).
+    out = fmod.update_text(GENKI, {"kura_category": "technical"}, remove=("custom_key",))
+    assert "custom_key" not in fmod.parse(out).frontmatter
 
 
 def test_render_new():
@@ -133,7 +140,7 @@ def test_read_and_etag(env):
     v = _vault(env)
     nf = v.read(env.files["genki"])
     assert nf.etag == etag_of((env.vault / env.files["genki"]).read_bytes())
-    assert nf.facts().sensitivity == "technical"
+    assert nf.facts().category == "technical"
     with pytest.raises(PathNotFound):
         v.read("lien-externe.md")
     with pytest.raises(InvalidPath):

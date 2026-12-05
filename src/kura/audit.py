@@ -31,8 +31,11 @@ _KEEP = {
     "cursor",
     "section",
     "heading",
-    "sensitivity",
+    "category",
+    "confidence",
+    "source",
     "expected_etag",
+    "expected_hash",
     "domain",
 }
 # Arguments textuels dont on ne garde que la longueur.
@@ -51,7 +54,7 @@ def sanitize_args(args: Mapping[str, Any] | None) -> dict[str, Any]:
                 out[k] = f"<{type(v).__name__}>"
         elif k in _SIZE_ONLY:
             out[f"{k}_len"] = len(v) if isinstance(v, str) else None
-        elif k == "fields" and isinstance(v, Mapping):
+        elif k in ("fields", "frontmatter") and isinstance(v, Mapping):
             out["fields_keys"] = sorted(str(x) for x in v)[:50]
         elif k == "projects" or k == "tags":
             out[f"{k}_count"] = len(v) if isinstance(v, list) else None

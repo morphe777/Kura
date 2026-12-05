@@ -8,12 +8,12 @@
 <div class="pair align-top">
 <label for="m-label">{{ lbl("Libellé", "category_label", "m") }}<input id="m-label" name="label" value="{{ (draft.label if draft else (cat.label if cat else '')) }}" required maxlength="64" placeholder="ex. Sécurité Sensible" autofocus{% if not cat %} data-tech-source="m-name"{% endif %}></label>
 {% if cat %}
-<div class="field"><span class="lbl">Nom technique{{ info("category_name", "m") }}</span><p class="static"><code>{{ cat.name }}</code></p><p class="hint">Écrit dans <code>sensitivity:</code>, figé.</p></div>
+<div class="field"><span class="lbl">Nom technique{{ info("category_name", "m") }}</span><p class="static"><code>{{ cat.name }}</code></p><p class="hint">Écrit dans <code>kura_category:</code>, figé.</p></div>
 {% else %}
 <label for="m-name">{{ lbl("Nom technique", "category_name", "m") }}<input id="m-name" name="name" value="{{ draft.name if draft else '' }}" pattern="[A-Za-z][A-Za-z0-9\-]{1,31}" placeholder="ex. Security-Sensitive" maxlength="32"></label>
 {% endif %}
 </div>
-<label for="m-desc">{{ lbl("Description", "category_description", "m") }}<input id="m-desc" name="description" value="{{ (draft.description if draft else (cat.description if cat else '')) }}" maxlength="500"></label>
+<label for="m-desc">{{ lbl("Description", "category_description", "m") }}<textarea id="m-desc" name="description" class="prose" rows="14" maxlength="{{ DESCRIPTION_MAX }}" placeholder="Ce que la catégorie contient, ce qu'elle exclut, exemples de notes, cas limites…">{{ (draft.description if draft else (cat.description if cat else '')) }}</textarea></label>
 <div class="pair align-top">
 {% set cur_level = (draft.level|int if draft and draft.level else (cat.level if cat else 2)) %}
 <label for="m-level">{{ lbl("Niveau", "category_level", "m") }}<select id="m-level" name="level">{% for n, label, tone in LEVELS %}<option value="{{ n }}" {% if n == cur_level %}selected{% endif %}>{{ n }} · {{ label }}</option>{% endfor %}</select></label>

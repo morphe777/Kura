@@ -21,6 +21,7 @@ from kura.alerts import Alerts
 from kura.db import Database
 from kura.frontmatter import jsonable
 from kura.links import target_key
+from kura.policy import F_AGENT_EDIT, F_CATEGORY, F_ID, F_LAST_EDITOR
 from kura.util import dumps, iso, parse_fm_date
 from kura.vault import FileTooLarge, NoteFile, Sources, Vault
 
@@ -79,13 +80,13 @@ class Indexer:
         links = md.extract_links(body) if nf.text is not None else []
         row = {
             "path": nf.rel,
-            "id": _str_or_none(d.get("id")),
+            "id": _str_or_none(d.get(F_ID)),
             "title": title[:500],
-            "sensitivity": _str_or_none(d.get("sensitivity")),
+            "sensitivity": _str_or_none(d.get(F_CATEGORY)),  # colonne historique : valeur de kura_category
             "type": _str_or_none(d.get("type")),
             "domain": _str_or_none(d.get("domain")),
             "projects": dumps(jsonable(d.get("projects"))) if d.get("projects") is not None else "[]",
-            "agent_edit": dumps(jsonable(d.get("agent_edit", True))),
+            "agent_edit": dumps(jsonable(d.get(F_AGENT_EDIT, True))),
             "status": _str_or_none(d.get("status")),
             "updated": _str_or_none(jsonable(d.get("updated"))),
             "size": nf.size,
@@ -96,7 +97,7 @@ class Indexer:
             "indexed_at": iso(),
             "created_ts": iso(created) if created else None,
             "updated_ts": iso(updated) if updated else None,
-            "updated_by": _str_or_none(d.get("updated_by")),
+            "updated_by": _str_or_none(d.get(F_LAST_EDITOR)),
         }
         with self.db.tx() as conn:
             conn.execute(

@@ -25,7 +25,7 @@ _FM_RE = re.compile(
 @dataclass
 class ParsedNote:
     has_frontmatter: bool
-    frontmatter: dict[str, Any] | None  # None si absent ou invalide
+    frontmatter: dict[str, Any] | None  # None si invalide ; {} si absent (E70)
     error: str | None
     fm_block: str  # texte exact du bloc (délimiteurs compris), "" si absent
     fm_yaml: str  # YAML brut entre les délimiteurs
@@ -50,7 +50,9 @@ def parse(text: str) -> ParsedNote:
     if text.startswith("﻿"):
         text = text[1:]
     if not text.startswith("---"):
-        return ParsedNote(False, None, "front matter absent", "", "", text)
+        # Pas de front matter (note écrite à la main dans Obsidian) : équivaut à un front matter vide,
+        # donc « non classée » (E70). Kura le crée à la première écriture.
+        return ParsedNote(False, {}, None, "", "", text)
     block, inner, body = split(text)
     if not block:
         return ParsedNote(True, None, "front matter non fermé", "", "", text)
@@ -100,20 +102,22 @@ def _rt_value(old: Any, new: Any) -> Any:
     return new
 
 
-def update_text(text: str, updates: dict[str, Any]) -> str:
+def update_text(text: str, updates: dict[str, Any], remove: tuple[str, ...] = ()) -> str:
     """Renvoie ``text`` avec les clés ``updates`` posées dans le front matter (round-trip).
 
-    Lève ``ValueError`` si le front matter est absent ou invalide (une note invisible n'est
-    de toute façon jamais modifiable)."""
+    ``remove`` : clés retirées. Sans front matter, le bloc est créé (E70). Lève ``ValueError`` si le
+    front matter est invalide (une note invisible n'est de toute façon jamais modifiable)."""
     parsed = parse(text)
     if not parsed.ok:
-        raise ValueError("front matter absent ou invalide")
+        raise ValueError("front matter invalide")
     y = _rt_yaml()
     data = y.load(parsed.fm_yaml) if parsed.fm_yaml.strip() else CommentedMap()
     if data is None:
         data = CommentedMap()
     if not isinstance(data, CommentedMap):
         raise ValueError("front matter n'est pas un dictionnaire")
+    for k in remove:
+        data.pop(k, None)
     for k, v in updates.items():
         data[k] = _rt_value(data.get(k), v)
     buf = io.StringIO()
@@ -131,6 +135,8 @@ def update_text(text: str, updates: dict[str, Any]) -> str:
     for k, v in updates.items():
         if jsonable(check.frontmatter.get(k)) != jsonable(v):
             raise ValueError(f"sérialisation incohérente pour {k}")
+    if any(k in check.frontmatter for k in remove if k not in updates):
+        raise ValueError("clé non retirée")
     return result
 
 

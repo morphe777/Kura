@@ -162,6 +162,7 @@ def evaluate(
     grants: frozenset[tuple[str, str]] = frozenset(),
     caps: frozenset[str] = frozenset(),
     catalog: frozenset[str] = frozenset(),
+    replaced: tuple[tuple[str, str], ...] = (),
 ) -> AuthOutcome:
     """Décide si la ligne ``tokens`` trouvée pour ``presented_hash`` authentifie la requête.
 
@@ -194,6 +195,7 @@ def evaluate(
         grants=grants,
         caps=caps,
         catalog=catalog,
+        replaced=replaced,
         path_allow=tuple(_json_list(row.get("path_allow"))),
         path_deny=tuple(_json_list(row.get("path_deny"))),
         projects_allow=projects_allow,

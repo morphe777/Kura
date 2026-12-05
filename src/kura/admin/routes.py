@@ -38,7 +38,7 @@ from kura.admin.security import (
     Session,
     load_or_create_key,
 )
-from kura.categories import LEVEL_LABEL, LEVEL_TONE, LEVELS, CategoryError, effective
+from kura.categories import DESCRIPTION_MAX, LEVEL_LABEL, LEVEL_TONE, LEVELS, CategoryError, effective
 from kura.httpsec import client_ip, host_allowed, origin_allowed
 from kura.indexer import UNCLASSIFIED_SQL, note_row_facts_sql
 from kura.logs import redact_text
@@ -119,6 +119,7 @@ def _env() -> Environment:
     env.globals["help"] = help_text.render
     env.globals["LEVELS"] = LEVELS
     env.globals["LEVEL_TONE"] = LEVEL_TONE
+    env.globals["DESCRIPTION_MAX"] = DESCRIPTION_MAX
     env.globals["LEVEL_LABEL"] = LEVEL_LABEL
     env.globals["WEEKDAYS"] = WEEKDAYS
     env.globals["RIGHTS"] = policy.RIGHTS
@@ -896,7 +897,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             admin_cidrs="\n".join(rt.admin_cidrs()),
             retention=rt.audit_retention_days(),
             inbox_threshold=rt.inbox_alert_threshold(),
-            core_protected=sorted(policy.PROTECTED_FIELDS),
+            core_protected=[f"{policy.KURA_PREFIX}*", *sorted(policy.PROTECTED_FIELDS)],
             protected_fields="\n".join(rt.protected_fields()),
             inbox=inbox_counts(svc),
             telegram=notifier.config(),

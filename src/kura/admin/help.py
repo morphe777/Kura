@@ -62,12 +62,16 @@ HELP: dict[str, str] = {
     "- Envoyé au premier passage après ce moment (toutes les 15 min)\n"
     "- En cas d'échec : relancé, et le 1er échec lève une alerte",
     # -- Catégories ---------------------------------------------------------------------
-    "category_name": "Valeur écrite dans `sensitivity:` des notes, en anglais, ex. `Security-Sensitive`.\n"
+    "category_name": "Valeur écrite dans `kura_category:` des notes, en anglais, ex. `Security-Sensitive`.\n"
     "- Proposé depuis le libellé : accents retirés, une majuscule par mot\n"
     "- Comparé **sans tenir compte de la casse**\n"
     "- **Figé** une fois créé",
     "category_label": "Nom affiché partout, ex. *Sécurité Sensible*.\n- Modifiable à tout moment",
-    "category_description": "Ce que la catégorie contient : aide l'outil de classement et les agents à choisir.",
+    "category_description": (
+        "Définition de la catégorie, transmise telle quelle au classifier et aux agents (list_categories) : "
+        "ce qu'elle contient, ce qu'elle exclut, exemples, cas limites. 10 000 caractères max. "
+        "Une définition, pas des consignes."
+    ),
     "category_level": "Niveau **visuel** de sensibilité (couleur, tri).\n"
     "- `0` Public → `4` Critique\n"
     "- *Ne donne aucun droit* : les droits viennent des rôles",
@@ -95,8 +99,8 @@ HELP: dict[str, str] = {
     "- Leur nom n'est visible que des jetons qui y voient déjà une note",
     "page_unclassified": "Notes invisibles pour tous les agents (*deny by default*), sauf ceux qui ont un droit sur "
     "**Non classée** (le classifier) :\n"
-    "- front matter absent ou invalide\n"
-    "- `sensitivity` absente ou hors catalogue\n"
+    "- front matter invalide\n"
+    "- `kura_category` absente ou hors catalogue (une note sans front matter n'a pas de catégorie)\n"
     "- À classer par le classifier ou dans Obsidian",
     "page_audit": "Journal **append-only** : ni modifiable ni effaçable avant la durée de rétention.\n"
     "- Les arguments sont gardés **sans le contenu** des notes",
@@ -105,8 +109,9 @@ HELP: dict[str, str] = {
     "exactement ce que le jeton voit.",
     "settings_vault": "Les exclusions affichées sont **intégrées** ou déclarées dans `config.toml` : toujours actives.",
     "settings_guardian": "Champs du front matter **jamais modifiables** par un agent (noyau fixe affiché).\n"
-    "- Kura écrit lui-même `created`, `updated` (format `JJ-MM-AAAA HH:mm`) et `updated_by`\n"
-    "- Seul le classifier change `sensitivity` (`set_category`)",
+    "- Toute clé `kura_*` est gérée par Kura : aucun agent ne la crée, la modifie ou la supprime\n"
+    "- Kura écrit lui-même `created`, `updated` (format `JJ-MM-AAAA HH:mm`) et `kura_last_editor`\n"
+    "- Seul le classifier change `kura_category` (`set_category`)",
     "settings_network": "Contrôles IP de Kura, appliqués seulement si `trust_source_ip = true` (`config.toml`).\n"
     "- Réseau, TLS et noms d'hôte : `config.toml`, redémarrage requis",
     "settings_quotas": "Valeurs **par défaut**, surchargeables jeton par jeton.",
@@ -127,7 +132,7 @@ HELP: dict[str, str] = {
     # -- Gardien du front matter -------------------------------------------------------
     "protected_fields": "Champs du front matter qu'**aucun agent** ne peut modifier, en plus du noyau fixe.\n"
     "- Un nom de champ par ligne, ex. `status`\n"
-    "- Le classifier passe aussi par cette règle (sauf `sensitivity` via `set_category`)",
+    "- Le classifier passe aussi par cette règle",
     # -- Arborescence -------------------------------------------------------------------
     "folder_category": "Catégorie du dossier, **héritée** par ses sous-dossiers.\n"
     "- Rend le **nom** du dossier visible aux jetons de cette catégorie (pour y créer des notes)\n"

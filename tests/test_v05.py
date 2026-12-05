@@ -52,7 +52,7 @@ async def test_e60_tech_name_and_case_insensitive_catalog(env):
         _, tok = make_token(app, sensitivities=["technical"])
         async with mcp_client(app, tok) as c:
             err, d = await call(c, "read_note", path=env.files["genki"])  # « technical » en minuscules
-            assert not err and d["sensitivity"] == "technical"
+            assert not err and d["category"] == "Technical"
 
 
 # -- E61 : rôles ---------------------------------------------------------------------------------
@@ -108,7 +108,7 @@ async def test_e62_protected_fields_refused_even_through_edit_note(env):
         _, tok = make_token(app, grants=TECH_RW)
         g = env.files["genki"]
         async with mcp_client(app, tok) as c:
-            for field in ("created", "updated", "updated_by", "sensitivity", "id", "agent_edit"):
+            for field in ("created", "updated", "updated_by", "sensitivity", "id", "agent_edit", "kura_author"):
                 err, d = await call(
                     c, "update_frontmatter", path=g, fields={field: "x"}, expected_etag=await etag(c, g)
                 )
@@ -117,8 +117,8 @@ async def test_e62_protected_fields_refused_even_through_edit_note(env):
                 c,
                 "edit_note",
                 path=g,
-                old_text="sensitivity: technical",
-                new_text="sensitivity: personal",
+                old_text="kura_category: technical",
+                new_text="kura_category: personal",
                 expected_etag=await etag(c, g),
             )
             # edit_note ne touche que le corps : le front matter n'y est pas atteignable
@@ -131,7 +131,7 @@ async def test_e62_protected_fields_refused_even_through_edit_note(env):
             assert err and d["error"] == "forbidden"
             err, d = await call(c, "update_frontmatter", path=g, fields={"title": "T2"}, expected_etag=await etag(c, g))
             assert not err, d
-        assert "sensitivity: technical" in (env.vault / g).read_text()
+        assert "kura_category: technical" in (env.vault / g).read_text()
     with pytest.raises(ValueError):
         app.state.services.runtime.validate_and_save({"protected_fields": ["pas valide!"]})
 
@@ -141,30 +141,18 @@ async def test_e62_create_note_inherits_folder_category_and_refuses_agent_choice
         svc = app.state.services
         svc.folders.set_many({"1. Projects": "Technical"})
         _, tok = make_token(app, grants={("technical", "read"), ("technical", "create")})
-        _, cls = make_token(
-            app, "classifier@test", grants={("technical", "read"), ("personal", "create")}, caps={"classify"}
-        )
         async with mcp_client(app, tok) as c:
             err, d = await call(c, "create_note", title="Héritée", content="x", folder="1. Projects/Genki")
             assert not err, d
-            assert "sensitivity: Technical" in (env.vault / d["path"]).read_text()
-            # la même catégorie que le dossier est acceptée ; une autre est refusée
+            assert "kura_category: Technical" in (env.vault / d["path"]).read_text()
+            # E70 : une catégorie choisie par l'agent est refusée (kura_* interdit)
             err, d = await call(
-                c, "create_note", title="Même", content="x", folder="1. Projects", sensitivity="technical"
+                c, "create_note", title="Autre", content="x", folder="1. Projects", frontmatter={"kura_category": "x"}
             )
-            assert not err, d
-            err, d = await call(
-                c, "create_note", title="Autre", content="x", folder="1. Projects", sensitivity="personal"
-            )
-            assert err and d["error"] == "forbidden" and "classifier" in d["message"]
+            assert err and d["error"] == "forbidden"
             # Inbox sans catégorie → non classée ; le jeton n'a pas la création « non classée »
             err, d = await call(c, "create_note", title="Inbox", content="x")
             assert err and d["error"] == "forbidden"
-        async with mcp_client(app, cls) as c:
-            err, d = await call(
-                c, "create_note", title="Choisie", content="x", folder="1. Projects", sensitivity="personal"
-            )
-            assert not err, d
 
 
 async def test_e62_set_category_is_classifier_only(env):
@@ -184,10 +172,10 @@ async def test_e62_set_category_is_classifier_only(env):
             assert err and d["error"] == "forbidden"
         async with mcp_client(app, cls) as c:
             err, d = await call(c, "set_category", path=g, category="personal", expected_etag=await etag(c, g))
-            assert not err and d["sensitivity"] == "Personal", d
+            assert not err and d["category"] == "Personal", d
             err, d = await call(c, "set_folder_category", folder="1. Projects/Genki", category="Personal")
             assert not err and d["category"] == "Personal"
-        assert "sensitivity: Personal" in (env.vault / g).read_text()
+        assert "kura_category: Personal" in (env.vault / g).read_text()
         kinds = {r[0] for r in svc.db.fetchall("SELECT kind FROM change_log")}
         assert kinds == {"category_set"}
         assert svc.folders.assigned()["1. Projects/Genki"] == "Personal"

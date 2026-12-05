@@ -85,7 +85,7 @@ async def test_read_by_id_and_section(env):
 
 async def test_read_size_limit(env):
     big = env.vault / "1. Projects" / "Gros.md"
-    big.write_text("---\nsensitivity: technical\n---\n## A\n\n" + "x" * 210_000 + "\n## B\n\npetit\n")
+    big.write_text("---\nkura_category: technical\n---\n## A\n\n" + "x" * 210_000 + "\n## B\n\npetit\n")
     async with running_app(make_settings(env)) as app:
         _, tok = make_token(app)
         async with mcp_client(app, tok) as c:
@@ -161,10 +161,10 @@ async def test_search_visibility_in_sql_not_post_filter(env):
     """Beaucoup de notes invisibles mieux classées : les visibles doivent quand même sortir."""
     for i in range(40):
         p = env.vault / "2. Perso" / "Santé" / f"Masque {i}.md"
-        p.write_text("---\nsensitivity: health\n---\n" + "aiguille " * 50 + "\n")
+        p.write_text("---\nkura_category: health\n---\n" + "aiguille " * 50 + "\n")
     async with running_app(make_settings(env)) as app:
         _, tok = make_token(app)
-        (env.vault / "Visible.md").write_text("---\nsensitivity: technical\n---\nune aiguille\n")
+        (env.vault / "Visible.md").write_text("---\nkura_category: technical\n---\nune aiguille\n")
         app.state.services.indexer.scan()
         async with mcp_client(app, tok) as c:
             err, d = await call(c, "search_notes", query="aiguille", limit=5)
@@ -181,7 +181,7 @@ async def test_search_sees_external_change_after_rescan(env):
             err, d = await call(c, "search_notes", query="capybara")
             assert [r["path"] for r in d["results"]] == [env.files["memento"]]
             # reclassement humain en health : disparaît même avant le rescan suivant
-            p.write_text(p.read_text().replace("sensitivity: technical", "sensitivity: health"))
+            p.write_text(p.read_text().replace("kura_category: technical", "kura_category: health"))
             err, d = await call(c, "search_notes", query="capybara")
             assert d["results"] == []
 

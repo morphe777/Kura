@@ -12,7 +12,7 @@
 {% set by_name = {} %}{% for c in categories %}{% set _ = by_name.update({c.name: c.label}) %}{% endfor %}
 {% for cat in categories %}{% set u = usage.get(cat.name, {}) %}
 <tr>
-<td><span class="cell-main"><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span> {{ cat.label }}</span>{% if cat.description %}<div class="meta">{{ cat.description }}</div>{% endif %}</td>
+<td><span class="cell-main"><span class="cat-dot {{ LEVEL_TONE.get(cat.level, '') }}" aria-hidden="true"></span> {{ cat.label }}</span>{% if cat.description %}<div class="meta clamp">{{ cat.description }}</div>{% endif %}</td>
 <td>{{ level_tag(cat.level) }}</td>
 <td class="num">{{ u.notes or 0 }}</td>
 <td class="num">{{ u.roles or 0 }}</td>

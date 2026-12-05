@@ -148,18 +148,19 @@ def test_atomic_write_failure_keeps_original(env):
 
 # -- front matter ---------------------------------------------------------------------------
 def test_frontmatter_edge_cases():
-    p = fmod.parse("﻿---\nsensitivity: technical\n---\ncorps")
-    assert p.frontmatter["sensitivity"] == "technical"
+    p = fmod.parse("﻿---\nkura_category: technical\n---\ncorps")
+    assert p.frontmatter["kura_category"] == "technical"
     assert fmod.parse("---\n1: a\n---\n").frontmatter is None  # clés non textuelles
     assert fmod.parse("---\n- a\n- b\n---\n").frontmatter is None
     assert fmod.jsonable(b"\x00") == "<binary>"
     crlf = "---\r\nsensitivity: technical\r\ntitle: T\r\n---\r\nCorps\r\n"
     out = fmod.update_text(crlf, {"status": "draft"})
     assert "\r\nstatus: draft\r\n" in out and fmod.parse(out).frontmatter["status"] == "draft"
+    # E70 : sans front matter, le bloc est créé ; le corps se remplace tel quel.
+    assert fmod.update_text("pas de front matter", {"status": "x"}).startswith("---\nstatus: x\n---\n")
+    assert fmod.replace_body("pas de front matter", "x") == "x"
     with pytest.raises(ValueError):
-        fmod.update_text("pas de front matter", {"status": "x"})
-    with pytest.raises(ValueError):
-        fmod.replace_body("pas de front matter", "x")
+        fmod.replace_body("---\ntitle: [x\n---\n", "x")
     assert fmod.replace_body("---\na: b\n---\nold", "new").endswith("new")
     new = fmod.render_new({"title": "T"}, "corps sans saut final")
     assert new.endswith("corps sans saut final\n") and new.startswith("---\n")
@@ -236,7 +237,6 @@ def test_create_note_validation_and_domain(env):
         base = {
             "title": "Titre",
             "content": "corps",
-            "sensitivity": None,
             "type": "note",
             "projects": None,
             "domain": None,
@@ -249,15 +249,16 @@ def test_create_note_validation_and_domain(env):
     assert code(create, title="a\nb")[0] == "invalid_argument"
     assert code(create, type="roman")[0] == "invalid_argument"
     assert code(create, domain="cuisine")[0] == "invalid_argument"
-    # E62 : seul le classifier attribue une catégorie (l'Inbox n'en a pas : la note sera non classée).
-    assert code(create, sensitivity="health")[0] == "forbidden"
-    assert code(create, sensitivity="technical")[0] == "forbidden"
-    assert code(create, sensitivity="inconnue")[0] == "invalid_argument"
+    # E70 : un agent ne choisit pas la catégorie ; clés libres acceptées, kura_* et champs nommés refusés.
+    assert code(create, frontmatter={"kura_category": "health"})[0] == "forbidden"
+    assert code(create, frontmatter={"created": "x"})[0] == "forbidden"
+    assert code(create, frontmatter={"type": "note"})[0] == "invalid_argument"
+    assert code(create, frontmatter=["x"])[0] == "invalid_argument"
     r = create(title="Avec domaine", domain="tech", tags=["a"], projects=None)
     path = r.data["path"]
     assert path.startswith("0. Inbox-Agents/")
     nf = svc.vault.read(path)
-    assert nf.parsed.frontmatter["domain"] == "tech" and nf.parsed.frontmatter["agent_edit"] is True
+    assert nf.parsed.frontmatter["domain"] == "tech" and nf.parsed.frontmatter["kura_agent_edit"] is True
     # noms de fichiers sûrs
     assert safe_filename("../../etc/passwd") == "etc passwd"
     assert safe_filename("   ") == "note"

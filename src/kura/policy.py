@@ -40,15 +40,51 @@ CAPS: Final[tuple[str, ...]] = ("tree", "classify")
 # Clé de la ligne « Non classée » : notes sans catégorie, ou catégorie hors catalogue.
 UNCLASSIFIED: Final = "_unclassified"
 
-# Champs du front matter dont Kura est le gardien (E62) : jamais posés par un agent. Kura écrit
-# lui-même created / updated / updated_by ; sensitivity ne change que par set_category (Classement).
-PROTECTED_FIELDS: Final[frozenset[str]] = frozenset(
-    {"id", "sensitivity", "agent_edit", "created", "updated", "updated_by"}
-)
-KURA_STAMPED: Final[frozenset[str]] = frozenset({"updated", "updated_by"})
-EDITABLE_FIELDS: Final[frozenset[str]] = frozenset({"title", "type", "projects", "domain", "status", "tags"})
-# « + summary si présent » (docs/specs/03) : modifiable seulement si la clé existe déjà.
-CONDITIONAL_FIELDS: Final[frozenset[str]] = frozenset({"summary"})
+# Front matter géré par Kura (E70) : toute clé préfixée ``kura_`` appartient à Kura.
+KURA_PREFIX: Final = "kura_"
+F_ID: Final = "kura_id"
+F_CATEGORY: Final = "kura_category"
+F_AGENT_EDIT: Final = "kura_agent_edit"
+F_LAST_EDITOR: Final = "kura_last_editor"
+F_AUTHOR: Final = "kura_author"
+F_CONFIDENCE: Final = "kura_confidence"
+F_CLASS_SOURCE: Final = "kura_class_source"
+F_CLASSIFIED_AT: Final = "kura_classified_at"
+# Les seules clés que pose le classifier (set_classification).
+CLASSIFICATION_FIELDS: Final[frozenset[str]] = frozenset({F_CATEGORY, F_CONFIDENCE, F_CLASS_SOURCE, F_CLASSIFIED_AT})
+# Dates Obsidian : écrites par Kura sur action d'un agent (création, contenu), jamais par un agent.
+DATE_FIELDS: Final[frozenset[str]] = frozenset({"created", "updated"})
+# Anciennes clés (avant E70), reprises en kura_* par l'ajout automatique du front matter. Protégées
+# tant qu'elles existent : un agent ne peut pas effacer ce que la reprise doit lire.
+LEGACY_FIELDS: Final[dict[str, str]] = {
+    "id": F_ID,
+    "sensitivity": F_CATEGORY,
+    "agent_edit": F_AGENT_EDIT,
+    "updated_by": F_LAST_EDITOR,
+}
+# Champs gardés par Kura (E62, E70), en plus de tout ``kura_*`` et des « champs protégés en plus ».
+PROTECTED_FIELDS: Final[frozenset[str]] = DATE_FIELDS | frozenset(LEGACY_FIELDS)
+# Posés par Kura à chaque écriture d'un agent (E63, E70).
+KURA_STAMPED: Final[frozenset[str]] = frozenset({"updated", F_LAST_EDITOR})
+# Clé libre de front matter (E70) : lettres, chiffres, « _ » et « - », 64 caractères au plus.
+FREE_KEY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+MAX_FM_FIELDS: Final = 50
+
+
+def is_kura_key(key: str) -> bool:
+    return key.lower().startswith(KURA_PREFIX)
+
+
+def is_protected(key: str, extra: Iterable[str] = ()) -> bool:
+    """Champ qu'aucun agent ne crée, ne modifie ni ne supprime (E62, E70)."""
+    return is_kura_key(key) or key in PROTECTED_FIELDS or key in set(extra)
+
+
+def public_frontmatter(data: Mapping[str, object]) -> dict[str, object]:
+    """Front matter montré aux agents : sans les clés ``kura_*`` (internes à Kura, E70)."""
+    return {k: v for k, v in data.items() if not is_kura_key(k)}
+
+
 NOTE_TYPES: Final[tuple[str, ...]] = ("note", "decision", "diagram", "journal")
 DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sante", "admin")
 
@@ -113,6 +149,8 @@ class Scope:
     sources: frozenset[str] = frozenset({PRIMARY_SOURCE})
     # Catalogue (clés en minuscules) : une catégorie hors catalogue compte comme « non classée ».
     catalog: frozenset[str] = frozenset(SENSITIVITIES)
+    # Catégories remplacées (E70) : ancienne clé → clé qui fait foi (fin de chaîne ; boucle → non classée).
+    replaced: tuple[tuple[str, str], ...] = ()
 
     def has(self, key: str, right: str) -> bool:
         return (key, right) in self.grants
@@ -135,6 +173,7 @@ class Scope:
                 "x": list(self.exclude),
                 "src": sorted(self.sources),
                 "cat": sorted(self.catalog),
+                "rep": [list(x) for x in self.replaced],
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -157,6 +196,7 @@ def _scope_from_json(raw: str) -> Scope:
         exclude=tuple(str(x) for x in d["x"]),
         sources=frozenset(str(x) for x in d.get("src", [PRIMARY_SOURCE])),
         catalog=frozenset(str(x) for x in d["cat"]),
+        replaced=tuple((str(a), str(b)) for a, b in d.get("rep", [])),
     )
 
 
@@ -169,7 +209,7 @@ class NoteFacts:
 
     path: str
     frontmatter_ok: bool
-    sensitivity: object = None
+    category: object = None  # valeur brute de kura_category
     projects: object = None
     agent_edit: object = True
     parse_error: str | None = None
@@ -188,6 +228,21 @@ def normalize_projects(value: object) -> frozenset[str]:
 CATEGORY_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,31}$")
 
 
+def resolve_replacements(pairs: Mapping[str, str | None]) -> tuple[tuple[str, str], ...]:
+    """Chaînes « remplacée par » (clés en minuscules) → clé finale ; une boucle mène à « non classée »."""
+    out: list[tuple[str, str]] = []
+    for start, nxt in pairs.items():
+        if not nxt:
+            continue
+        seen = {start}
+        cur = nxt
+        while pairs.get(cur) and cur not in seen:
+            seen.add(cur)
+            cur = pairs[cur] or cur
+        out.append((start, UNCLASSIFIED if cur in seen else cur))
+    return tuple(sorted(out))
+
+
 def valid_sensitivity(value: object) -> str | None:
     """Forme d'une catégorie (E50, E60) : lettres sans accent, chiffres et tirets."""
     if isinstance(value, str) and CATEGORY_RE.match(value):
@@ -195,13 +250,18 @@ def valid_sensitivity(value: object) -> str | None:
     return None
 
 
-def note_key(scope: Scope, sensitivity: object) -> str:
+def note_key(scope: Scope, category: object) -> str:
     """Clé de la note dans la matrice des droits : sa catégorie si elle est au catalogue, sinon
-    « non classée » (absente, mal formée ou hors catalogue)."""
-    sens = valid_sensitivity(sensitivity)
+    « non classée » (absente, mal formée ou hors catalogue). Catégorie remplacée : la nouvelle fait
+    foi (E70)."""
+    sens = valid_sensitivity(category)
     if sens is None or category_key(sens) not in scope.catalog:
         return UNCLASSIFIED
-    return category_key(sens)
+    key = category_key(sens)
+    for old, new in scope.replaced:
+        if old == key:
+            return new
+    return key
 
 
 def is_agent_editable(value: object) -> bool:
@@ -241,17 +301,17 @@ def visibility(scope: Scope, note: NoteFacts) -> Decision:
     if not note.frontmatter_ok:
         detail = f" ({note.parse_error})" if note.parse_error else ""
         return Decision.deny(Code.NOT_FOUND, f"invisible : front matter absent ou invalide{detail}")
-    key = note_key(scope, note.sensitivity)
+    key = note_key(scope, note.category)
     if not scope.has(key, "read"):
         if key == UNCLASSIFIED:
-            what = "absente" if note.sensitivity is None else f"{note.sensitivity!r} hors catalogue"
-            return Decision.deny(Code.NOT_FOUND, f"invisible : note non classée (sensitivity {what})")
-        return Decision.deny(Code.NOT_FOUND, f"invisible : pas de lecture sur la catégorie {note.sensitivity}")
+            what = "absente" if note.category is None else f"{note.category!r} hors catalogue ou remplacée en boucle"
+            return Decision.deny(Code.NOT_FOUND, f"invisible : note non classée (kura_category {what})")
+        return Decision.deny(Code.NOT_FOUND, f"invisible : pas de lecture sur la catégorie {key}")
     if scope.projects_allow is not None:
         projects = normalize_projects(note.projects)
         if not projects & scope.projects_allow:
             return Decision.deny(Code.NOT_FOUND, "invisible : aucun projet de la note dans projects_allow")
-    return Decision.ok(f"visible : {'non classée' if key == UNCLASSIFIED else note.sensitivity}")
+    return Decision.ok(f"visible : {'non classée' if key == UNCLASSIFIED else key}")
 
 
 _RIGHT_LABEL: Final = {"write": "l'écriture", "move": "le déplacement", "delete": "la suppression"}
@@ -263,11 +323,11 @@ def write_access(scope: Scope, note: NoteFacts, right: str = "write") -> Decisio
     v = visibility(scope, note)
     if not v.allowed:
         return v
-    key = note_key(scope, note.sensitivity)
+    key = note_key(scope, note.category)
     if not scope.has(key, right):
         return Decision.deny(Code.FORBIDDEN, f"le jeton n'a pas {_RIGHT_LABEL.get(right, right)} sur cette catégorie")
     if not is_agent_editable(note.agent_edit):
-        return Decision.deny(Code.FORBIDDEN, "lecture seule : agent_edit n'est pas true")
+        return Decision.deny(Code.FORBIDDEN, "lecture seule : kura_agent_edit n'est pas true")
     return Decision.ok("visible et modifiable")
 
 
@@ -308,25 +368,27 @@ def inbox_path_allowed(scope: Scope, path: str) -> Decision:
     return path_in_scope(scope, path)
 
 
-def frontmatter_update(
-    fields: Mapping[str, object], existing_keys: Iterable[str], extra_protected: Iterable[str] = ()
-) -> Decision:
-    """``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62)."""
+def frontmatter_update(fields: Mapping[str, object], extra_protected: Iterable[str] = ()) -> Decision:
+    """Clés posées par un agent (E70) : toute clé libre hors champs protégés et ``kura_*``.
+    ``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62)."""
     if not fields:
         return Decision.deny(Code.INVALID_ARGUMENT, "aucun champ fourni")
-    existing = set(existing_keys)
-    protected = sorted(k for k in fields if k in PROTECTED_FIELDS or k in set(extra_protected))
+    if len(fields) > MAX_FM_FIELDS:
+        return Decision.deny(Code.INVALID_ARGUMENT, f"{MAX_FM_FIELDS} champs au plus par appel")
+    extra = set(extra_protected)
+    protected = sorted(k for k in fields if is_protected(k, extra))
     if protected:
         return Decision.deny(Code.FORBIDDEN, f"champ protégé (gardé par Kura) : {', '.join(protected)}")
     for k, v in fields.items():
-        if k in CONDITIONAL_FIELDS and k not in existing:
-            return Decision.deny(Code.INVALID_ARGUMENT, f"clé {k} modifiable seulement si déjà présente")
-        if k not in EDITABLE_FIELDS and k not in CONDITIONAL_FIELDS:
-            return Decision.deny(Code.INVALID_ARGUMENT, f"clé inconnue : {k}")
+        if not FREE_KEY_RE.match(k):
+            return Decision.deny(Code.INVALID_ARGUMENT, f"nom de clé invalide : {k[:64]!r}")
         err = _check_field_value(k, v)
         if err:
             return Decision.deny(Code.INVALID_ARGUMENT, err)
     return Decision.ok()
+
+
+_SCALAR = (str, int, float, bool)
 
 
 def _check_field_value(key: str, value: object) -> str | None:
@@ -336,14 +398,30 @@ def _check_field_value(key: str, value: object) -> str | None:
         if len(value) > 50:
             return f"{key} : 50 éléments maximum"
         return None
-    if not isinstance(value, str) or len(value) > 500:
-        return f"{key} doit être une chaîne (≤ 500 caractères)"
-    if "\n" in value or "\r" in value:
-        return f"{key} : une seule ligne"
-    if key == "type" and value not in NOTE_TYPES:
-        return f"type inconnu (valeurs : {', '.join(NOTE_TYPES)})"
-    if key == "domain" and value not in DOMAINS:
-        return f"domain inconnu (valeurs : {', '.join(DOMAINS)})"
+    if key in ("type", "domain", "title", "status"):
+        if not isinstance(value, str):
+            return f"{key} doit être une chaîne"
+        if key == "type" and value not in NOTE_TYPES:
+            return f"type inconnu (valeurs : {', '.join(NOTE_TYPES)})"
+        if key == "domain" and value not in DOMAINS:
+            return f"domain inconnu (valeurs : {', '.join(DOMAINS)})"
+    if isinstance(value, list):
+        if len(value) > 50 or not all(isinstance(x, _SCALAR) for x in value):
+            return f"{key} : liste de 50 valeurs simples au plus"
+        return next((e for e in (_check_scalar(key, x) for x in value) if e), None)
+    if value is None:
+        return None
+    if not isinstance(value, _SCALAR):
+        return f"{key} : texte, nombre, booléen ou liste attendus"
+    return _check_scalar(key, value)
+
+
+def _check_scalar(key: str, value: object) -> str | None:
+    if isinstance(value, str):
+        if len(value) > 500:
+            return f"{key} doit être une chaîne (≤ 500 caractères)"
+        if "\n" in value or "\r" in value:
+            return f"{key} : une seule ligne"
     return None
 
 
@@ -381,11 +459,11 @@ def sql_visible(
     scope_json: str,
     path: str,
     frontmatter_ok: int,
-    sensitivity: str | None,
+    category: str | None,
     projects_json: str | None,
     agent_edit_json: str | None,
 ) -> int:
-    """Implémentation de ``kura_visible(scope, path, fm_ok, sensitivity, projects, agent_edit)``,
+    """Implémentation de ``kura_visible(scope, path, fm_ok, category, projects, agent_edit)``,
     appelée par SQLite pour chaque ligne candidate AVANT tri et LIMIT."""
     try:
         scope = _scope_from_json(scope_json)
@@ -396,7 +474,7 @@ def sql_visible(
     facts = NoteFacts(
         path=path,
         frontmatter_ok=bool(frontmatter_ok),
-        sensitivity=sensitivity,
+        category=category,
         projects=projects,
         agent_edit=agent_edit,
     )
@@ -407,7 +485,7 @@ def sql_writable(
     scope_json: str,
     path: str,
     frontmatter_ok: int,
-    sensitivity: str | None,
+    category: str | None,
     projects_json: str | None,
     agent_edit_json: str | None,
 ) -> int:
@@ -417,7 +495,7 @@ def sql_writable(
         agent_edit: object = json.loads(agent_edit_json) if agent_edit_json else True
     except (ValueError, KeyError, TypeError):
         return 0
-    facts = NoteFacts(path, bool(frontmatter_ok), sensitivity, projects, agent_edit)
+    facts = NoteFacts(path, bool(frontmatter_ok), category, projects, agent_edit)
     return 1 if write_access(scope, facts).allowed else 0
 
 

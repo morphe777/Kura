@@ -37,9 +37,9 @@ def expected_visible(sens_set, can_read: bool, scope: Scope, note: NoteFacts) ->
         return False
     if not note.frontmatter_ok:
         return False
-    if not (isinstance(note.sensitivity, str) and note.sensitivity.lower() in P.SENSITIVITIES):
+    if not (isinstance(note.category, str) and note.category.lower() in P.SENSITIVITIES):
         return False
-    if note.sensitivity.lower() not in sens_set:
+    if note.category.lower() not in sens_set:
         return False
     path = note.path
     if scope.path_allow:
@@ -120,21 +120,49 @@ def test_path_deny_case_insensitive_allow_case_sensitive():
 
 
 def test_frontmatter_update_rules():
-    assert P.frontmatter_update({"title": "x", "tags": ["a"]}, []).allowed
+    assert P.frontmatter_update({"title": "x", "tags": ["a"]}).allowed
     for k in P.PROTECTED_FIELDS:
-        d = P.frontmatter_update({k: "x"}, [k])
+        d = P.frontmatter_update({k: "x"})
         assert d.code is Code.FORBIDDEN
-    assert P.frontmatter_update({"foo": "x"}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({"summary": "x"}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({"summary": "x"}, ["summary"]).allowed
-    assert P.frontmatter_update({"type": "weird"}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({"domain": "tech"}, []).allowed
-    assert P.frontmatter_update({"projects": "genki"}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({"title": "a\nb"}, []).code is Code.INVALID_ARGUMENT
-    assert P.frontmatter_update({"title": 3}, []).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"type": "weird"}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"domain": "tech"}).allowed
+    assert P.frontmatter_update({"projects": "genki"}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"title": "a\nb"}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"title": 3}).code is Code.INVALID_ARGUMENT
     # champ protégé + inconnu : protégé l'emporte
-    assert P.frontmatter_update({"sensitivity": "technical", "foo": 1}, []).code is Code.FORBIDDEN
+    assert P.frontmatter_update({"sensitivity": "technical", "foo": 1}).code is Code.FORBIDDEN
+    # champs protégés en plus (administration)
+    assert P.frontmatter_update({"status": "x"}, ["status"]).code is Code.FORBIDDEN
+
+
+def test_e70_free_frontmatter_and_kura_prefix_protected():
+    """E70 : clés libres acceptées (Todo, projet…), toute clé kura_* refusée, quelle que soit la casse."""
+    assert P.frontmatter_update({"due": "2026-12-31", "priority": 2, "done": False, "steps": ["a", 1]}).allowed
+    assert P.frontmatter_update({"summary": "x"}).allowed
+    for k in ("kura_category", "kura_author", "KURA_x", "kura_new_key", "created", "updated", "id", "agent_edit"):
+        assert P.frontmatter_update({k: "x"}).code is Code.FORBIDDEN, k
+    assert P.frontmatter_update({"bad key": 1}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"_x": 1}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"x": {"nested": 1}}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"x": [[1]]}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({"x": "a" * 501}).code is Code.INVALID_ARGUMENT
+    assert P.frontmatter_update({f"k{i}": 1 for i in range(51)}).code is Code.INVALID_ARGUMENT
+    assert P.public_frontmatter({"kura_id": "x", "Kura_Category": "y", "title": "t"}) == {"title": "t"}
+
+
+def test_e70_replaced_category_new_one_decides():
+    """E70 : une catégorie remplacée → la nouvelle fait foi ; chaîne suivie ; boucle → non classée."""
+    rep = P.resolve_replacements({"aa": "bb", "bb": "cc", "cc": None, "xx": "yy", "yy": "xx", "zz": None})
+    assert dict(rep) == {"aa": "cc", "bb": "cc", "xx": P.UNCLASSIFIED, "yy": P.UNCLASSIFIED}
+    cat = frozenset({"aa", "bb", "cc", "xx", "yy"})
+    scope = Scope(grants=frozenset({("cc", "read")}), catalog=cat, replaced=rep)
+    assert P.visibility(scope, NoteFacts("n.md", True, "AA")).allowed
+    assert P.note_key(scope, "bb") == "cc"
+    old_reader = Scope(grants=frozenset({("aa", "read")}), catalog=cat, replaced=rep)
+    assert not P.visibility(old_reader, NoteFacts("n.md", True, "aa")).allowed
+    assert P.note_key(scope, "xx") == P.UNCLASSIFIED
+    assert Scope.from_json(scope.to_json()) == scope
 
 
 def test_create_access():

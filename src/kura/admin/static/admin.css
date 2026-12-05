@@ -150,6 +150,10 @@ input.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .form label:not(.check) > input[inputmode=numeric] { width: 14ch; }
 .form label:not(.check) > input[type=datetime-local] { width: 100%; max-width: 26ch; }
 .form label:not(.check) > textarea { font-size: var(--fs-sm); }
+/* Texte rédigé (description de catégorie, E69) : police du texte, champ haut, redimensionnable. */
+.form label:not(.check) > textarea.prose { font-family: inherit; font-size: var(--fs-base); min-height: 14em; max-height: 60vh; }
+/* Aperçu de deux lignes d'un texte long dans un tableau ; le texte entier est dans la fenêtre d'édition. */
+.meta.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-width: 60ch; }
 .hint { font-weight: 400; font-size: var(--fs-sm); color: var(--muted); }
 label.check { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--ctl-h-sm);
   margin: 0 var(--s-5) var(--s-2) 0; font-weight: 400; font-size: var(--fs-base); cursor: pointer; }

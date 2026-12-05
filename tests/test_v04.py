@@ -140,11 +140,13 @@ async def test_e50_new_category_makes_notes_visible_only_to_tokens_that_check_it
         _, tok2 = make_token(app, "pub@test", sensitivities=["public"])
         async with mcp_client(app, tok2) as m:
             err, d = await call(m, "read_note", path=env.files["unknown_sens"])
-            assert not err and d["sensitivity"] == "public"
+            assert not err and d["category"] == "public"
             err, cats = await call(m, "list_categories")
         by = {c["name"].lower(): c for c in cats["categories"]}
         assert by["public"]["your_rights"] == ["read"] and not by["health"]["your_rights"]
         assert by["health"]["level"] == 4
+        # La description sert de contexte au classifier : elle doit remonter telle quelle.
+        assert by["public"]["description"] == "Ouvert à tous"
 
 
 async def test_e50_token_rejects_category_outside_catalog(env):
@@ -180,12 +182,16 @@ async def test_e50_delete_refused_while_used_and_replaced_by(env):
         assert {c["name"]: c for c in d["categories"]}["Health"]["replaced_by"] == "sante"
 
 
-async def test_e50_create_note_requires_catalog_category(env):
+async def test_e70_create_note_has_no_category_argument(env):
+    """E70 (remplace E50/E62 « sensitivity seulement si celle du dossier ») : un agent ne choisit jamais
+    la catégorie, l'argument n'existe plus ; kura_category par front matter libre est refusé."""
     async with running_app(make_settings(env)) as app:
         _, tok = make_token(app, can_create=True, sensitivities=["technical"])
         async with mcp_client(app, tok) as m:
-            err, d = await call(m, "create_note", title="X", content="y", sensitivity="inventee")
-        assert err and d["error"] == "invalid_argument" and "list_categories" in d["message"]
+            schema = next(t for t in (await m.list_tools()).tools if t.name == "create_note").input_schema
+            assert "sensitivity" not in schema["properties"] and "frontmatter" in schema["properties"]
+            err, d = await call(m, "create_note", title="X", content="y", frontmatter={"kura_category": "technical"})
+            assert err and d["error"] == "forbidden"
 
 
 # -- E53 : arborescence -------------------------------------------------------------------------
@@ -429,6 +435,34 @@ async def test_e50_admin_categories_crud(env):
         r = await c.post("/admin/categories/famille/delete", data={"csrf_token": csrf})
         assert r.status_code == 303
         assert "famille" not in app.state.services.categories.names()
+
+
+async def test_e69_long_category_description_admin_and_mcp(env):
+    """E69 : description jusqu'à 10 000 caractères, multiligne, rendue telle quelle par list_categories."""
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        c = await logged_in(app)
+        r = await c.get("/admin/categories/new", headers={"HX-Request": "true"})
+        assert '<textarea id="m-desc" name="description"' in r.text and 'maxlength="10000"' in r.text
+        csrf = await page_csrf(c, "/admin/categories")
+        body = "Contient : santé, soins.\r\nExclut : sport.\r\n" + "x" * (10_000 - 60)
+        r = await c.post(
+            "/admin/categories",
+            data={"csrf_token": csrf, "name": "soins", "label": "Soins", "level": "3", "description": body},
+        )
+        assert r.status_code == 303
+        stored = svc.categories.get("soins").description
+        assert "\r" not in stored and stored.startswith("Contient : santé, soins.\nExclut : sport.\n")
+        with pytest.raises(CategoryError, match="10000 caractères max"):
+            svc.categories.update("soins", "Soins", "y" * 10_001, 3, None)
+        svc.categories.update("soins", "Soins", "y" * 10_000, 3, None)
+        _, tok = make_token(app, "cls@test", sensitivities=["soins"])
+        async with mcp_client(app, tok) as m:
+            _, cats = await call(m, "list_categories")
+        by = {x["name"]: x for x in cats["categories"]}
+        assert by["soins"]["description"] == "y" * 10_000
+        r = await c.get("/admin/categories")
+        assert 'class="meta clamp"' in r.text
 
 
 async def test_e53_admin_folders_page_and_save(env):

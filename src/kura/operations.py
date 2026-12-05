@@ -156,16 +156,20 @@ class Operations:
             raise not_found()
         return nf
 
-    @staticmethod
-    def _summary(nf: NoteFile) -> dict[str, Any]:
+    def _category_name(self, p: Principal, raw: object) -> str | None:
+        """Catégorie qui fait foi pour une valeur de kura_category (nom canonique ; None = non classée)."""
+        key = policy.note_key(p.scope, raw)
+        return None if key == UNCLASSIFIED else self.svc.categories.canonical(key)
+
+    def _summary(self, p: Principal, nf: NoteFile) -> dict[str, Any]:
         data = nf.parsed.frontmatter or {}
         from kura.indexer import note_title
 
         return {
             "path": nf.rel,
-            "id": str(data["id"]) if data.get("id") is not None else None,
+            "id": str(data[policy.F_ID]) if data.get(policy.F_ID) is not None else None,
             "title": note_title(nf.rel, data, nf.parsed.body),
-            "sensitivity": data.get("sensitivity"),
+            "category": self._category_name(p, data.get(policy.F_CATEGORY)),
             "etag": nf.etag,
         }
 
@@ -178,7 +182,9 @@ class Operations:
         visible = f"kura_visible(?, {note_row_facts_sql()}) = 1"
         if UNCLASSIFIED in keys:  # les non classées ne se préfiltrent pas par catégorie
             return visible, [p.scope.to_json()]
-        cats = sorted(keys & p.scope.catalog)
+        readable = keys & p.scope.catalog
+        # Une note d'une catégorie remplacée se juge sur la catégorie qui la remplace (E70).
+        cats = sorted(readable | {old for old, new in p.scope.replaced if new in readable})
         if not cats:
             return "0", []
         marks = ",".join("?" for _ in cats)
@@ -198,8 +204,12 @@ class Operations:
             (iso(), kind, path, old_path, category, p.name),
         )
 
+    def _extra_protected(self) -> frozenset[str]:
+        return frozenset(self.svc.runtime.protected_fields())
+
     def _protected(self) -> frozenset[str]:
-        return policy.PROTECTED_FIELDS | frozenset(self.svc.runtime.protected_fields())
+        """Champs protégés, pour l'information des agents : ``kura_*`` en bloc, puis les champs nommés."""
+        return policy.PROTECTED_FIELDS | self._extra_protected() | {f"{policy.KURA_PREFIX}*"}
 
     def _sources_of(self, p: Principal) -> list[dict[str, Any]]:
         out = []
@@ -368,8 +378,8 @@ class Operations:
                     cand = self._visible(p, row[0])
                 except OpError:
                     continue
-                if (cand.parsed.frontmatter or {}).get("id") is not None and str(
-                    cand.parsed.frontmatter["id"]  # type: ignore[index]
+                if (cand.parsed.frontmatter or {}).get(policy.F_ID) is not None and str(
+                    cand.parsed.frontmatter[policy.F_ID]  # type: ignore[index]
                 ) == ident:
                     nf = cand
                     break
@@ -378,8 +388,8 @@ class Operations:
         else:
             nf = self._visible(p, path)
         body = nf.parsed.body
-        out = self._summary(nf)
-        out["frontmatter"] = jsonable(nf.parsed.frontmatter or {})
+        out = self._summary(p, nf)
+        out["frontmatter"] = jsonable(policy.public_frontmatter(nf.parsed.frontmatter or {}))
         out["sections"] = md.h2_titles(body)
         out["size"] = nf.size
         if section is not None:
@@ -460,7 +470,7 @@ class Operations:
                     "path": r["path"],
                     "id": r["id"],
                     "title": r["title"],
-                    "sensitivity": r["sensitivity"],
+                    "category": self._category_name(p, r["sensitivity"]),
                     "type": r["type"],
                     "projects": projects_of(r["projects"]),
                     "section": r["heading_path"] or None,
@@ -566,9 +576,9 @@ class Operations:
         check_etag: bool = True,
         may_change: frozenset[str] = frozenset(),
     ) -> OpResult:
-        """Écriture en place : droits, etag, champs protégés (E62), ``updated`` / ``updated_by`` posés par
-        Kura (E63), écriture atomique, index, commit. ``may_change`` : champs protégés que l'opération a
-        le droit de changer (``sensitivity`` pour set_category)."""
+        """Écriture en place : droits, etag, champs protégés (E62, E70), ``updated`` / ``kura_last_editor``
+        posés par Kura (E63, E70), écriture atomique, index, commit. ``may_change`` : champs protégés que
+        l'opération a le droit de changer."""
         if check_etag:
             self._check_etag(expected_etag)
         rel, disk = self._resolve(path)
@@ -585,10 +595,10 @@ class Operations:
                 raise OpError("conflict", "La note a changé depuis la lecture : relire puis refaire la modification.")
             new_text = mutate(nf)
             try:
-                new_text = fmod.update_text(new_text, {"updated": fm_now(), "updated_by": p.name})
+                new_text = fmod.update_text(new_text, {"updated": fm_now(), policy.F_LAST_EDITOR: p.name})
             except ValueError:
                 raise OpError("internal", "Front matter non sérialisable.") from None
-            self._assert_protected_unchanged(nf, new_text, self._protected() - policy.KURA_STAMPED - may_change)
+            self._assert_protected_unchanged(nf, new_text, policy.KURA_STAMPED | may_change)
             data = new_text.encode("utf-8")
             if len(data) > MAX_NOTE_BYTES:
                 raise OpError("invalid_argument", "La note dépasserait la taille maximale.")
@@ -603,14 +613,17 @@ class Operations:
             out["warning"] = warning
         return OpResult(out, touched=[rel], commit=sha)
 
-    @staticmethod
-    def _assert_protected_unchanged(before: NoteFile, after_text: str, fields: frozenset[str]) -> None:
-        """Garde-fou final (E62) : aucun champ protégé ne change, quel que soit le chemin pris."""
+    def _assert_protected_unchanged(self, before: NoteFile, after_text: str, allowed: frozenset[str]) -> None:
+        """Garde-fou final (E62, E70) : aucun champ protégé (dont tout ``kura_*``) n'est créé, modifié ou
+        supprimé, quel que soit le chemin pris. ``allowed`` : champs que l'opération a le droit de changer."""
         old = before.parsed.frontmatter or {}
         new = fmod.parse(after_text).frontmatter
         if new is None:
             raise OpError("internal", "Front matter invalide après modification.")
-        for k in sorted(fields):
+        extra = self._extra_protected()
+        for k in sorted(set(old) | set(new)):
+            if k in allowed or not policy.is_protected(k, extra):
+                continue
             if jsonable(old.get(k)) != jsonable(new.get(k)):
                 raise OpError("forbidden", f"Champ protégé (gardé par Kura) : {k}.")
 
@@ -680,8 +693,7 @@ class Operations:
             raise OpError("invalid_argument", "fields doit être un objet.")
 
         def mutate(nf: NoteFile) -> str:
-            existing = (nf.parsed.frontmatter or {}).keys()
-            d = policy.frontmatter_update(fields, existing, self.svc.runtime.protected_fields())
+            d = policy.frontmatter_update(fields, self._extra_protected())
             if not d.allowed:
                 raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
             assert nf.text is not None
@@ -777,12 +789,12 @@ class Operations:
         domain: object,
         tags: object,
         request_id: str,
-        sensitivity: object = None,
         source: object = None,
         folder: object = None,
+        frontmatter: object = None,
     ) -> OpResult:
-        """Création (E52, E62) : la catégorie est celle du DOSSIER (héritée), sinon « non classée ».
-        ``sensitivity`` n'est acceptée que si elle est celle du dossier, ou pour le classifier."""
+        """Création (E52, E62, E70) : la catégorie est celle du DOSSIER (héritée), sinon « non classée ».
+        ``frontmatter`` : clés libres en plus (hors kura_* et champs protégés)."""
         t = _str_arg("title", title, max_len=200, single_line=True).strip()
         if not t:
             raise OpError("invalid_argument", "title est requis.")
@@ -790,9 +802,20 @@ class Operations:
         fields_check: dict[str, object] = {"type": type or "note", "projects": projects or [], "tags": tags or []}
         if domain is not None:
             fields_check["domain"] = domain
-        fd = policy.frontmatter_update(fields_check, [])
+        fd = policy.frontmatter_update(fields_check)
         if not fd.allowed:
             raise OpError("invalid_argument", fd.reason[:1].upper() + fd.reason[1:] + ".")
+        free: dict[str, Any] = {}
+        if frontmatter not in (None, {}):
+            if not isinstance(frontmatter, dict):
+                raise OpError("invalid_argument", "frontmatter doit être un objet.")
+            named = sorted(k for k in frontmatter if k in ("title", "type", "projects", "domain", "tags"))
+            if named:
+                raise OpError("invalid_argument", f"{', '.join(named)} : passer par le paramètre du même nom.")
+            fd = policy.frontmatter_update(frontmatter, self._extra_protected())
+            if not fd.allowed:
+                raise OpError(fd.code.value, fd.reason[:1].upper() + fd.reason[1:] + ".")
+            free = dict(frontmatter)
         projs = list(fields_check["projects"])  # type: ignore[call-overload]
         if p.scope.projects_allow is not None and not set(projs) & p.scope.projects_allow:
             raise OpError("invalid_argument", "projects doit contenir un projet autorisé pour ce jeton.")
@@ -815,21 +838,9 @@ class Operations:
         # Catégorie héritée du dossier (garde-fou si le classifier ne passe pas).
         inherited, _o = effective(inbox_rel, self.svc.folders.assigned())
         inherited = self.svc.categories.canonical(inherited) if inherited else None
-        final = inherited
-        if sensitivity not in (None, ""):
-            if not isinstance(sensitivity, str):
-                raise OpError("invalid_argument", "sensitivity doit être une chaîne.")
-            canon = self.svc.categories.canonical(sensitivity)
-            if canon is None:
-                raise OpError("invalid_argument", "sensitivity inconnue (voir list_categories).")
-            if (inherited is None or canon != inherited) and "classify" not in p.scope.caps:
-                raise OpError(
-                    "forbidden",
-                    "Seul le classifier attribue une catégorie : omets sensitivity, la note prendra celle du "
-                    f"dossier ({inherited or 'aucune : non classée'}).",
-                )
-            final = canon
-        key = final.lower() if final else UNCLASSIFIED
+        # Catégorie de dossier remplacée : la note prend celle qui la remplace (E70).
+        key = policy.note_key(p.scope, inherited) if inherited else UNCLASSIFIED
+        final = None if key == UNCLASSIFIED else self.svc.categories.canonical(key)
         d = policy.create_access(p.scope, key)
         if not d.allowed:
             raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
@@ -842,20 +853,19 @@ class Operations:
                 raise OpError("internal", "Dossier Inbox indisponible.") from None
         note_id = new_id()
         now = fm_now()
-        fields: dict[str, Any] = {"id": note_id, "title": t, "type": fields_check["type"]}
+        fields: dict[str, Any] = {"title": t, "type": fields_check["type"]}
         if domain is not None:
             fields["domain"] = domain
-        if final:
-            fields["sensitivity"] = final
         fields |= {
             "projects": projs,
-            "agent_edit": True,
             "status": "active",
-            "created": now,
-            "updated": now,
-            "updated_by": p.name,
             "tags": list(fields_check["tags"]),  # type: ignore[call-overload]
         }
+        fields |= free
+        fields |= {"created": now, "updated": now, policy.F_ID: note_id}
+        if final:
+            fields[policy.F_CATEGORY] = final
+        fields |= {policy.F_AGENT_EDIT: True, policy.F_AUTHOR: "ai", policy.F_LAST_EDITOR: p.name}
         data = fmod.render_new(fields, c).encode("utf-8")
         base = safe_filename(t)
         guidance = []
@@ -893,7 +903,7 @@ class Operations:
                 "id": note_id,
                 "etag": written.etag,
                 "commit": sha,
-                "sensitivity": final,
+                "category": final,
             }
             if warning:
                 out["warning"] = warning
@@ -1034,7 +1044,7 @@ class Operations:
                 request_id=request_id,
                 removed=(disk,),
             )
-        key = policy.note_key(p.scope, nf.facts().sensitivity)
+        key = policy.note_key(p.scope, nf.facts().category)
         self._log_change("moved", new_rel, p, old_path=rel, category=key)
         broken = [b for b in before if b["by_path"]]
         guidance = []
@@ -1090,7 +1100,7 @@ class Operations:
             sha, warning = self.svc.git_for(rel).commit_agent_write(
                 disk, token_name=p.name, token_id=p.token_id, tool="delete_note", request_id=request_id
             )
-        self._log_change("deleted", rel, p, category=policy.note_key(p.scope, nf.facts().sensitivity))
+        self._log_change("deleted", rel, p, category=policy.note_key(p.scope, nf.facts().category))
         out: dict[str, Any] = {"path": rel, "trash": f".trash/{fname}", "commit": sha}
         if before:
             out["links_to_repair"] = [b["path"] for b in before]
@@ -1116,15 +1126,15 @@ class Operations:
         def mutate(nf: NoteFile) -> str:
             assert nf.text is not None
             try:
-                return fmod.update_text(nf.text, {"sensitivity": canon})
+                return fmod.update_text(nf.text, {policy.F_CATEGORY: canon})
             except ValueError:
                 raise OpError("invalid_argument", "Front matter non modifiable.") from None
 
         res = self._write(
-            p, path, expected_etag, "set_category", request_id, mutate, may_change=frozenset({"sensitivity"})
+            p, path, expected_etag, "set_category", request_id, mutate, may_change=frozenset({policy.F_CATEGORY})
         )
         self._log_change("category_set", res.data["path"], p, category=canon.lower())
-        res.data["sensitivity"] = canon
+        res.data["category"] = canon
         return res
 
     def set_folder_category(self, p: Principal, folder: object, category: object = None) -> OpResult:
@@ -1167,11 +1177,11 @@ class Operations:
             {
                 "path": r[0],
                 "title": r[1],
-                "sensitivity": r[2],
+                "category": self._category_name(p, r[2]),
                 "change": "created" if r[3] and r[3] >= since else "modified",
                 "created_at": r[3],
                 "updated_at": r[4],
-                "updated_by": r[5],
+                "last_editor": r[5],
             }
             for r in rows[:lim]
         ]

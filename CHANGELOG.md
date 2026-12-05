@@ -3,6 +3,11 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [Non publié]
+
+### Modifié
+- Catégories : description jusqu'à 10 000 caractères (500 avant), saisie dans un champ multiligne ; `list_categories` la renvoie entière au classifier. Aperçu sur deux lignes dans la liste (E69).
+
 ## [0.5.1] - 2026-12-04
 
 ### Modifié

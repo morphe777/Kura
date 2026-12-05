@@ -142,12 +142,13 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "read_note",
-        "Lit une note (par path ou id) : contenu, front matter, etag, liste des sections ##. "
+        "Lit une note (par path ou id) : contenu, catégorie, front matter (sans les clés kura_* internes), etag, "
+        "liste des sections ##. "
         "Utilise section pour ne lire qu'une partie (économise le quota). Garde l'etag pour modifier.",
         lambda o, p, rid, a: o.read_note(p, **a),
         (
             Param("path", str | None, "Chemin relatif, ex. '1. Projects/Genki/Genki.md'.", None),
-            Param("id", str | None, "id du front matter (alternative à path).", None),
+            Param("id", str | None, "Identifiant de la note (champ id des réponses ; alternative à path).", None),
             Param("section", str | None, "Titre ## exact à lire seul.", None),
         ),
     ),
@@ -191,9 +192,9 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "update_frontmatter",
-        "Modifie des métadonnées : title, type, projects, domain, status, tags (et summary si présent). "
-        "Champs protégés (gardés par Kura) : id, sensitivity, agent_edit, created, updated, updated_by et ceux "
-        "de get_coherence_rules. Exige l'etag lu.",
+        "Pose des clés du front matter : title, type, projects, domain, status, tags, ou toute clé libre (ex. "
+        "due, priority). Interdits : toute clé kura_*, created, updated et les champs protégés de "
+        "get_coherence_rules. Exige l'etag lu.",
         lambda o, p, rid, a: o.update_frontmatter(p, request_id=rid, **a),
         (
             _PATH,
@@ -204,8 +205,8 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "create_note",
-        "Crée une note. Choisis le dossier (folder) avec list_folders : la note prend la catégorie du dossier "
-        "(ne fournis pas sensitivity). Un sous-dossier absent est créé si tu as la capacité Arborescence. Sans "
+        "Crée une note. Choisis le dossier (folder) avec list_folders : la note prend la catégorie du dossier. "
+        "Un sous-dossier absent est créé si tu as la capacité Arborescence. Sans "
         "folder, elle va dans l'Inbox des agents (à éviter). Seulement si search_notes ne trouve aucune note "
         "existante où ranger l'information.",
         lambda o, p, rid, a: o.create_note(
@@ -214,18 +215,18 @@ TOOLS: tuple[ToolDef, ...] = (
         (
             Param("title", str, "Titre (sert de nom de fichier)."),
             Param("content", str, "Corps Markdown."),
-            Param(
-                "sensitivity",
-                str | None,
-                "À omettre : la catégorie est celle du dossier. Réservé au classifier.",
-                None,
-            ),
             Param("type", str, "note | decision | diagram | journal", "note"),
             Param("projects", list[str] | None, "Projets, ex. ['genki'].", None),
             Param("domain", str | None, "tech | securite | perso | finance | sante | admin", None),
             Param("tags", list[str] | None, "Tags.", None),
             Param("folder", str | None, "Dossier cible, ex. '2. Areas/Santé' (voir list_folders).", None),
             Param("source", str | None, "Source où créer (défaut : vault principal ; voir whoami).", None),
+            Param(
+                "frontmatter",
+                dict[str, Any] | None,
+                'Clés libres en plus, ex. {"status": "todo", "due": "2026-12-31"} (pas de kura_*).',
+                None,
+            ),
         ),
         read_only=False,
     ),
@@ -286,7 +287,7 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "set_category",
-        "CLASSIFIER : change la catégorie (sensitivity) d'une note. Exige l'etag lu.",
+        "CLASSIFIER : change la catégorie (kura_category) d'une note. Exige l'etag lu.",
         lambda o, p, rid, a: o.set_category(p, request_id=rid, **a),
         (_PATH, Param("category", str, "Nom technique de la catégorie (list_categories)."), _ETAG),
         read_only=False,

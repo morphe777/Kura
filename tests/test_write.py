@@ -49,8 +49,8 @@ async def test_edit_note_occurrences_and_etag(env):
                 c,
                 "edit_note",
                 path=env.files["genki"],
-                old_text="sensitivity: technical",
-                new_text="sensitivity: health",
+                old_text="kura_category: technical",
+                new_text="kura_category: health",
                 expected_etag=d["etag"],
             )
             assert err and r["error"] == "invalid_argument"
@@ -104,23 +104,23 @@ async def test_frontmatter_preserved_and_server_fields(env):
         _, inner, body = fmod.split(text)
         keys = [line.split(":")[0] for line in inner.splitlines() if line and not line.startswith(" ")]
         assert keys == [
-            "id",
+            "kura_id",
             "title",
             "type",
             "domain",
-            "sensitivity",
+            "kura_category",
             "projects",
-            "agent_edit",
+            "kura_agent_edit",
             "status",
             "custom_key",
             "created",
             "updated",
-            "updated_by",
+            "kura_last_editor",
             "tags",
         ]
         assert "# commentaire conservé" in inner and "projects: [genki]" in inner
         fm = fmod.parse(text).frontmatter
-        assert fm["updated_by"] == "ava@claude"
+        assert fm["kura_last_editor"] == "ava@claude"
         # E63 : Kura écrit updated au format Obsidian de l'utilisateur, JJ-MM-AAAA HH:mm, heure locale.
         assert re.fullmatch(r"\d{2}-\d{2}-\d{4} \d{2}:\d{2}", fm["updated"])
         assert parse_fm_date(fm["updated"]).date() in {
@@ -128,7 +128,7 @@ async def test_frontmatter_preserved_and_server_fields(env):
             dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1),
             dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1),
         }
-        assert fm["created"] == dt.date(2026, 11, 1) and fm["sensitivity"] == "technical"
+        assert fm["created"] == dt.date(2026, 11, 1) and fm["kura_category"] == "technical"
         assert body.rstrip().endswith("Ajout.")
 
 
@@ -165,26 +165,26 @@ async def test_update_frontmatter_rules(env):
         _, tok = make_token(app, **RW)
         async with mcp_client(app, tok) as c:
             d = await read(c, env.files["genki"])
-            for k in ("id", "sensitivity", "agent_edit", "created", "updated", "updated_by"):
+            for k in ("id", "sensitivity", "agent_edit", "created", "updated", "updated_by", "kura_category", "kura_x"):
                 err, r = await call(
                     c, "update_frontmatter", path=env.files["genki"], fields={k: "x"}, expected_etag=d["etag"]
                 )
                 assert err and r["error"] == "forbidden", k
             err, r = await call(
-                c, "update_frontmatter", path=env.files["genki"], fields={"custom_key": "x"}, expected_etag=d["etag"]
+                c, "update_frontmatter", path=env.files["genki"], fields={"bad key": "x"}, expected_etag=d["etag"]
             )
             assert err and r["error"] == "invalid_argument"
             err, r = await call(
                 c,
                 "update_frontmatter",
                 path=env.files["genki"],
-                fields={"status": "archived", "projects": ["genki", "memento"]},
+                fields={"status": "archived", "projects": ["genki", "memento"], "custom_key": "x", "due": "2026-12-31"},
                 expected_etag=d["etag"],
             )
             assert not err, r
         text = (env.vault / env.files["genki"]).read_text()
         assert "projects: [genki, memento]" in text and "status: archived" in text
-        assert "sensitivity: technical" in text
+        assert "kura_category: technical" in text and "custom_key: x" in text and "due: '2026-12-31'" in text
 
 
 async def test_replace_and_append_sections(env):
@@ -239,12 +239,8 @@ async def test_create_note(env):
     async with running_app(make_settings(env)) as app:
         _, tok = make_token(app, "ava@llm", sensitivities=["technical", "personal"], can_create=True)
         async with mcp_client(app, tok) as c:
-            err, r = await call(c, "create_note", title="Idée : réseau/VLAN", content="Corps.", sensitivity="health")
-            assert err and r["error"] == "forbidden"
-            err, r = await call(c, "create_note", title="x", content="y", sensitivity="public")
-            assert err and r["error"] == "invalid_argument"
-            # E62 : un agent ne choisit pas la catégorie ; l'Inbox n'en a pas → note non classée.
-            err, r = await call(c, "create_note", title="x", content="y", sensitivity="personal")
+            # E62, E70 : un agent ne choisit pas la catégorie ; l'Inbox n'en a pas → note non classée.
+            err, r = await call(c, "create_note", title="x", content="y", frontmatter={"kura_category": "personal"})
             assert err and r["error"] == "forbidden"
             err, r = await call(
                 c,
@@ -253,6 +249,7 @@ async def test_create_note(env):
                 content="Corps.",
                 projects=["genki"],
                 tags=["idee"],
+                frontmatter={"priority": 2},
             )
             assert not err, r
             assert r["path"] == "0. Inbox-Agents/Idée réseau VLAN.md" and len(r["id"]) == 26
@@ -263,19 +260,23 @@ async def test_create_note(env):
             err, r4 = await call(c, "create_note", title=".cachée", content="x")
             assert not err and r4["path"] == "0. Inbox-Agents/cachée.md"
         fm = fmod.parse((env.vault / r["path"]).read_text()).frontmatter
+        # E70 : champs de l'utilisateur, puis dates Obsidian, puis le bloc kura_* (kura_author : ai).
         assert list(fm) == [
-            "id",
             "title",
             "type",
             "projects",
-            "agent_edit",
             "status",
+            "tags",
+            "priority",
             "created",
             "updated",
-            "updated_by",
-            "tags",
+            "kura_id",
+            "kura_agent_edit",
+            "kura_author",
+            "kura_last_editor",
         ]
-        assert fm["agent_edit"] is True and fm["updated_by"] == "ava@llm" and "sensitivity" not in fm
+        assert fm["kura_agent_edit"] is True and fm["kura_last_editor"] == "ava@llm" and fm["kura_author"] == "ai"
+        assert "kura_category" not in fm
         assert files_in(env, r["commit"]) == [r["path"]]
         # visible immédiatement (réindexation synchrone)
         assert app.state.services.db.scalar("SELECT COUNT(*) FROM notes WHERE path=?", (r["path"],)) == 1
@@ -431,8 +432,8 @@ async def test_readonly_token_cannot_write_via_flag_conflict(env):
 async def test_git_literal_pathspecs(env, name):
     # « : » en tête de chemin désigne une source (docs:…) : la magie git est testée plus bas.
     (env.vault / name).parent.mkdir(exist_ok=True)
-    (env.vault / name).write_text("---\nsensitivity: technical\n---\ncorps\n")
-    (env.vault / "autre.md").write_text("---\nsensitivity: technical\n---\nautre\n")
+    (env.vault / name).write_text("---\nkura_category: technical\n---\ncorps\n")
+    (env.vault / "autre.md").write_text("---\nkura_category: technical\n---\nautre\n")
     async with running_app(make_settings(env)) as app:
         _, tok = make_token(app, **RW)
         async with mcp_client(app, tok) as c:

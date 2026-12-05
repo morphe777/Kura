@@ -166,7 +166,12 @@ class Services:
     def access(self, token_id: str) -> dict[str, Any]:
         """Arguments de droits pour :func:`kura.auth.evaluate` : union des rôles + catalogue (E60, E61)."""
         grants, caps = self.roles.access(token_id)
-        return {"grants": grants, "caps": caps, "catalog": self.categories.keys()}
+        return {
+            "grants": grants,
+            "caps": caps,
+            "catalog": self.categories.keys(),
+            "replaced": self.categories.replacements(),
+        }
 
     def git_for(self, path: str) -> GitWriter:
         """Dépôt git de la source d'un chemin canonique (le principal par défaut)."""

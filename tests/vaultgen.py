@@ -14,31 +14,33 @@ from pathlib import Path
 def fm(sens: str | None = "technical", **extra: object) -> str:
     lines = ["---"]
     if "id" in extra:
-        lines.append(f"id: {extra.pop('id')}")
+        lines.append(f"kura_id: {extra.pop('id')}")
+    if "agent_edit" in extra:
+        extra["kura_agent_edit"] = extra.pop("agent_edit")
     lines.append(f"title: {extra.pop('title', 'Sans titre')}")
     lines.append(f"type: {extra.pop('type', 'note')}")
     if sens is not None:
-        lines.append(f"sensitivity: {sens}")
+        lines.append(f"kura_category: {sens}")
     for k, v in extra.items():
         lines.append(f"{k}: {v}")
-    lines += ["created: 2026-11-01", "updated: 2026-11-02", "updated_by: mehdi", "---", ""]
+    lines += ["created: 2026-11-01", "updated: 2026-11-02", "kura_last_editor: mehdi", "---", ""]
     return "\n".join(lines)
 
 
 GENKI = (
     "---\n"
-    "id: 01JE8Z6Q3K7M2V9X4T5R0B1C2D\n"
+    "kura_id: 01JE8Z6Q3K7M2V9X4T5R0B1C2D\n"
     "title: Genki — architecture\n"
     "type: note\n"
     "domain: tech\n"
-    "sensitivity: technical\n"
+    "kura_category: technical\n"
     "projects: [genki]\n"
-    "agent_edit: true\n"
+    "kura_agent_edit: true\n"
     "status: active\n"
     "custom_key: valeur inconnue  # commentaire conservé\n"
     "created: 2026-11-01\n"
     "updated: 2026-11-02\n"
-    "updated_by: mehdi\n"
+    "kura_last_editor: mehdi\n"
     "tags: []\n"
     "---\n\n"
     "# Genki — architecture\n\n"
@@ -158,15 +160,15 @@ def build_vault(root: Path, outside: Path) -> dict[str, str]:
     w("Été à Kyōto.md", fm("personal", title="Été à Kyōto") + "Voyage d'été.\n", "nfd", nfd=True)
     w("Café.md", fm("technical", title="Café") + "Le café est prêt. cafeine\n", "cafe")
     w("Sans front matter.md", "# Juste du texte\n\nPas de front matter. tournesol\n", "nofm")
-    w("FM invalide.md", "---\ntitle: [non fermé\nsensitivity: technical\n---\nTexte.\n", "badyaml")
-    w("FM non fermé.md", "---\ntitle: x\nsensitivity: technical\nTexte sans fin.\n", "unclosed")
+    w("FM invalide.md", "---\ntitle: [non fermé\nkura_category: technical\n---\nTexte.\n", "badyaml")
+    w("FM non fermé.md", "---\ntitle: x\nkura_category: technical\nTexte sans fin.\n", "unclosed")
     w("FM liste.md", "---\n- a\n- b\n---\nTexte.\n", "fmlist")
     w("Sensibilité inconnue.md", fm("public", title="Publique ?") + "Classe obsolète.\n", "unknown_sens")
     w("Sensibilité vide.md", fm(None, title="Vide") + "Pas de classe.\n", "no_sens")
     w("Sensibilité casse.md", fm("Technical", title="Casse") + "Mauvaise casse.\n", "case_sens")
     w(
         "XSS.md",
-        "---\ntitle: \"<script>alert('kura')</script>\"\nsensitivity: technical\n---\nTexte <b>gras</b>.\n",
+        "---\ntitle: \"<script>alert('kura')</script>\"\nkura_category: technical\n---\nTexte <b>gras</b>.\n",
         "xss",
     )
     w(
