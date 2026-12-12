@@ -3,6 +3,18 @@
 # Construire depuis la racine du dépôt :  docker build -f deploy/Dockerfile -t kura:0.1.0 .
 # Base épinglée par digest (index multi-arch : arm64 pour le Mac mini M1, amd64 pour la CI).
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Front d'administration (E77) : construit avec Node, seule sa sortie (HTML/JS/CSS) entre dans l'image.
+# Sortie indépendante de l'architecture : build-and-push.sh passe la variante de la machine de build.
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+
+FROM ${NODE_IMAGE} AS web
+RUN npm install -g pnpm@12.15.0
+WORKDIR /web
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+# vite écrit dans ../src/kura/admin/web (cf. web/vite.config.ts)
+RUN mkdir -p /src/kura/admin && pnpm build && test -f /src/kura/admin/web/index.html
 
 FROM ${PYTHON_IMAGE} AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
@@ -13,7 +25,9 @@ WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
-RUN uv sync --frozen --no-dev --no-editable
+COPY --from=web /src/kura/admin/web ./src/kura/admin/web
+RUN uv sync --frozen --no-dev --no-editable \
+ && test -f "$(/app/.venv/bin/python -c 'import kura.admin, pathlib; print(pathlib.Path(kura.admin.__file__).parent)')/web/index.html"
 
 FROM ${PYTHON_IMAGE} AS runtime
 ARG VERSION=dev

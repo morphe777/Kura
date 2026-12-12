@@ -4,8 +4,6 @@ libre (E52/E53), Inbox (E56), Telegram (E57), bulles d'aide (E58). Un test par r
 from __future__ import annotations
 
 import datetime as dt
-import json
-import re
 
 import pytest
 
@@ -16,7 +14,6 @@ from kura.roles import RoleError
 from kura.tokens import TokenError, TokenSpec
 from tests.conftest import make_settings
 from tests.helpers import ADMIN_BASE, call, http, make_token, mcp_client, running_app
-from tests.test_admin import logged_in, page_csrf
 
 
 def audit_rows(app, action: str) -> list[dict]:
@@ -368,119 +365,6 @@ async def test_e57_config_validation(env):
             n.send("x")
 
 
-async def test_e57_admin_never_shows_bot_token(env):
-    async with running_app(make_settings(env)) as app:
-        fake = FakeSender()
-        app.state.notifier.sender = fake
-        c = await logged_in(app)
-        csrf = await page_csrf(c, "/admin/settings")
-        data = {
-            "csrf_token": csrf,
-            "telegram_enabled": "on",
-            "telegram_alerts": "on",
-            "telegram_bot_token": BOT,
-            "telegram_chat_id": "42",
-            "report_weekday": "4",
-            "report_hour": "18",
-        }
-        r = await c.post("/admin/settings/telegram", data=data)
-        assert r.status_code == 303, r.text[:500]
-        r = await c.get("/admin/settings")
-        assert BOT not in r.text and "configuré …" + BOT[-4:] in r.text
-        r = await c.post("/admin/settings/telegram/test", data={"csrf_token": csrf})
-        assert r.status_code == 303 and fake.sent[-1][2].startswith("<b>Kura</b>")
-        r = await c.post("/admin/settings/telegram/report", data={"csrf_token": csrf})
-        assert r.status_code == 303 and "rapport hebdomadaire" in fake.sent[-1][2]
-        fake.fail = True
-        r = await c.post("/admin/settings/telegram/test", data={"csrf_token": csrf})
-        assert r.status_code == 502 and "HTTP 502" in r.text
-        r = await c.post("/admin/settings/telegram/forget", data={"csrf_token": csrf})
-        assert r.status_code == 303
-        assert not app.state.services.db.get_setting("telegram_bot_token")
-        assert all(BOT not in json.dumps(row["args_json"]) for row in audit_rows(app, "telegram_update"))
-
-
-# -- E50 / E53 : écrans d'administration --------------------------------------------------------
-
-
-async def test_e50_admin_categories_crud(env):
-    async with running_app(make_settings(env)) as app:
-        c = await logged_in(app)
-        csrf = await page_csrf(c, "/admin/categories")
-        r = await c.post(
-            "/admin/categories",
-            data={"csrf_token": csrf, "name": "famille", "label": "Famille", "level": "2", "description": "d"},
-        )
-        assert r.status_code == 303
-        r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "Bad!", "label": "x"})
-        assert r.status_code == 400 and "nom technique invalide" in r.text
-        # E60 : nom technique vide → dérivé du libellé ; la casse ne crée pas de doublon
-        r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "", "label": "Sécurité Sensible 2"})
-        assert r.status_code == 303 and "Securite-Sensible-2" in app.state.services.categories.names()
-        r = await c.post("/admin/categories", data={"csrf_token": csrf, "name": "FAMILLE", "label": "x"})
-        assert r.status_code == 400 and "existe déjà" in r.text
-        r = await c.get("/admin/categories/famille/edit", headers={"HX-Request": "true"})
-        assert r.status_code == 200 and 'action="/admin/categories/famille"' in r.text
-        r = await c.post(
-            "/admin/categories/famille",
-            data={"csrf_token": csrf, "label": "Famille proche", "level": "3", "replaced_by": ""},
-        )
-        assert r.status_code == 303
-        r = await c.get("/admin/categories")
-        assert "Famille proche" in r.text and "/admin/categories/famille/edit" in r.text
-        r = await c.get("/admin/categories/famille/confirm-delete")
-        assert r.status_code == 200 and "/admin/categories/famille/delete" in r.text
-        r = await c.post("/admin/categories/health/delete", data={"csrf_token": csrf})
-        assert r.status_code == 400 and "encore utilisée" in r.text
-        r = await c.post("/admin/categories/famille/delete", data={"csrf_token": csrf})
-        assert r.status_code == 303
-        assert "famille" not in app.state.services.categories.names()
-
-
-async def test_e69_long_category_description_admin_and_mcp(env):
-    """E69 : description jusqu'à 10 000 caractères, multiligne, rendue telle quelle par list_categories."""
-    async with running_app(make_settings(env)) as app:
-        svc = app.state.services
-        c = await logged_in(app)
-        r = await c.get("/admin/categories/new", headers={"HX-Request": "true"})
-        assert '<textarea id="m-desc" name="description"' in r.text and 'maxlength="10000"' in r.text
-        csrf = await page_csrf(c, "/admin/categories")
-        body = "Contient : santé, soins.\r\nExclut : sport.\r\n" + "x" * (10_000 - 60)
-        r = await c.post(
-            "/admin/categories",
-            data={"csrf_token": csrf, "name": "soins", "label": "Soins", "level": "3", "description": body},
-        )
-        assert r.status_code == 303
-        stored = svc.categories.get("soins").description
-        assert "\r" not in stored and stored.startswith("Contient : santé, soins.\nExclut : sport.\n")
-        with pytest.raises(CategoryError, match="10000 caractères max"):
-            svc.categories.update("soins", "Soins", "y" * 10_001, 3, None)
-        svc.categories.update("soins", "Soins", "y" * 10_000, 3, None)
-        _, tok = make_token(app, "cls@test", sensitivities=["soins"])
-        async with mcp_client(app, tok) as m:
-            _, cats = await call(m, "list_categories")
-        by = {x["name"]: x for x in cats["categories"]}
-        assert by["soins"]["description"] == "y" * 10_000
-        r = await c.get("/admin/categories")
-        assert 'class="meta clamp"' in r.text
-
-
-async def test_e53_admin_folders_page_and_save(env):
-    async with running_app(make_settings(env)) as app:
-        c = await logged_in(app)
-        r = await c.get("/admin/folders")
-        assert r.status_code == 200 and "Dossiers sans catégorie" in r.text
-        csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
-        r = await c.post("/admin/folders", data={"csrf_token": csrf, "cat:2. Perso": "personal", "cat:3. Finance": ""})
-        assert r.status_code == 303
-        r = await c.get("/admin/folders")
-        assert "Notes hors catégorie de leur dossier" in r.text
-        assert app.state.services.folders.assigned() == {"2. Perso": "Personal"}  # nom canonique (E60)
-
-
-# -- E58 : bulles d'aide ------------------------------------------------------------------------
-
-
 def test_e58_help_markup_is_escaped_and_formatted():
     help_text.HELP["_t"] = "Texte **gras** et *ital* `a<b`\n- puce <x>"
     try:
@@ -491,23 +375,3 @@ def test_e58_help_markup_is_escaped_and_formatted():
     assert '<span class="li">puce &lt;x&gt;</span>' in out
     with pytest.raises(KeyError):
         help_text.render("inexistante")
-
-
-async def test_e58_every_config_screen_has_help_bubbles(env):
-    async with running_app(make_settings(env)) as app:
-        tid, _ = make_token(app)
-        c = await logged_in(app)
-        for url, minimum in (
-            ("/admin/settings", 15),
-            ("/admin/tokens/new", 12),
-            (f"/admin/tokens/{tid}/edit", 12),
-            ("/admin/categories/new", 4),
-            ("/admin/roles/new", 4),
-            ("/admin/folders", 1),
-        ):
-            r = await c.get(url)
-            assert r.status_code == 200, url
-            assert r.text.count('class="info"') >= minimum, (url, r.text.count('class="info"'))
-            # chaque bulle est reliée à son texte
-            for key in re.findall(r'aria-describedby="h-([a-z_]+)(?:--[^"]+)?"', r.text):
-                assert key in help_text.HELP

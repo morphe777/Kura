@@ -86,7 +86,7 @@ def create_app(
     async def healthz() -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
-    from kura.admin.routes import mount_admin
+    from kura.admin.spa import mount_admin
 
     mount_admin(app, svc)
     app.add_middleware(BodySizeLimit, max_bytes=server.max_request_bytes)

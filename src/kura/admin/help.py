@@ -11,8 +11,6 @@ from __future__ import annotations
 import html
 import re
 
-from markupsafe import Markup
-
 HELP: dict[str, str] = {
     # -- Administration : vault ---------------------------------------------------------
     "extra_excludes": "Dossiers ou fichiers **jamais lus** par Kura, en plus des exclusions intégrées.\n"
@@ -217,7 +215,7 @@ def _inline(text: str) -> str:
     return "".join(out)
 
 
-def render(key: str) -> Markup:
+def render(key: str) -> str:
     """Texte d'aide → HTML sûr (spans uniquement : il vit dans un ``<label>``)."""
     raw = HELP.get(key)
     if raw is None:
@@ -228,4 +226,4 @@ def render(key: str) -> Markup:
             lines.append(f'<span class="li">{_inline(line[2:])}</span>')
         else:
             lines.append(f'<span class="p">{_inline(line)}</span>')
-    return Markup("".join(lines))  # noqa: S704 - texte échappé ci-dessus, balises fixes
+    return "".join(lines)  # texte échappé ci-dessus, balises fixes : inséré tel quel par le front

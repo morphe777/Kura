@@ -359,6 +359,7 @@ class AdminCore:
             "inbox_threshold": svc.runtime.inbox_alert_threshold(),
             "uptime": str(dt.timedelta(seconds=int(utcnow().timestamp() - svc.started_at))),
             "trust_source_ip": svc.runtime.trust_source_ip,
+            "version": __version__,
         }
 
     # -- jetons ------------------------------------------------------------------------------
@@ -513,6 +514,7 @@ class AdminCore:
             d = dict(r)
             d["notes"] = json.loads(d.pop("notes_json") or "[]")
             d.pop("args_json", None)
+            d["bytes_h"] = kpi.human_bytes(d.get("bytes_out") or 0)
             out.append(d)
         filters = {k: q.get(k) or "" for k in ("since", "until", "token", "kind", "tool", "status", "path")}
         return {
@@ -546,6 +548,7 @@ class AdminCore:
         d = dict(row)
         d["args"] = json.loads(d.pop("args_json") or "{}")
         d["notes"] = json.loads(d.pop("notes_json") or "[]")
+        d["bytes_h"] = kpi.human_bytes(d.get("bytes_out") or 0)
         d["trust_source_ip"] = self.svc.runtime.trust_source_ip
         return d
 

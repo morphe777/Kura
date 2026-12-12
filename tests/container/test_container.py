@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import socket
 import ssl
@@ -231,32 +230,28 @@ def test_tls_and_transport(stack):
 
 
 def _login_and_token(stack, name: str = "ctr@test") -> str:
+    """Connexion et création d'un jeton par l'API JSON de l'administration (E77)."""
     c = stack["admin"]
+    api = "/admin/api/v1"
     if not stack.get("logged_in"):
         exec_(stack, "kura", "admin", "set-password", "--stdin", input_text=PASSWORD + "\n")
-        r = c.get("/admin/login")
-        csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
-        r = c.post("/admin/login", data={"csrf_token": csrf, "password": PASSWORD})
-        assert r.status_code == 303, r.text
+        csrf = c.get(f"{api}/auth/session").json()["login_csrf"]
+        r = c.post(f"{api}/auth/login", json={"password": PASSWORD}, headers={"X-CSRF-Token": csrf})
+        assert r.status_code == 200 and r.json()["stage"] == "ok", r.text
+        stack["csrf"] = r.json()["csrf"]
         stack["logged_in"] = True
+    h = {"X-CSRF-Token": stack["csrf"]}
     # E61 : les droits passent par un rôle (Lecture + Écriture sur « technical »)
-    r = c.get("/admin/roles")
-    csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
     r = c.post(
-        "/admin/roles",
-        data={"csrf_token": csrf, "name": f"Rôle {name}", "g": ["technical|read", "technical|write"]},
-    )
-    assert r.status_code == 303, r.text[:500]
-    r = c.get("/admin/tokens/new")
-    rid = re.search(rf'name="roles" value="(\d+)"[^>]*>\s*(?:<[^>]+>\s*)*Rôle {re.escape(name)}', r.text)
-    assert rid, "rôle absent du formulaire du jeton"
-    csrf = re.search(r'name="csrf_token" value="([^"]+)"', r.text).group(1)
-    r = c.post(
-        "/admin/tokens/new",
-        data={"csrf_token": csrf, "name": name, "agent": "ctr", "roles": [rid.group(1)]},
+        f"{api}/roles",
+        json={"name": f"Rôle {name}", "grants": [["technical", "read"], ["technical", "write"]]},
+        headers=h,
     )
     assert r.status_code == 200, r.text[:500]
-    return re.search(r'<pre id="tok" class="secret">(kura_[A-Za-z0-9_-]{43})</pre>', r.text).group(1)
+    rid = r.json()["id"]
+    r = c.post(f"{api}/tokens", json={"name": name, "agent": "ctr", "roles": [rid]}, headers=h)
+    assert r.status_code == 200, r.text[:500]
+    return r.json()["plain"]
 
 
 def _call(stack, token: str, tool: str, **args):
@@ -432,8 +427,8 @@ def test_rescan_without_watcher_and_trust_source_ip_false(stack):
     # trust_source_ip=false : les CIDR (192.0.2.0/24) ne sont pas appliqués, et l'admin l'affiche
     err, me = _call(stack, tok, "whoami")
     assert not err
-    r = c.get("/admin/settings")  # bandeau sur la page Administration (E42)
-    assert r.status_code == 200 and "Contrôles IP applicatifs" in r.text and "désactivés" in r.text
+    r = c.get("/admin/api/v1/settings")  # bandeau de la page Administration (E42), posé par le front
+    assert r.status_code == 200 and r.json()["ip_controls"] is False
     # modification externe d'une note du vault monté → visible en recherche ≤ rescan_seconds + 5 s
     note = stack["vault"] / stack["files"]["n03"]  # note jamais écrite par le conteneur
     note.write_text(note.read_text() + "\nMot témoin : ornithorynque.\n")

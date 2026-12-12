@@ -208,8 +208,8 @@ async def test_mcp_with_sources(env):
         svc = app.state.services
         assert set(svc.gits) == {"vault", "lab"}
         sha = r["commit"]
-        assert "Idée labo" in app.state.admin.git_show(sha, None)
-        assert "Idée labo" in app.state.admin.git_show(sha, "lab:0. Inbox-Agents/Idée labo.md")
+        assert "Idée labo" in app.state.admin_core.git_show(sha, None)
+        assert "Idée labo" in app.state.admin_core.git_show(sha, "lab:0. Inbox-Agents/Idée labo.md")
 
 
 def test_check_sources(env):

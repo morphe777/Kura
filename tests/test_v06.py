@@ -296,31 +296,6 @@ def test_e70_auto_frontmatter_off_by_default_then_completes_and_migrates(env, mo
         svc.runtime.validate_and_save({"auto_frontmatter": "oui"})
 
 
-async def test_e70_auto_frontmatter_switch_in_admin(env):
-    from tests.test_admin import logged_in, page_csrf
-
-    async with running_app(make_settings(env)) as app:
-        c = await logged_in(app)
-        r = await c.get("/admin/settings")
-        assert 'name="auto_frontmatter"' in r.text and "note(s) à compléter" in r.text
-        csrf = await page_csrf(c, "/admin/settings")
-        form = {
-            "csrf_token": csrf,
-            "inbox_dir": "0. Inbox-Agents",
-            "auto_frontmatter_shown": "1",
-            "auto_frontmatter": "on",
-            **{k: "100" for k in ("rate_per_min", "rate_per_day", "bytes_per_hour", "breaker_notes")},
-            "breaker_window_min": "10",
-            "audit_retention_days": "365",
-        }
-        r = await c.post("/admin/settings", data=form)
-        assert r.status_code == 303, r.text
-        assert app.state.services.runtime.auto_frontmatter() is True
-        form.pop("auto_frontmatter")
-        r = await c.post("/admin/settings", data=form)
-        assert r.status_code == 303 and app.state.services.runtime.auto_frontmatter() is False
-
-
 def test_e70_migration_0005_on_populated_05_database(env, monkeypatch, tmp_path):
     """Base 0.5 en service (rôles, droits, notes indexées) → 0005 : Métadonnées là où il y avait Écriture,
     liens rôle ↔ jeton intacts, notes à réindexer."""

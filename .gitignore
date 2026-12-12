@@ -23,3 +23,6 @@ htmlcov/
 
 # Suivi de travail local (skill dev)
 .suivi/
+
+# Front construit (make web), embarqué dans le paquet
+/src/kura/admin/web/

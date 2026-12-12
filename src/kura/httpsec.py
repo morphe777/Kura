@@ -180,7 +180,10 @@ class SecurityHeaders:
                     (b"cross-origin-resource-policy", b"same-origin"),
                     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
                 ]
-                if not str(scope.get("path", "")).startswith("/admin/static/"):
+                # Fichiers du front à nom haché (E77) : immuables. Tout le reste : jamais en cache.
+                if str(scope.get("path", "")).startswith("/admin/assets/"):
+                    extra.append((b"cache-control", b"public, max-age=31536000, immutable"))
+                else:
                     extra.append((b"cache-control", b"no-store"))
                 headers += [(k, v) for k, v in extra if k not in existing]
                 message["headers"] = headers

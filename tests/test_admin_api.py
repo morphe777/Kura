@@ -14,7 +14,7 @@ import httpx2
 import pyotp
 import pytest
 
-from kura import policy
+from kura import __version__, policy
 from kura.admin import help as help_text
 from kura.admin.security import AdminSecurity
 from kura.util import iso, utcnow
@@ -231,6 +231,24 @@ async def test_e77_totp_flow(env):
         await b.aclose()
 
 
+async def test_e77_logout_from_totp_stage(env):
+    """« Revenir à la connexion » depuis l'étape TOTP : session détruite, CSRF exigé."""
+    async with running_app(make_settings(env)) as app:
+        sec(app).set_password(PASSWORD)
+        sec(app).enable_totp(pyotp.random_base32())
+        b = Admin(http(app))
+        assert (await b.login()).json()["stage"] == "totp"
+        s = (await b.get("/auth/session")).json()
+        r = await b.c.post(P + "/auth/logout", json={}, headers={"X-CSRF-Token": "faux"})
+        assert r.status_code == 403
+        r = await b.c.post(P + "/auth/logout", json={}, headers={"X-CSRF-Token": s["csrf"]})
+        assert r.status_code == 200
+        assert (await b.get("/auth/session")).json()["stage"] == "none"
+        r = await b.c.post(P + "/auth/logout", json={}, headers={"X-CSRF-Token": s["csrf"]})
+        assert r.status_code == 401
+        await b.aclose()
+
+
 async def test_e77_writes_need_csrf_json_and_origin(env):
     async with running_app(make_settings(env)) as app:
         a = await logged_in(app)
@@ -360,7 +378,6 @@ async def test_e77_meta_is_single_source_and_openapi_lists_routes(env):
     async with running_app(make_settings(env)) as app:
         a = await logged_in(app)
         m = (await a.get("/meta")).json()
-        from kura import __version__
 
         assert m["version"] == __version__
         assert set(m["help"]) == set(help_text.HELP) and "<script" not in json.dumps(m["help"])
@@ -571,11 +588,12 @@ async def test_e77_audit_filters_detail_csv_commit(env):
         a = await logged_in(app)
         d = (await a.get("/audit", params={"token": tid, "tool": "append_to_note"})).json()
         assert d["total"] == 1 and d["rows"][0]["commit_sha"] == w["commit"] and "args_json" not in d["rows"][0]
+        assert d["rows"][0]["bytes_h"].endswith(" o") or d["rows"][0]["bytes_h"].endswith("Ko")
         d = (await a.get("/audit", params={"path": "Genki.md", "kind": "mcp"})).json()
         assert d["total"] == 2 and d["rows"][0]["notes"] == [env.files["genki"]]
         assert d["filters"]["kind"] == "mcp" and {"id": tid, "name": "agent@test"} in d["tokens"]
         e = (await a.get(f"/audit/{d['rows'][0]['id']}")).json()
-        assert e["args"]["content_len"] and "content" not in e["args"]
+        assert e["args"]["content_len"] and "content" not in e["args"] and e["bytes_h"]
         assert (await a.get("/audit/999999")).status_code == 404
         r = await a.get("/audit/export.csv", params={"kind": "mcp"})
         assert r.headers["content-type"].startswith("text/csv") and "append_to_note" in r.text
@@ -619,6 +637,7 @@ async def test_e77_dashboard_unclassified_conflicts_alerts(env):
             assert d["top_notes"][0]["label"] == env.files["genki"] and d["chart"]["bars"]
         assert d["period"]["key"] == "24h" and [p["key"] for p in d["periods"]] == ["24h", "7d"]
         assert d["trust_source_ip"] is False and d["counts"]["notes"] > 0 and d["active_tokens"] == 1
+        assert d["version"] == __version__ and d["tz_name"]
         assert any(al["kind"] == "icloud_placeholder" for al in d["alerts"])
         aid = d["alerts"][0]["id"]
         assert (await a.post(f"/alerts/{aid}/ack")).status_code == 200

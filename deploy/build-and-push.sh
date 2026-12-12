@@ -16,6 +16,12 @@ PLATFORM="linux/arm64"
 # Manifeste linux/arm64 (v8) de l'index python:3.12-slim épinglé dans deploy/Dockerfile
 # (sha256:5b5fe805…6016). Le builder « legacy » réutiliserait sinon une variante amd64 déjà présente en local.
 PYTHON_IMAGE_ARM64="python:3.12-slim@sha256:d85015f061f0c189e6cc615135bf107d344b9eedcfaaf9d13c45aca0377c6a35"
+# Étape Node (front, E77) : sa sortie ne dépend pas de l'architecture ; on prend la variante de la machine
+# de build (native, rapide) dans l'index node:24-bookworm-slim épinglé (sha256:115c0283…27b8).
+case "$(uname -m)" in
+    aarch64|arm64) NODE_IMAGE="node:24-bookworm-slim@sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6" ;;
+    *)             NODE_IMAGE="node:24-bookworm-slim@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96" ;;
+esac
 BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 cd "$(dirname "$0")/.."
 
@@ -44,6 +50,7 @@ echo "🔨 Build de l'image ($PLATFORM, émulée : plusieurs minutes)..."
 docker build \
     --platform "$PLATFORM" \
     --build-arg PYTHON_IMAGE="$PYTHON_IMAGE_ARM64" \
+    --build-arg NODE_IMAGE="$NODE_IMAGE" \
     --build-arg VERSION="$VERSION" \
     --build-arg BUILD_DATE="$BUILD_DATE" \
     -f deploy/Dockerfile \
@@ -56,6 +63,8 @@ ARCH=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$VERSIO
 [ "$ARCH" = "$PLATFORM" ] || { echo "❌ Architecture inattendue : $ARCH"; exit 1; }
 docker run --rm --platform "$PLATFORM" "$IMAGE:$VERSION" kura --version
 docker run --rm --platform "$PLATFORM" --entrypoint git "$IMAGE:$VERSION" --version
+docker run --rm --platform "$PLATFORM" --entrypoint python "$IMAGE:$VERSION" -c \
+    "import kura.admin.spa as s; assert (s.web_dir() / 'index.html').is_file(); print('   front embarqué : OK')"
 [ "$(docker run --rm --platform "$PLATFORM" --entrypoint id "$IMAGE:$VERSION" -u)" = "10001" ] || { echo "❌ uid"; exit 1; }
 echo "   $ARCH, uid 10001 : OK"
 

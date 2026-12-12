@@ -327,9 +327,15 @@ def build_admin_api(core: AdminCore) -> FastAPI:
 
     @api.post("/auth/logout", summary="Déconnexion")
     async def logout(request: Request) -> Response:
-        c = ctx(request)
-        sec.destroy(c.session.sid_hash)
-        core.audit(c.ip, "logout")
+        # Aussi à l'étape TOTP (« Revenir à la connexion ») : CSRF de la session exigé dans les deux cas.
+        early(request)
+        sess = sec.get_session(request.cookies.get(SESSION_COOKIE))
+        if sess is None or sess.stage not in ("ok", "totp"):
+            raise AdminError(401, "UNAUTHENTICATED", "Session requise.")
+        check_csrf(request, sess.csrf)
+        sess_ip = core.ip(request.scope)
+        sec.destroy(sess.sid_hash)
+        core.audit(sess_ip, "logout")
         resp = JSONResponse({"ok": True})
         resp.delete_cookie(SESSION_COOKIE, path=COOKIE_PATH)
         return resp
