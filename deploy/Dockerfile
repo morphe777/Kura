@@ -4,7 +4,7 @@
 # Base épinglée par digest (index multi-arch : arm64 pour le Mac mini M1, amd64 pour la CI).
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # Front d'administration (E77) : construit avec Node, seule sa sortie (HTML/JS/CSS) entre dans l'image.
-# Sortie indépendante de l'architecture : build-and-push.sh passe la variante de la machine de build.
+# build-and-push.sh passe le manifeste arm64 (le builder legacy exige une seule plateforme).
 ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 FROM ${NODE_IMAGE} AS web
