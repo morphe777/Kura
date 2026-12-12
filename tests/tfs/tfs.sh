@@ -51,7 +51,8 @@ fi
 DIR=$(cd "$DIR" && pwd)
 
 # Garde-fou : un dossier qui ressemble à un vrai vault (beaucoup de notes) est refusé.
-N=$(find "$DIR" -name '*.md' -not -path '*/kura-selftest/*' 2>/dev/null | head -n 51 | wc -l | tr -d ' ')
+# « || true » : head ferme le tube après 51 lignes, find reçoit SIGPIPE (code 141 avec pipefail).
+N=$({ find "$DIR" -name '*.md' -not -path '*/kura-selftest/*' 2>/dev/null || true; } | head -n 51 | wc -l | tr -d ' ')
 if [ "$N" -gt 50 ]; then
   echo "REFUS : $DIR contient plus de 50 notes — utiliser un dossier de TEST, jamais le vrai vault." >&2
   exit 2

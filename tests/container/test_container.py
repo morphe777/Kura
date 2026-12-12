@@ -433,7 +433,7 @@ def test_rescan_without_watcher_and_trust_source_ip_false(stack):
     err, me = _call(stack, tok, "whoami")
     assert not err
     r = c.get("/admin/settings")  # bandeau sur la page Administration (E42)
-    assert r.status_code == 200 and "trust_source_ip = false" in r.text and "désactivés" in r.text
+    assert r.status_code == 200 and "Contrôles IP applicatifs" in r.text and "désactivés" in r.text
     # modification externe d'une note du vault monté → visible en recherche ≤ rescan_seconds + 5 s
     note = stack["vault"] / stack["files"]["n03"]  # note jamais écrite par le conteneur
     note.write_text(note.read_text() + "\nMot témoin : ornithorynque.\n")

@@ -3,6 +3,20 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.7.0] - 2026-12-12
+
+### Ajouté
+- **Ajouter une source depuis l'admin** (E75) : *Administration › Réglages › Sources › Ajouter une source*. Un sous-dossier du dossier parent monté sur `/mnt/sources`, un nom, une catégorie par défaut. Lecture seule ; servie après redémarrage du conteneur ; retrait avec confirmation.
+- **Contrôles IP applicables depuis l'admin** (E76) : case *Appliquer les contrôles IP*, liste *Proxys de confiance* (l'IP client est alors lue dans `X-Forwarded-For`), affichage de l'IP retenue pour la connexion en cours. Refus d'un réglage qui vous couperait de l'admin. Secours : `kura admin network-off`.
+- Compose : variable **`KURA_SOURCES_DIR`** (dossier parent des sources, monté en lecture seule sur `/mnt/sources`).
+
+### Modifié
+- **Page Administration refondue** (E74) : onglets *Réglages* et *Compte*. Réglages = un seul formulaire avec sommaire, **un seul bouton Enregistrer** collé en bas de l'écran, rappel des modifications non enregistrées, enregistrement tout ou rien (Telegram compris). Compte = mot de passe, TOTP, sessions.
+- Les bulles d'aide « i » ne reçoivent plus le focus de la touche TAB.
+
+### Corrigé
+- Script T-FS : le refus d'un dossier de plus de 50 notes pouvait échouer par intermittence (code 141, `find | head` avec `pipefail`).
+
 ## [0.6.3] - 2026-12-12
 
 ### Ajouté
