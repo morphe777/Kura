@@ -32,7 +32,8 @@
 <button class="small secondary" role="menuitem" hx-get="/admin/tokens/{{ t.id }}/confirm/rotate" hx-target="#modal">Rotation</button>
 <button class="small danger ghost" role="menuitem" hx-get="/admin/tokens/{{ t.id }}/confirm/revoke" hx-target="#modal">Révoquer</button>
 </div></details>
-{% else %}<a class="button small secondary" href="/admin/tokens/{{ t.id }}/preview">Aperçu</a>{% endif %}
+{% else %}<a class="button small secondary" href="/admin/tokens/{{ t.id }}/preview">Aperçu</a>
+<button class="small danger ghost" hx-get="/admin/tokens/{{ t.id }}/confirm/delete" hx-target="#modal">Supprimer</button>{% endif %}
 </div></td></tr>
 {% else %}<tr><td colspan="6"><div class="empty-state"><strong>Aucun jeton</strong><a class="button" href="/admin/tokens/new">Créer le premier jeton</a></div></td></tr>{% endfor %}
 </tbody></table></div>

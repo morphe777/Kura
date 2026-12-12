@@ -96,7 +96,9 @@ def test_backup_restore_roundtrip(env, monkeypatch, identity, tmp_path):
     svc = build_services(load_settings())
     tid, plain = svc.tokens.create(
         TokenSpec(
-            name="ava@claude", agent="ava", roles=[svc.roles.create("Lecteur", "", set(), {("technical", "read")})]
+            name="ava@claude",
+            agent="ava",
+            roles=[svc.roles.create("Lecteur test", "", set(), {("technical", "read")})],
         )
     )
     svc.git.sweep()
@@ -211,7 +213,9 @@ def test_cli_tokens_and_index(env, monkeypatch, capsys):
     svc = build_services(load_settings())
     tid, _ = svc.tokens.create(
         TokenSpec(
-            name="ava@claude", agent="ava", roles=[svc.roles.create("Lecteur", "", set(), {("technical", "read")})]
+            name="ava@claude",
+            agent="ava",
+            roles=[svc.roles.create("Lecteur test", "", set(), {("technical", "read")})],
         )
     )
     assert cli.main(["token", "list"]) == 0

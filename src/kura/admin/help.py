@@ -85,10 +85,12 @@ HELP: dict[str, str] = {
     "- Le niveau est **visuel**, sans effet sur les droits\n"
     "- Les agents lisent cette liste avec `list_categories`",
     "page_roles": "Un rôle donne des **droits par catégorie** et des **capacités**.\n"
-    "- Droits : Lecture, Écriture, Création, Déplacement, Suppression\n"
+    "- Droits : Lecture, Écriture, Métadonnées, Création, Déplacement, Suppression\n"
     "- Capacités : Arborescence, Classement\n"
     "- Un jeton porte un ou plusieurs rôles : ses droits sont leur **union**\n"
-    "- Résumé : `L` Lecture, `É` Écriture, `C` Création, `D` Déplacement, `S` Suppression",
+    "- Résumé : `L` Lecture, `É` Écriture, `M` Métadonnées, `C` Création, `D` Déplacement, `S` Suppression\n"
+    "- Fournis à l'installation, modifiables : **Classifier** (seul rôle du jeton du classifier), **Lecteur**, "
+    "**Rédacteur**, **Rangement** (catégories de niveau 1 et 2)",
     "page_folders": "Les agents voient le **nom** d'un dossier s'ils lisent sa catégorie (propre ou héritée), "
     "ou s'il contient une note visible.\n"
     "- Ils y créent leurs notes : `list_folders`, `create_note(folder=…)`\n"
@@ -156,8 +158,9 @@ HELP: dict[str, str] = {
     "token_description": "Usage du jeton, pour s'en souvenir.",
     "token_roles": "Rôles portés par ce jeton : ses droits sont l'**union** des rôles cochés.\n"
     "- Aucun rôle = aucun accès\n"
-    "- `L` Lecture, `É` Écriture, `C` Création, `D` Déplacement, `S` Suppression\n"
+    "- `L` Lecture, `É` Écriture, `M` Métadonnées, `C` Création, `D` Déplacement, `S` Suppression\n"
     "- Tout droit au-delà de la Lecture exige le **T-FS** (`tests/tfs/README.md`)\n"
+    "- Jeton du classifier : le seul rôle **Classifier**\n"
     "- Les rôles se gèrent dans *Rôles*",
     "token_sources": "Sources (vault et dossiers annexes) que ce jeton peut voir.\n"
     "- *Deny by default* : une source non cochée est invisible\n"

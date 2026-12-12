@@ -361,7 +361,12 @@ def test_e67_tokens_migrated_to_roles(env, monkeypatch, tmp_path):
     d.migrate(backup_dir=tmp_path)
     roles = d.fetchall("SELECT r.name FROM token_roles tr JOIN roles r ON r.id = tr.role_id WHERE tr.token_id='t1'")
     assert [r[0] for r in roles] == ["Jeton ava@claude"]
-    grants = {(r[0], r[1]) for r in d.fetchall('SELECT category, "right" FROM role_rights')}
+    grants = {
+        (r[0], r[1])
+        for r in d.fetchall(
+            'SELECT category, "right" FROM role_rights WHERE role_id IN (SELECT role_id FROM token_roles)'
+        )
+    }
     assert grants == {
         ("technical", "read"),
         ("technical", "write"),

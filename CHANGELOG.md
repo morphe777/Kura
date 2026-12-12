@@ -5,7 +5,12 @@ Détail des choix : `docs/ECARTS.md`.
 
 ## [Non publié]
 
+### Ajouté
+- **Rôles standard** créés à la mise à jour (E72) : **Classifier** (seul rôle du jeton du classifier), **Lecteur**, **Rédacteur**, **Rangement**, sur les catégories de niveau 1 et 2. Modifiables et supprimables ; un rôle du même nom déjà présent n'est pas touché.
+- **Supprimer un jeton révoqué** (E73) : bouton *Supprimer* dans *Jetons*, avec confirmation. L'audit garde son historique et son nom ; le nom redevient libre.
+
 ### Modifié
+- Bulles d'aide des rôles et des jetons : droit Métadonnées (`M`) et rôles standard mentionnés.
 - Administration : le compteur « note(s) à compléter » passe sous la case « Ajout automatique du front matter ».
 - Arborescence : la carte « Dossiers sans catégorie » a le même en-tête que sa voisine ; les valeurs des indicateurs restent alignées quand un libellé tient sur deux lignes.
 - Audit : sélecteur « Lignes par page » centré ; détail d'un événement sans `request_id` : simple tiret.

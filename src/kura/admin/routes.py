@@ -56,10 +56,12 @@ ACTIONS = {
     "suspend": ("Suspendre", "Le jeton est refusé jusqu'à réactivation."),
     "reactivate": ("Réactiver", "Le jeton redevient utilisable."),
     "rotate": ("Faire tourner", "Un nouveau secret est généré ; l'ancien est invalide immédiatement."),
+    "delete": ("Supprimer", "Le jeton disparaît de la liste et son nom redevient libre. L'audit garde son historique."),
 }
 MESSAGES = {
     "saved": "Enregistré.",
     "revoked": "Jeton révoqué.",
+    "deleted": "Jeton supprimé.",
     "suspended": "Jeton suspendu.",
     "reactivated": "Jeton réactivé.",
     "ack": "Alerte acquittée.",
@@ -655,6 +657,10 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 if svc.tokens.reactivate(tid):
                     svc.limiter.reset(tid)
                     svc.breaker.reset(tid)
+            elif action == "delete":
+                svc.tokens.delete(tid)
+                svc.limiter.reset(tid)
+                svc.breaker.reset(tid)
             elif action == "rotate":
                 plain = svc.tokens.rotate(tid)
                 A.audit(c, "token_rotate", token_id=tid, name=row["name"])
@@ -669,7 +675,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         except TokenError as e:
             return A.render(request, "error.html", c, status=400, error=str(e))
         A.audit(c, f"token_{action}", token_id=tid, name=row["name"])
-        ok = {"revoke": "revoked", "suspend": "suspended", "reactivate": "reactivated"}[action]
+        ok = {"revoke": "revoked", "suspend": "suspended", "reactivate": "reactivated", "delete": "deleted"}[action]
         return RedirectResponse(f"/admin/tokens?ok={ok}", status_code=303)
 
     @app.get("/admin/tokens/{tid}/preview", include_in_schema=False)

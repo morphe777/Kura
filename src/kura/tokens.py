@@ -197,6 +197,12 @@ class TokenStore:
             (iso(), token_id),
         )
 
+    def delete(self, token_id: str) -> None:
+        """E73 : supprime un jeton RÉVOQUÉ (et ses liens aux rôles). L'audit garde ses lignes et son nom."""
+        cur = self.db.execute("DELETE FROM tokens WHERE id=? AND status='revoked'", (token_id,))
+        if cur.rowcount != 1:
+            raise TokenError("seul un jeton révoqué peut être supprimé")
+
     def suspend(self, token_id: str, reason: str = "admin") -> bool:
         cur = self.db.execute(
             "UPDATE tokens SET status='suspended', status_reason=? WHERE id=? AND status='active'", (reason, token_id)

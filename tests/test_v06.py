@@ -142,7 +142,7 @@ async def test_e70_classifier_role_and_token_are_dedicated(env):
 
 
 async def classifier(app):
-    rid = app.state.services.roles.create("classifier", "", {"classify"}, set())
+    rid = app.state.services.roles.create("classifier-test", "", {"classify"}, set())
     return make_token(app, "classifier@test", roles=[rid])[1]
 
 

@@ -209,7 +209,7 @@ async def test_token_shown_once_and_only_hash_stored(env):
     async with running_app(make_settings(env)) as app:
         svc = app.state.services
         rid = svc.roles.create(
-            "Lecteur", "", set(), {("technical", "read"), ("personal", "read"), ("technical", "create")}
+            "Lecteur test", "", set(), {("technical", "read"), ("personal", "read"), ("technical", "create")}
         )
         c = await logged_in(app)
         csrf = await page_csrf(c, "/admin/tokens/new")
@@ -241,7 +241,7 @@ async def test_token_shown_once_and_only_hash_stored(env):
         # le jeton fonctionne
         async with mcp_client(app, plain) as m:
             err, d = await call(m, "whoami")
-            assert d["roles"] == ["Lecteur"]
+            assert d["roles"] == ["Lecteur test"]
             assert d["rights"] == {"Technical": ["read", "create"], "Personal": ["read"]}
 
 
@@ -730,3 +730,37 @@ async def test_unknown_admin_page_renders_html_error(env):
         assert "Introuvable" in r.text and "Retour au tableau de bord" in r.text and "detail" not in r.text
         r = await c.get("/admin/static/nexiste.css")  # les fichiers statiques gardent leur 404 brut
         assert r.status_code == 404
+
+
+async def test_e73_delete_only_revoked_token_audit_keeps_name(env):
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        tid, plain = make_token(app, "vieux@test")
+        async with mcp_client(app, plain) as m:
+            await call(m, "list_folders")
+        c = await logged_in(app)
+        # actif : pas de bouton, et refus côté serveur
+        r = await c.get("/admin/tokens")
+        assert f"/admin/tokens/{tid}/confirm/delete" not in r.text
+        csrf = await page_csrf(c, "/admin/tokens")
+        r = await c.post(f"/admin/tokens/{tid}/delete", data={"csrf_token": csrf})
+        assert r.status_code == 400 and "révoqué" in r.text
+        assert svc.tokens.get(tid) is not None
+        # révoqué : bouton, confirmation, suppression
+        svc.tokens.revoke(tid)
+        r = await c.get("/admin/tokens")
+        assert f"/admin/tokens/{tid}/confirm/delete" in r.text
+        r = await c.get(f"/admin/tokens/{tid}/confirm/delete")
+        assert r.status_code == 200 and "Supprimer" in r.text and "vieux@test" in r.text
+        r = await c.post(f"/admin/tokens/{tid}/delete", data={"csrf_token": csrf})
+        assert r.status_code == 303 and r.headers["location"] == "/admin/tokens?ok=deleted"
+        assert svc.tokens.get(tid) is None
+        assert "vieux@test" not in (await c.get("/admin/tokens")).text
+        # l'audit garde l'historique et le nom ; la suppression est tracée
+        rows = svc.db.fetchall("SELECT tool_or_action, token_name FROM audit_log WHERE token_id=?", (tid,))
+        assert ("list_folders", "vieux@test") in {tuple(r) for r in rows}
+        assert svc.db.scalar("SELECT COUNT(*) FROM audit_log WHERE tool_or_action='token_delete'") == 1
+        # le jeton supprimé ne s'authentifie plus, et son nom redevient libre
+        r = await rpc(app, plain, "tools/list")
+        assert r.status_code == 401
+        make_token(app, "vieux@test", roles=[])

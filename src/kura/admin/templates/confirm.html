@@ -2,11 +2,11 @@
 <button type="button" class="modal-close" data-close-modal aria-label="Fermer" title="Fermer">×</button>
 <h2 id="modal-title">{{ label }} le jeton « {{ token.name }} » ?</h2>
 <p class="meta">{{ detail }}</p>
-{% if action == 'revoke' %}<p><span class="tag err">Action irréversible</span></p>{% endif %}
+{% if action in ('revoke', 'delete') %}<p><span class="tag err">Action irréversible</span></p>{% endif %}
 <form method="post" action="/admin/tokens/{{ token.id }}/{{ action }}">
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
 <div class="form-actions">
 <button type="button" class="secondary" hx-get="/admin/empty" hx-target="#modal" autofocus>Annuler</button>
-<button class="{% if action in ('revoke', 'rotate') %}danger{% endif %}">{{ label }}</button>
+<button class="{% if action in ('revoke', 'rotate', 'delete') %}danger{% endif %}">{{ label }}</button>
 </div>
 </form></div></div>
