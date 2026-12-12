@@ -3,7 +3,7 @@
 Ordre des contrôles du portail ``/mcp`` :
 1. ``Host`` dans la liste blanche (sinon 421) et ``Origin`` absent ou autorisé (sinon 403) ;
 2. jeton dans la query string → 400 + audit/alerte ``token_in_query`` ;
-3. CIDR globaux agents (seulement si ``trust_source_ip``) → 403 ;
+3. CIDR globaux agents (seulement si contrôles IP actifs, E76) → 403 ;
 4. ``Authorization: Bearer`` → jeton vérifié EN BASE à chaque requête (révocation immédiate) ;
    tout échec → 401 identique + ``WWW-Authenticate: Bearer realm="Kura"`` (détail en audit) ;
 5. garde-fou de débit HTTP global (5× le débit outil) → 429 ;
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 from starlette.datastructures import Headers
@@ -31,9 +32,21 @@ CSP = (
 )
 
 
-def client_ip(scope: Scope) -> str | None:
+def peer_ip(scope: Scope) -> str | None:
+    """Adresse de la connexion TCP (sous Docker Desktop : la passerelle, pour tout le monde)."""
     client = scope.get("client")
     return str(client[0]) if client else None
+
+
+def forwarded_for(scope: Scope) -> str | None:
+    """En-têtes ``X-Forwarded-For`` reçus, réunis dans l'ordre (plusieurs en-têtes = une liste)."""
+    vals = [v.decode("latin-1") for k, v in scope.get("headers") or [] if k.lower() == b"x-forwarded-for"]
+    return ", ".join(vals) or None
+
+
+def client_ip(scope: Scope, trusted: Sequence[str] = ()) -> str | None:
+    """IP client retenue (E76) : ``X-Forwarded-For`` seulement derrière un proxy de confiance."""
+    return auth.forwarded_ip(peer_ip(scope), forwarded_for(scope), trusted)
 
 
 def host_allowed(host: str | None, allowed: list[str]) -> bool:
@@ -69,7 +82,7 @@ class McpGate:
             await self.app(scope, receive, send)
             return
         svc = self.svc
-        ip = client_ip(scope)
+        ip = client_ip(scope, svc.runtime.trusted_proxies())
         headers = Headers(scope=scope)
         if not host_allowed(headers.get("host"), self.allowed_hosts):
             svc.audit.security("mcp_host_rejected", "invalid_host", ip=ip)

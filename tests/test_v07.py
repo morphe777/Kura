@@ -185,3 +185,83 @@ async def test_e75_no_sources_dir_explains_mount(env):
         r = await c.get("/admin/settings")
         assert "KURA_SOURCES_DIR" in r.text and 'name="new_source_folder"' not in r.text
         await c.aclose()
+
+
+# --- E76 : contrôles IP appliqués depuis l'admin ----------------------------------------------
+
+
+def test_e76_forwarded_ip_rules():
+    from kura.auth import forwarded_ip
+
+    trusted = ["192.168.65.1"]
+    # connexion directe (pas un proxy de confiance) : l'en-tête est ignoré
+    assert forwarded_ip("198.51.100.50", "10.0.0.1", trusted) == "198.51.100.50"
+    # via le proxy : dernière adresse hors proxys ; une valeur écrite par le client (à gauche) est ignorée
+    assert forwarded_ip("192.168.65.1", "1.2.3.4, 198.51.100.20", trusted) == "198.51.100.20"
+    assert forwarded_ip("192.168.65.1", "198.51.100.20, 192.168.65.1", trusted) == "198.51.100.20"
+    # aucun proxy déclaré, en-tête absent, ou entrée illisible : IP de la connexion
+    assert forwarded_ip("192.168.65.1", "198.51.100.20", []) == "192.168.65.1"
+    assert forwarded_ip("192.168.65.1", None, trusted) == "192.168.65.1"
+    assert forwarded_ip("192.168.65.1", "pas-une-ip", trusted) == "192.168.65.1"
+    assert forwarded_ip("192.168.65.1", "192.168.65.1", trusted) == "192.168.65.1"
+    assert forwarded_ip(None, "1.2.3.4", trusted) is None
+    # CIDR accepté pour les proxys, IPv6 lue
+    assert forwarded_ip("10.0.0.7", "fd00::5", ["10.0.0.0/24"]) == "fd00::5"
+
+
+GW = "10.9.9.1"  # passerelle Docker vue par le conteneur (inventée)
+
+
+async def test_e76_enable_ip_controls_behind_proxy(env):
+    from tests.helpers import make_token, rpc
+    from tests.test_admin import PASSWORD, http, login, sec
+
+    async with running_app(make_settings(env)) as app:
+        svc = app.state.services
+        assert svc.runtime.trust_source_ip is False
+        sec(app).set_password(PASSWORD)
+        # l'admin passe par le reverse proxy : connexion = passerelle, vraie IP dans X-Forwarded-For
+        c = http(app, ip=GW, headers={"X-Forwarded-For": "127.0.0.5"})
+        assert (await login(c)).status_code == 303
+        r = await c.get("/admin/settings")
+        assert f"<code>{GW}</code>" in r.text and "<code>127.0.0.5</code>" in r.text  # IP vue / en-tête reçu
+        csrf = await page_csrf(c, "/admin/settings")
+        base = settings_form(csrf, agent_allowed_cidrs="127.0.0.0/8", admin_allowed_cidrs="127.0.0.0/8",
+                             ip_controls_shown="1", ip_controls="on")  # fmt: skip
+        # sans proxy de confiance, l'IP retenue serait la passerelle, hors CIDR admin : refusé
+        r = await c.post("/admin/settings", data=base | {"trusted_proxies": ""})
+        assert r.status_code == 400 and "couperaient" in r.text and GW in r.text
+        assert svc.runtime.trust_source_ip is False
+        r = await c.post("/admin/settings", data=base | {"trusted_proxies": GW})
+        assert r.status_code == 303, r.text[:400]
+        assert svc.runtime.trust_source_ip is True and svc.runtime.trusted_proxies() == [GW]
+        assert (await c.get("/admin/settings")).status_code == 200
+        # un autre poste derrière le même proxy, hors CIDR admin : refusé
+        async with http(app, ip=GW, headers={"X-Forwarded-For": "203.0.113.9"}) as other:
+            assert (await other.get("/admin/login")).status_code == 403
+        # MCP : même règle avec les CIDR agents ; un X-Forwarded-For forgé hors proxy est ignoré
+        _, tok = make_token(app)
+        assert (await rpc(app, tok, "tools/list", ip=GW, headers={"X-Forwarded-For": "127.0.0.9"})).status_code == 200
+        r = await rpc(app, tok, "tools/list", ip=GW, headers={"X-Forwarded-For": "203.0.113.9"})
+        assert r.status_code == 403
+        r = await rpc(app, tok, "tools/list", ip="203.0.113.9", headers={"X-Forwarded-For": "127.0.0.9"})
+        assert r.status_code == 403
+        rows = svc.db.fetchall("SELECT ip FROM audit_log WHERE tool_or_action='mcp_ip_rejected'")
+        assert {x[0] for x in rows} == {"203.0.113.9"}
+        await c.aclose()
+
+
+async def test_e76_cli_network_off_acts_without_restart(env, monkeypatch, capsys):
+    from kura import cli
+
+    settings = make_settings(env)
+    async with running_app(settings) as app:
+        svc = app.state.services
+        svc.runtime.validate_and_save({"ip_controls": True})
+        assert svc.runtime.trust_source_ip is True
+        monkeypatch.setenv("KURA_STORAGE__DATA_DIR", str(settings.storage.data_dir))
+        assert cli.main(["admin", "network-off"]) == 0
+        assert svc.runtime.trust_source_ip is False  # lu en base : effet immédiat
+        assert "désactivés" in capsys.readouterr().out
+        actions = {r[0] for r in svc.db.fetchall("SELECT tool_or_action FROM audit_log")}
+        assert "ip_controls_off_cli" in actions

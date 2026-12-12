@@ -500,3 +500,5 @@ details.menu .menu-list > button { min-width: 120px; }
 .set-body h3 { margin: 0 0 var(--s-1); }
 .set-body .form-grid { row-gap: var(--s-4); }
 .form .set-body .form-grid > * { margin-bottom: 0; }
+dl.conn { margin: 0; padding: var(--s-3) var(--s-4); background: var(--surface-2); border-radius: var(--r); font-size: var(--fs-sm); }
+dl.conn dd code { font-size: var(--fs-sm); }

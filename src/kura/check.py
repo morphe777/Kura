@@ -181,7 +181,7 @@ def check_config(settings: Settings) -> list[Finding]:
             out.append(Finding(WARN, "config", f"{cf.name} modifiable par d'autres (mode {_mode(cf):o})"))
     s = settings.server
     if not s.trust_source_ip:
-        out.append(Finding(OK, "réseau", "trust_source_ip=false : contrôles IP applicatifs désactivés (pf sur l'hôte)"))
+        out.append(Finding(OK, "réseau", "trust_source_ip=false (config.toml ; effectif : Administration › Réseau)"))
     else:
         out.append(Finding(WARN, "réseau", "trust_source_ip=true : vérifier que l'IP client est fiable (cf. 02)"))
     if not s.public_hostnames:

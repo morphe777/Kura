@@ -91,6 +91,25 @@ def ip_in_cidrs(ip: str | None, cidrs: Iterable[str]) -> bool:
     return False
 
 
+def forwarded_ip(peer: str | None, forwarded_for: str | None, trusted: Iterable[str]) -> str | None:
+    """IP client retenue (E76). ``X-Forwarded-For`` n'est lu que si la connexion vient d'un proxy de
+    confiance (``trusted``) ; on remonte la liste depuis la droite (entrées ajoutées par nos proxys)
+    et on garde la première adresse qui n'est pas un proxy de confiance. Entrée illisible : on garde
+    ``peer`` (le proxy), jamais une valeur que le client aurait pu choisir."""
+    trusted = tuple(trusted)
+    if not forwarded_for or not trusted or not ip_in_cidrs(peer, trusted):
+        return peer
+    hops = [h.strip() for h in forwarded_for.split(",")][-16:]
+    for hop in reversed(hops):
+        try:
+            ip = str(ipaddress.ip_address(hop))
+        except ValueError:
+            return peer
+        if not ip_in_cidrs(ip, trusted):
+            return ip
+    return peer
+
+
 @dataclass(frozen=True)
 class Limits:
     rate_per_min: int

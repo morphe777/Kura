@@ -117,9 +117,11 @@ class ServerConfig(BaseModel):
     trust_source_ip: bool = False
     agent_allowed_cidrs: list[str] = Field(default_factory=lambda: ["198.51.100.0/24"])
     admin_allowed_cidrs: list[str] = Field(default_factory=lambda: ["198.51.100.0/24"])
+    # Proxys de confiance (E76) : X-Forwarded-For n'est lu que pour une connexion venant d'eux.
+    trusted_proxies: list[str] = Field(default_factory=list)
     max_request_bytes: int = 1_000_000
 
-    _v_agent = field_validator("agent_allowed_cidrs", "admin_allowed_cidrs")(_check_cidrs)
+    _v_agent = field_validator("agent_allowed_cidrs", "admin_allowed_cidrs", "trusted_proxies")(_check_cidrs)
 
     @model_validator(mode="after")
     def _check_ports_and_tls(self) -> ServerConfig:

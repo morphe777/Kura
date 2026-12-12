@@ -279,6 +279,16 @@ def cmd_admin_unlock(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_admin_network_off(args: argparse.Namespace) -> int:
+    """Secours (E76) : coupe les contrôles IP applicatifs réglés dans l'admin, sans redémarrage."""
+    settings = load_settings()
+    db = _db(settings)
+    db.set_setting("ip_controls", False)
+    _audit_cli(settings, "ip_controls_off_cli")
+    print("Contrôles IP applicatifs désactivés (effet immédiat). Les réactiver : Administration › Réglages › Réseau.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kura", description="Kura — passerelle MCP du vault Perso")
     p.add_argument("--version", action="version", version=f"kura {__version__}")
@@ -304,6 +314,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_admin_reset_totp)
     sp = adm.add_parser("unlock", help="Lève le verrouillage de la connexion admin (secours)")
     sp.set_defaults(func=cmd_admin_unlock)
+    sp = adm.add_parser("network-off", help="Désactive les contrôles IP applicatifs (secours)")
+    sp.set_defaults(func=cmd_admin_network_off)
 
     tok = sub.add_parser("token", help="Jetons (secours si l'UI est inaccessible)").add_subparsers(
         dest="token_cmd", required=True

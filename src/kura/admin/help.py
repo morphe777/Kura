@@ -27,10 +27,10 @@ HELP: dict[str, str] = {
     # -- Administration : réseau --------------------------------------------------------
     "agent_cidrs": "Réseaux autorisés à appeler `/mcp` et `/api`.\n"
     "- Un CIDR par ligne, ex. `198.51.100.0/24`\n"
-    "- *Appliqué seulement si* `trust_source_ip = true`",
+    "- *Appliqué seulement si* les contrôles IP sont actifs (Administration › Réseau)",
     "admin_cidrs": "Réseaux autorisés à ouvrir l'administration.\n"
     "- Un CIDR par ligne\n"
-    "- *Appliqué seulement si* `trust_source_ip = true`\n"
+    "- *Appliqué seulement si* les contrôles IP sont actifs (Administration › Réseau)\n"
     "- Kura refuse une liste qui vous exclurait",
     # -- Administration : quotas --------------------------------------------------------
     "rate_per_min": "Appels d'outils **par minute** et par jeton (valeur par défaut).\n"
@@ -115,8 +115,19 @@ HELP: dict[str, str] = {
     "- Kura écrit lui-même `created`, `updated` (format `JJ-MM-AAAA HH:mm`) et `kura_last_editor`\n"
     "- Seul le classifier pose le classement (`set_classification`) : `kura_category`, `kura_confidence`, "
     "`kura_class_source`, `kura_classified_at`",
-    "settings_network": "Contrôles IP de Kura, appliqués seulement si `trust_source_ip = true` (`config.toml`).\n"
-    "- Réseau, TLS et noms d'hôte : `config.toml`, redémarrage requis",
+    "settings_network": "Contrôles IP de Kura : CIDR agents (port MCP) et CIDR admin (port admin).\n"
+    "- Appliqués seulement si la case est cochée ; secours : `kura admin network-off`\n"
+    "- Noms d'hôte, ports et TLS : `config.toml`, redémarrage requis",
+    "ip_controls": "Refuse les connexions dont l'**IP retenue** est hors des CIDR.\n"
+    "- Derrière Docker Desktop, l'IP de la connexion est celle de la passerelle, la même pour tous : "
+    "déclarer le reverse proxy dans *Proxys de confiance*\n"
+    "- Refusé si vous seriez vous-même coupé de l'administration",
+    "trusted_proxies": "IP (ou CIDR) **vues par Kura** pour une connexion du reverse proxy, ex. `192.168.65.1` "
+    "sous Docker Desktop.\n"
+    "- Pour ces connexions seulement, l'IP retenue est lue dans `X-Forwarded-For` (dernière adresse "
+    "hors proxys)\n"
+    "- **Sûr seulement si** `pf` réserve les ports de Kura au reverse proxy : sinon un client pourrait "
+    "écrire lui-même cet en-tête",
     "settings_sources": "Une source est un dossier du Mac servi aux agents sous le préfixe `nom:`.\n"
     "- Depuis l'admin : sous-dossier de `/mnt/sources`, **lecture seule**, servi après **redémarrage**\n"
     "- Les jetons ne voient une source que si elle est cochée dans leur fiche\n"
@@ -176,7 +187,7 @@ HELP: dict[str, str] = {
     "- *Deny by default* : une source non cochée est invisible\n"
     "- Chemin d'une source annexe : `nom:dossier/note.md`",
     "token_cidrs": "Réseaux d'où ce jeton est accepté. Vide = tous.\n"
-    "- *Appliqué seulement si* `trust_source_ip = true`",
+    "- *Appliqué seulement si* les contrôles IP sont actifs (Administration › Réseau)",
     "token_expires": "Date d'expiration. Vide = sans expiration.\n- Recommandé : 90 jours",
     "token_path_allow": "Limite le jeton à ces dossiers. Vide = tout le vault (dans ses catégories).\n"
     "- Un glob par ligne, ex. `1. Projects/**`\n"

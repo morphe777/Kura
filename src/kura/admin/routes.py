@@ -39,7 +39,7 @@ from kura.admin.security import (
     load_or_create_key,
 )
 from kura.categories import DESCRIPTION_MAX, LEVEL_LABEL, LEVEL_TONE, LEVELS, CategoryError, effective
-from kura.httpsec import client_ip, host_allowed, origin_allowed
+from kura.httpsec import client_ip, forwarded_for, host_allowed, origin_allowed, peer_ip
 from kura.indexer import UNCLASSIFIED_SQL, note_row_facts_sql
 from kura.logs import redact_text
 from kura.normalize import pending_count
@@ -155,8 +155,12 @@ class AdminApp:
         self.origins = server.allowed_origins(admin=True)
 
     # -- garde --------------------------------------------------------------------------
+    def ip(self, request: Request) -> str | None:
+        """IP client retenue (E76) : X-Forwarded-For seulement derrière un proxy de confiance."""
+        return client_ip(request.scope, self.svc.runtime.trusted_proxies())
+
     def precheck(self, request: Request) -> Response | None:
-        ip = client_ip(request.scope)
+        ip = self.ip(request)
         if not host_allowed(request.headers.get("host"), self.hosts):
             got = redact_text(str(request.headers.get("host")))[:200]
             log.warning("admin_host_rejected", extra={"host": got})
@@ -199,9 +203,9 @@ class AdminApp:
             form = await request.form()
             token = str(form.get("csrf_token") or request.headers.get("x-csrf-token") or "")
             if not hmac.compare_digest(token, sess.csrf):
-                self.svc.audit.security("admin_csrf_rejected", "forbidden", ip=client_ip(request.scope))
+                self.svc.audit.security("admin_csrf_rejected", "forbidden", ip=self.ip(request))
                 return PlainTextResponse("Jeton CSRF invalide.", status_code=403)
-        return Ctx(sess, client_ip(request.scope))
+        return Ctx(sess, self.ip(request))
 
     def render(self, request: Request, name: str, ctx: Ctx | None, status: int = 200, **kw: Any) -> HTMLResponse:
         data = {
@@ -442,7 +446,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         early = A.precheck(request)
         if early:
             return early
-        ip = client_ip(request.scope) or "?"
+        ip = A.ip(request) or "?"
         form = await request.form()
         if not A.sec.check_login_csrf(request.cookies.get(LOGIN_NONCE_COOKIE), str(form.get("csrf_token") or "")):
             svc.audit.security("admin_csrf_rejected", "forbidden", ip=ip)
@@ -496,14 +500,14 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         sess = A.sec.get_session(request.cookies.get(SESSION_COOKIE))
         if sess is None or sess.stage != "totp":
             return RedirectResponse("/admin/login", status_code=303)
-        return A.render(request, "totp.html", Ctx(sess, client_ip(request.scope)))
+        return A.render(request, "totp.html", Ctx(sess, A.ip(request)))
 
     @app.post("/admin/totp", include_in_schema=False)
     async def totp_submit(request: Request) -> Response:
         early = A.precheck(request)
         if early:
             return early
-        ip = client_ip(request.scope) or "?"
+        ip = A.ip(request) or "?"
         sess = A.sec.get_session(request.cookies.get(SESSION_COOKIE))
         if sess is None or sess.stage != "totp":
             return RedirectResponse("/admin/login", status_code=303)
@@ -951,6 +955,13 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             frontmatter_pending=pending_count(svc),
             telegram=notifier.config(),
             server=svc.settings.server,
+            trusted_proxies="\n".join(rt.trusted_proxies()),
+            conn={
+                "peer": peer_ip(request.scope),
+                "xff": forwarded_for(request.scope),
+                "ip": c.ip,
+                "admin_ok": auth.ip_in_cidrs(c.ip, rt.admin_cidrs()),
+            },
             **kw,
         )
 
@@ -1013,8 +1024,18 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 values["protected_fields"] = _lines(f.get("protected_fields"))
             if "auto_frontmatter_shown" in f:  # case à cocher : absente du formulaire quand décochée
                 values["auto_frontmatter"] = "auto_frontmatter" in f
-            if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
-                raise ValueError("ces CIDR admin excluraient votre propre adresse")
+            if "trusted_proxies" in f:
+                values["trusted_proxies"] = _lines(f.get("trusted_proxies"))
+            if "ip_controls_shown" in f:  # case à cocher : absente du formulaire quand décochée
+                values["ip_controls"] = "ip_controls" in f
+            # Garde anti-blocage (E76) : l'admin qui enregistre doit rester admis avec les NOUVEAUX réglages.
+            on = values.get("ip_controls", svc.runtime.trust_source_ip)
+            new_ip = client_ip(request.scope, values.get("trusted_proxies", svc.runtime.trusted_proxies()))
+            if on and not auth.ip_in_cidrs(new_ip, values["admin_allowed_cidrs"]):
+                raise ValueError(
+                    f"ces réglages vous couperaient de l'administration : votre IP retenue serait {new_ip}, "
+                    "hors des CIDR admin"
+                )
             tg = _telegram_args(f) if "telegram_shown" in f else None
             new_src = None
             if any(str(f.get(k) or "").strip() for k in ("new_source_folder", "new_source_name")):

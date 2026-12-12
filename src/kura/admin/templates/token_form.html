@@ -26,7 +26,7 @@
 </fieldset>
 <fieldset><legend>Réseau et expiration</legend>
 <div class="pair">
-<label for="k-cidr"><span class="lbl">CIDR autorisés{{ info("token_cidrs") }}{% if not trust_source_ip %} <span class="tag warn" title="trust_source_ip = false">ignorés</span>{% endif %}</span><textarea id="k-cidr" class="one-line" name="allowed_cidrs" rows="1" placeholder="198.51.100.0/24">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
+<label for="k-cidr"><span class="lbl">CIDR autorisés{{ info("token_cidrs") }}{% if not trust_source_ip %} <span class="tag warn" title="contrôles IP désactivés (Administration › Réseau)">ignorés</span>{% endif %}</span><textarea id="k-cidr" class="one-line" name="allowed_cidrs" rows="1" placeholder="198.51.100.0/24">{{ (s.allowed_cidrs if s else [])|join('\n') }}</textarea></label>
 <label for="k-exp">{{ lbl("Expiration (heure locale)", "token_expires") }}<input id="k-exp" class="full" type="datetime-local" name="expires_at" value="{{ (s.expires_at or '')[:16] if s else '' }}"></label>
 </div>
 </fieldset>

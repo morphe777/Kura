@@ -47,6 +47,8 @@ EDITABLE_SETTINGS = (
     "inbox_alert_threshold",
     "protected_fields",
     "auto_frontmatter",
+    "ip_controls",
+    "trusted_proxies",
 )
 
 DEFAULT_INBOX_ALERT = 20
@@ -108,7 +110,12 @@ class Runtime:
 
     @property
     def trust_source_ip(self) -> bool:
-        return self.settings.server.trust_source_ip
+        """Contrôles IP applicatifs actifs (E76) : réglage de l'admin, sinon ``trust_source_ip`` de
+        ``config.toml``. Lu en base à chaque appel : ``kura admin network-off`` agit sans redémarrage."""
+        return bool(self.db.get_setting("ip_controls", self.settings.server.trust_source_ip))
+
+    def trusted_proxies(self) -> list[str]:
+        return list(self.get("trusted_proxies", self.settings.server.trusted_proxies))
 
     def validate_and_save(self, values: dict[str, Any]) -> None:
         """Valide puis enregistre des surcharges (lève ValueError)."""
@@ -132,15 +139,18 @@ class Runtime:
                 if not isinstance(v, list) or not all(isinstance(x, str) and FIELD_RE.match(x) for x in v):
                     raise ValueError("champs protégés : un nom de champ par ligne (lettres, chiffres, _ et -)")
                 clean[k] = sorted(set(v) - PROTECTED_FIELDS)
-            elif k == "auto_frontmatter":
+            elif k in ("auto_frontmatter", "ip_controls"):
                 if not isinstance(v, bool):
-                    raise ValueError("auto_frontmatter : booléen attendu")
+                    raise ValueError(f"{k} : booléen attendu")
                 clean[k] = v
-            elif k in ("agent_allowed_cidrs", "admin_allowed_cidrs"):
+            elif k in ("agent_allowed_cidrs", "admin_allowed_cidrs", "trusted_proxies"):
                 if not isinstance(v, list):
                     raise ValueError("liste de CIDR attendue")
                 for c in v:
-                    ipaddress.ip_network(c, strict=False)
+                    try:
+                        ipaddress.ip_network(c, strict=False)
+                    except ValueError as e:
+                        raise ValueError(f"CIDR invalide : {c}") from e
                 clean[k] = v
             else:
                 if not isinstance(v, int) or isinstance(v, bool) or v <= 0:

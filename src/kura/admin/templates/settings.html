@@ -3,7 +3,7 @@
 {% from "_macros.html" import lbl, info %}
 {% include "_settings_head.html" %}
 {% if not trust_source_ip %}
-<p class="banner warn">Contrôles IP applicatifs <strong>désactivés</strong> (<code>trust_source_ip = false</code>) : l'IP vue par le conteneur n'est pas fiable, la barrière IP est <code>pf</code> sur l'hôte.</p>
+<p class="banner warn">Contrôles IP applicatifs <strong>désactivés</strong> : la barrière IP est <code>pf</code> sur l'hôte. Pour les appliquer : <a href="#reseau">Réglages › Réseau</a>.</p>
 {% endif %}
 <div class="settings-layout">
 <nav class="settings-nav" aria-label="Sections des réglages">
@@ -85,9 +85,17 @@
 </section>
 
 <section class="card set" id="reseau" aria-labelledby="t-net">
-<div class="set-head"><h2 id="t-net" class="lbl">Réseau applicatif{{ info("settings_network") }}{% if not trust_source_ip %}<span class="tag warn">non appliqués</span>{% else %}<span class="tag ok">appliqués</span>{% endif %}</h2>
-<p class="meta">Noms d'hôte MCP : {% for h in server.public_hostnames %}<code>{{ h }}</code> {% endfor %}· port <code>{{ server.port }}</code></p></div>
-<div class="pair">
+<div class="set-head"><h2 id="t-net" class="lbl">Réseau applicatif{{ info("settings_network") }}{% if trust_source_ip %}<span class="tag ok dot">appliqués</span>{% else %}<span class="tag warn">non appliqués</span>{% endif %}</h2>
+<p class="meta">Adresses autorisées à joindre Kura. Noms d'hôte MCP : {% for h in server.public_hostnames %}<code>{{ h }}</code> {% endfor %}· port <code>{{ server.port }}</code></p></div>
+<input type="hidden" name="ip_controls_shown" value="1">
+<div class="check-line"><label class="check" for="f-ipc"><input type="checkbox" id="f-ipc" name="ip_controls" {% if trust_source_ip %}checked{% endif %}> Appliquer les contrôles IP</label>{{ info("ip_controls") }}</div>
+<dl class="conn">
+<dt>IP de la connexion</dt><dd><code>{{ conn.peer or "—" }}</code></dd>
+<dt>X-Forwarded-For reçu</dt><dd>{% if conn.xff %}<code>{{ conn.xff }}</code>{% else %}<span class="muted">aucun</span>{% endif %}</dd>
+<dt>IP retenue</dt><dd><code>{{ conn.ip or "—" }}</code> {% if conn.admin_ok %}<span class="tag ok">dans les CIDR admin</span>{% else %}<span class="tag warn">hors des CIDR admin</span>{% endif %}</dd>
+</dl>
+<div class="form-grid three lists-3">
+<label for="f-proxy">{{ lbl("Proxys de confiance", "trusted_proxies") }}<textarea id="f-proxy" name="trusted_proxies" rows="3" placeholder="192.168.65.1">{{ trusted_proxies }}</textarea></label>
 <label for="f-acidr">{{ lbl("CIDR agents", "agent_cidrs") }}<textarea id="f-acidr" name="agent_allowed_cidrs" rows="3">{{ agent_cidrs }}</textarea></label>
 <label for="f-dcidr">{{ lbl("CIDR admin", "admin_cidrs") }}<textarea id="f-dcidr" name="admin_allowed_cidrs" rows="3">{{ admin_cidrs }}</textarea></label>
 </div>
