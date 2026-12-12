@@ -1,0 +1,70 @@
+import { useQuery } from '@tanstack/react-query';
+import { get } from './api.ts';
+
+export interface Meta {
+  version: string;
+  tz: string | null;
+  help: Record<string, string>;
+  levels: { level: number; label: string; tone: string }[];
+  level_label: Record<string, string>;
+  level_tone: Record<string, string>;
+  rights: string[];
+  right_label: Record<string, string>;
+  right_short: Record<string, string>;
+  cap_label: Record<string, string>;
+  unclassified: string;
+  description_max: number;
+  weekdays: string[];
+  tones: Record<string, string>;
+  alert_tones: Record<string, string>;
+  page_sizes: number[];
+  audit_statuses: string[];
+  audit_kinds: string[];
+  token_actions: Record<string, { label: string; detail: string }>;
+  periods: { key: string; label: string }[];
+}
+
+export interface SessionState {
+  authenticated: boolean;
+  stage: 'none' | 'totp' | 'ok';
+  csrf?: string;
+  login_csrf: string;
+  no_password: boolean;
+  version: string;
+}
+
+export interface Category {
+  name: string;
+  label: string;
+  description: string;
+  level: number;
+  replaced_by: string | null;
+}
+
+export interface Role {
+  id: number;
+  name: string;
+  description: string;
+  caps: string[];
+  grants: [string, string][];
+  tokens: string[];
+}
+
+/** Référentiel du serveur (textes d'aide, libellés, version) : chargé une fois par session. */
+export const useMeta = () =>
+  useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta'), staleTime: Infinity });
+
+export const useCategories = () =>
+  useQuery({
+    queryKey: ['categories'],
+    queryFn: () =>
+      get<{ categories: Category[]; usage: Record<string, Record<string, number>> }>('/categories'),
+  });
+
+export const useRoles = () =>
+  useQuery({ queryKey: ['roles'], queryFn: () => get<{ roles: Role[] }>('/roles') });
+
+/** Droits d'un rôle sur une catégorie (clé en minuscules ou _unclassified), dans l'ordre des droits. */
+export function rightsOf(role: Role, key: string, rights: string[]): string[] {
+  return rights.filter((r) => role.grants.some(([k, x]) => k === key && x === r));
+}

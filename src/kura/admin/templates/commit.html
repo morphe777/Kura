@@ -1,8 +1,0 @@
-{% extends "base.html" %}{% block title %}Commit {{ sha[:10] }}{% endblock %}
-{% block content %}
-<div class="page-head"><div><a class="back" href="/admin/audit">← Journal d'audit</a>
-<h1>Commit <code>{{ sha[:12] }}</code></h1>{% if path %}<p class="meta path">{{ path }}</p>{% endif %}</div></div>
-<section class="card flush">
-<pre class="diff">{% for l in text.splitlines() %}<span class="{% if l.startswith('+++') or l.startswith('---') or l.startswith('diff ') or l.startswith('index ') %}d-meta{% elif l.startswith('+') %}d-add{% elif l.startswith('-') %}d-del{% elif l.startswith('@@') %}d-hunk{% endif %}">{{ l }}</span>{% endfor %}</pre>
-</section>
-{% endblock %}

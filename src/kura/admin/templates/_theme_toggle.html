@@ -1,3 +1,0 @@
-{% set th = theme if theme in ("light", "dark") else "auto" %}
-{% set theme_labels = {"auto": ("◐", "automatique"), "light": ("☀", "clair"), "dark": ("☾", "sombre")} %}
-<button type="button" class="theme-toggle" data-theme-toggle data-theme-current="{{ th }}" title="Thème : {{ theme_labels[th][1] }} (cliquer pour changer)" aria-label="Thème : {{ theme_labels[th][1] }}">{{ theme_labels[th][0] }}</button>

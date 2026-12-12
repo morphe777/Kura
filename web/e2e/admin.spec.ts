@@ -1,0 +1,198 @@
+// Parcours clés de l'administration (E77), dans un vrai navigateur, contre `kura serve` (vault de fixture).
+// Les tests s'enchaînent sur un même serveur (workers: 1) : chacun repart d'une connexion.
+import { createHmac } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
+
+const PASSWORD = 'e2e horse battery staple'; // tests/e2e_server.py
+let totpSecret = '';
+
+function base32(s: string): Buffer {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const ch of s.replace(/=+$/, '')) bits += alpha.indexOf(ch).toString(2).padStart(5, '0');
+  const out: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) out.push(Number.parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(out);
+}
+
+/** Code TOTP (RFC 6238, SHA-1, 30 s, 6 chiffres) ; `step` décale d'un pas (anti-rejeu côté serveur). */
+function totp(secret: string, step = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + step;
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter));
+  const h = createHmac('sha1', base32(secret)).update(buf).digest();
+  const o = h[h.length - 1] & 0xf;
+  const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(n % 1_000_000).padStart(6, '0');
+}
+
+async function login(page: Page, password = PASSWORD) {
+  await page.goto('/admin/');
+  await page.getByLabel('Mot de passe').fill(password);
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+}
+
+async function loggedIn(page: Page) {
+  await login(page);
+  if (totpSecret) {
+    await page.getByLabel(/Code à 6 chiffres/).fill(totp(totpSecret, 1));
+    await page.getByRole('button', { name: 'Valider' }).click();
+  }
+  await expect(page.getByRole('navigation', { name: 'Navigation principale' })).toBeVisible();
+}
+
+test('connexion : mauvais mot de passe refusé, puis tableau de bord', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await login(page, 'mauvais mot de passe');
+  await expect(page.getByRole('alert')).toContainText('Identifiants invalides.');
+  await login(page);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tableau de bord');
+  await expect(page.getByRole('link', { name: 'Tableau de bord' })).toHaveAttribute('aria-current', 'page');
+  // Aucune violation de CSP ni erreur de script.
+  expect(errors.filter((e) => /Content Security Policy|Refused/.test(e))).toEqual([]);
+});
+
+test('thème : auto → clair → sombre, gardé au rechargement', async ({ page }) => {
+  await loggedIn(page);
+  const toggle = page.locator('.theme-toggle');
+  await expect(toggle).toHaveAttribute('data-theme-current', 'auto');
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('.theme-toggle')).toHaveAttribute('data-theme-current', 'dark');
+});
+
+test('rôles : création avec la matrice (Écriture coche Lecture)', async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Rôles' }).click();
+  await page.getByRole('button', { name: 'Nouveau rôle' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Nom', { exact: false }).first().fill('Rôle e2e');
+  const write = dialog.getByRole('checkbox', { name: /^Écriture — / }).first();
+  await write.check();
+  const label = (await write.getAttribute('aria-label')) ?? '';
+  const cat = label.split(' — ')[1];
+  await expect(dialog.getByRole('checkbox', { name: `Lecture — ${cat}` })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Rôle enregistré.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Rôle e2e', exact: true })).toBeVisible();
+});
+
+test('jetons : création, secret affiché une fois, suspension, réactivation, révocation', async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Jetons' }).click();
+  await page.getByRole('link', { name: 'Nouveau jeton' }).first().click();
+  await page.locator('#k-name').fill('e2e@agent');
+  await page.locator('#k-agent').fill('e2e');
+  await page.getByRole('checkbox', { name: /Rôle e2e/ }).check();
+  await page.getByRole('button', { name: 'Créer le jeton' }).click();
+  await expect(page.getByText('Ce jeton ne sera plus jamais affiché.')).toBeVisible();
+  const secret = (await page.locator('#tok').textContent()) ?? '';
+  expect(secret).toMatch(/^kura_[A-Za-z0-9_-]{43}$/);
+  await page.getByRole('link', { name: 'Terminé, retour aux jetons' }).click();
+  // Le secret n'est plus jamais affiché.
+  await page.goto('/admin/tokens/secret');
+  await expect(page.getByRole('heading', { name: 'Secret déjà affiché' })).toBeVisible();
+  await page.getByRole('link', { name: 'Retour aux jetons' }).click();
+  const row = page.getByRole('row', { name: /e2e@agent/ });
+  await expect(row).toContainText('active');
+  const act = async (name: string) => {
+    await row.locator('summary[aria-label^="Autres actions"]').click();
+    await row.getByRole('menuitem', { name }).click();
+    await page.getByRole('dialog').getByRole('button', { name }).click();
+  };
+  await act('Suspendre');
+  await expect(page.getByText('Jeton suspendu.')).toBeVisible();
+  await expect(row).toContainText('suspended');
+  await act('Réactiver');
+  await expect(row).toContainText('active');
+  await act('Révoquer');
+  await expect(page.getByText('Jeton révoqué.')).toBeVisible();
+  await expect(row).toContainText('revoked');
+  // Aperçu de visibilité accessible même révoqué.
+  await row.getByRole('link', { name: 'Aperçu' }).click();
+  await expect(page.getByRole('heading', { name: /Visibilité de « e2e@agent »/ })).toBeVisible();
+});
+
+test('catégories : nom technique proposé depuis le libellé', async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Catégories' }).click();
+  await page.getByRole('button', { name: 'Nouvelle catégorie' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('#m-label').fill('Sécurité Été');
+  await expect(dialog.locator('#m-name')).toHaveValue('Securite-Ete');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Catégorie enregistrée.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Sécurité Été', exact: true })).toBeVisible();
+});
+
+test('réglages : barre Enregistrer, tout ou rien, source à ajouter', async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Administration' }).click();
+  await expect(page.getByText('Aucune modification.')).toBeVisible();
+  await expect(page.getByText(/Contrôles IP applicatifs/)).toBeVisible();
+  await page.locator('#f-inbox-max').fill('33');
+  await expect(page.getByText('Modifications non enregistrées.')).toBeVisible();
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Enregistré.', { exact: true })).toBeVisible();
+  await expect(page.locator('#f-inbox-max')).toHaveValue('33');
+  // Tout ou rien : une valeur invalide n'enregistre rien.
+  await page.locator('#f-inbox-max').fill('44');
+  await page.locator('#f-rpm').fill('-5');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#f-inbox-max')).toHaveValue('33');
+  // Source ajoutée depuis l'admin : servie au redémarrage.
+  await page.locator('#s-folder').selectOption('docs-tech');
+  await page.locator('#s-name').fill('docs');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText(/redémarrer le conteneur/)).toBeVisible();
+  await expect(page.getByRole('row', { name: /docs:/ })).toContainText('au redémarrage');
+});
+
+test("audit : actions de l'admin listées, détail et filtre", async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Audit' }).click();
+  await expect(page.getByRole('cell', { name: 'token_create' })).toBeVisible();
+  await page.getByLabel('Outil / action').fill('token_revoke');
+  await page.getByRole('button', { name: 'Filtrer' }).click();
+  await expect(page).toHaveURL(/tool=token_revoke/);
+  await expect(page.getByRole('cell', { name: 'token_create' })).toHaveCount(0);
+  await page.locator('a.row-link').first().click();
+  await expect(page.getByRole('heading', { name: /Événement #\d+/ })).toBeVisible();
+  await expect(page.getByText('token_revoke').first()).toBeVisible();
+});
+
+test('page inconnue : 404 dans l’interface', async ({ page }) => {
+  await loggedIn(page);
+  await page.goto('/admin/nexistepas');
+  await expect(page.getByRole('heading', { name: 'Introuvable' })).toBeVisible();
+  await page.getByRole('link', { name: 'Retour au tableau de bord' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tableau de bord');
+});
+
+test('compte : activation du TOTP, puis connexion en deux étapes', async ({ page }) => {
+  await loggedIn(page);
+  await page.goto('/admin/settings/account');
+  await page.getByRole('button', { name: 'Activer le TOTP' }).click();
+  await expect(page.locator('.qr svg')).toBeVisible();
+  const secret = ((await page.locator('#totp-secret').textContent()) ?? '').trim();
+  await page.getByLabel('Code', { exact: true }).fill(totp(secret));
+  await page.getByRole('button', { name: 'Activer', exact: true }).click();
+  await expect(page.getByText('TOTP activé.')).toBeVisible();
+  totpSecret = secret;
+  await page.getByRole('button', { name: 'Déconnexion' }).click();
+  await login(page);
+  await expect(page.getByRole('heading', { name: 'Vérification en deux étapes' })).toBeVisible();
+  await page.getByLabel(/Code à 6 chiffres/).fill('000000');
+  await page.getByRole('button', { name: 'Valider' }).click();
+  await expect(page.getByRole('alert')).toContainText('Code invalide.');
+  await page.getByLabel(/Code à 6 chiffres/).fill(totp(secret, 1));
+  await page.getByRole('button', { name: 'Valider' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tableau de bord');
+});
