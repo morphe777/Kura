@@ -46,6 +46,7 @@ from kura.normalize import pending_count
 from kura.notify import WEEKDAYS, Notifier, NotifyError, folder_anomalies, inbox_counts
 from kura.roles import CAP_LABEL, RIGHT_LABEL, RIGHT_SHORT, RoleError
 from kura.services import Services
+from kura.sourcestore import SourceError
 from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, parse_iso, utcnow
 
@@ -76,6 +77,8 @@ MESSAGES = {
     "role_deleted": "Rôle supprimé.",
     "folders": "Catégories des dossiers enregistrées.",
     "telegram": "Notifications enregistrées.",
+    "saved_restart": "Enregistré. Nouvelle source : redémarrer le conteneur pour la servir.",
+    "source_removed": "Source retirée : redémarrer le conteneur pour l'appliquer.",
     "telegram_test": "Message de test envoyé.",
     "telegram_report": "Rapport envoyé.",
     "telegram_forget": "Jeton du bot oublié, Telegram désactivé.",
@@ -285,6 +288,27 @@ class AdminApp:
             {"name": v.name, "writable": v.writable, "description": v.description, "root": str(v.root)}
             for v in self.svc.vault.all()
         ]
+
+    def source_rows(self) -> list[dict[str, Any]]:
+        """Sources du tableau Réglages › Sources (E75) : servies maintenant, et changements en attente
+        de redémarrage (ajoutée / retirée depuis l'admin)."""
+        svc = self.svc
+        config_names = {s.name for s in svc.settings.sources}
+        stored = {s["name"]: s for s in svc.source_store.list()}
+        rows: list[dict[str, Any]] = []
+        for v in svc.vault.all():
+            origin = "vault" if v.name == paths.PRIMARY_SOURCE else "config" if v.name in config_names else "admin"
+            state = "removed" if origin == "admin" and v.name not in stored else "active"
+            rows.append({"name": v.name, "root": str(v.root), "writable": v.writable, "description": v.description,
+                         "origin": origin, "state": state, "category": v.default_sensitivity})  # fmt: skip
+        served = {r["name"] for r in rows}
+        for s in stored.values():
+            if s["name"] not in served:
+                root = svc.source_store.root / s["folder"]
+                rows.append({"name": s["name"], "root": str(root), "writable": False, "description": s["description"],
+                             "origin": "admin", "state": "pending" if root.is_dir() else "missing",
+                             "category": s.get("default_category") or None})  # fmt: skip
+        return rows
 
     def folders(self) -> list[str]:
         out: set[str] = set()
@@ -910,7 +934,9 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             "settings.html",
             c,
             status=status,
-            sources=A.sources(),
+            source_rows=A.source_rows(),
+            sources_dir=svc.source_store.root,
+            source_folders=svc.source_store.free_folders(),
             extra_excludes="\n".join(rt.get("extra_excludes", [])),
             builtin_excludes=svc.settings.effective_excludes(),
             inbox_dir=rt.inbox_dir(),
@@ -990,6 +1016,18 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
                 raise ValueError("ces CIDR admin excluraient votre propre adresse")
             tg = _telegram_args(f) if "telegram_shown" in f else None
+            new_src = None
+            if any(str(f.get(k) or "").strip() for k in ("new_source_folder", "new_source_name")):
+                try:
+                    new_src = svc.source_store.validate_new(
+                        name=str(f.get("new_source_name") or ""),
+                        folder=str(f.get("new_source_folder") or ""),
+                        description=str(f.get("new_source_description") or ""),
+                        default_category=str(f.get("new_source_category") or ""),
+                        categories=svc.categories.names(),
+                    )
+                except SourceError as e:
+                    raise ValueError(f"Source : {e}") from e
             # Un seul bouton Enregistrer : tout le formulaire passe, ou rien (une transaction).
             with svc.db.tx():
                 svc.runtime.validate_and_save(values)
@@ -998,13 +1036,48 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                         notifier.save(**tg)
                     except ValueError as e:
                         raise ValueError(f"Telegram : {e}") from e
+                if new_src is not None:
+                    svc.source_store.add(new_src)
         except ValueError as e:
             svc.runtime.reload()  # surcharges annulées par le ROLLBACK
             return settings_view(request, c, status=400, error=str(e))
         A.audit(c, "settings_update", keys=sorted(values))
         if tg is not None:
             A.audit(c, "telegram_update", enabled=tg["enabled"])
+        if new_src is not None:
+            A.audit(c, "source_add", name=new_src["name"], folder=new_src["folder"])
+            return RedirectResponse("/admin/settings?ok=saved_restart#sources", status_code=303)
         return RedirectResponse("/admin/settings?ok=saved", status_code=303)
+
+    @app.get("/admin/settings/sources/{name}/confirm-remove", include_in_schema=False)
+    async def source_confirm_remove(request: Request, name: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        if name not in {s["name"] for s in svc.source_store.list()}:
+            return HTMLResponse("", status_code=404)
+        return A.render(
+            request,
+            "confirm_generic.html",
+            c,
+            title=f"Retirer la source « {name} » ?",
+            detail="Les agents ne la verront plus après le redémarrage du conteneur. Le dossier n'est pas touché.",
+            action=f"/admin/settings/sources/{name}/remove",
+            label="Retirer",
+            danger=True,
+        )
+
+    @app.post("/admin/settings/sources/{name}/remove", include_in_schema=False)
+    async def source_remove(request: Request, name: str) -> Response:
+        c = await A.ctx(request, post=True)
+        if isinstance(c, Response):
+            return c
+        if not svc.source_store.remove(name):
+            return A.render(
+                request, "error.html", c, status=404, error="Source inconnue (ou déclarée dans config.toml)."
+            )
+        A.audit(c, "source_remove", name=name)
+        return RedirectResponse("/admin/settings?ok=source_removed#sources", status_code=303)
 
     @app.post("/admin/settings/password", include_in_schema=False)
     async def password_post(request: Request) -> Response:

@@ -31,7 +31,7 @@ RUN apt-get update \
  && groupadd --system --gid 10001 kura \
  && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /data --shell /usr/sbin/nologin kura \
  # /data appartient à 10001 : le volume nommé kura-data hérite de ces droits au premier montage.
- && mkdir -p /data /vault /git /config /backups /sources /git-sources \
+ && mkdir -p /data /vault /git /config /backups /sources /git-sources /mnt/sources \
  && chown 10001:10001 /data /backups \
  && chmod 0700 /data
 COPY --from=build /app/.venv /app/.venv

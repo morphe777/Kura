@@ -496,3 +496,7 @@ details.menu .menu-list > button { min-width: 120px; }
   .settings-nav a { flex: none; white-space: nowrap; min-height: 30px; }
 }
 @media (max-width: 600px) { .savebar { padding: var(--s-3) var(--s-4); } .savebar button { flex: 1; min-width: 0; } }
+.card.set.flush > .set-body { padding: var(--s-4) var(--s-5) var(--s-5); border-top: 1px solid var(--line); }
+.set-body h3 { margin: 0 0 var(--s-1); }
+.set-body .form-grid { row-gap: var(--s-4); }
+.form .set-body .form-grid > * { margin-bottom: 0; }

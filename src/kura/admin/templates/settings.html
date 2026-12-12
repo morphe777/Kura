@@ -59,10 +59,29 @@
 </section>
 
 <section class="card set flush" id="sources" aria-labelledby="t-src">
-<div class="set-head"><h2 id="t-src">Sources</h2><p class="meta">Dossiers servis aux agents en plus du vault, déclarés dans <code>config.toml</code> (<code>[[sources]]</code>).</p></div>
-<div class="scroll"><table><thead><tr><th scope="col">Nom</th><th scope="col">Chemin (conteneur)</th><th scope="col">Mode</th><th scope="col">Description</th></tr></thead><tbody>
-{% for src in sources %}<tr><td class="nowrap"><code>{{ src.name }}{{ '' if src.name == 'vault' else ':' }}</code></td><td class="path">{{ src.root }}</td><td><span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></td><td>{{ src.description or ("vault Obsidian principal" if src.name == 'vault' else "—") }}</td></tr>{% endfor %}
+<div class="set-head"><h2 id="t-src" class="lbl">Sources{{ info("settings_sources") }}</h2><p class="meta">Dossiers servis aux agents en plus du vault. Un ajout ou un retrait s'applique au redémarrage du conteneur.</p></div>
+<div class="scroll"><table class="sources"><thead><tr><th scope="col">Nom</th><th scope="col">Chemin (conteneur)</th><th scope="col">Mode</th><th scope="col">Description</th><th scope="col">Origine</th><th scope="col">État</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead><tbody>
+{% for src in source_rows %}<tr><td class="nowrap"><code>{{ src.name }}{{ '' if src.name == 'vault' else ':' }}</code></td><td class="path">{{ src.root }}</td>
+<td><span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></td>
+<td>{{ src.description or ("vault Obsidian principal" if src.name == 'vault' else "—") }}{% if src.category %}<br><span class="meta">catégorie par défaut : {{ src.category }}</span>{% endif %}</td>
+<td class="nowrap">{{ {"vault": "—", "config": "config.toml", "admin": "Administration"}[src.origin] }}</td>
+<td class="nowrap">{% if src.state == "active" %}<span class="tag ok dot">servie</span>{% elif src.state == "pending" %}<span class="tag warn">au redémarrage</span>{% elif src.state == "removed" %}<span class="tag warn">retirée au redémarrage</span>{% else %}<span class="tag err">dossier absent</span>{% endif %}</td>
+<td class="actions">{% if src.origin == "admin" and src.state != "removed" %}<button type="button" class="small danger ghost" hx-get="/admin/settings/sources/{{ src.name }}/confirm-remove" hx-target="#modal">Retirer</button>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
+<div class="set-body">
+<h3>Ajouter une source</h3>
+{% if source_folders %}
+<p class="meta">Sous-dossiers de <code>{{ sources_dir }}</code> pas encore servis. La source est toujours en lecture seule.</p>
+<div class="form-grid four">
+<label for="s-folder">{{ lbl("Dossier", "new_source_folder") }}<select id="s-folder" name="new_source_folder"><option value="">—</option>{% for d in source_folders %}<option value="{{ d }}">{{ d }}</option>{% endfor %}</select></label>
+<label for="s-name">{{ lbl("Nom", "new_source_name") }}<input id="s-name" name="new_source_name" pattern="[a-z][a-z0-9_\-]{1,31}" placeholder="docs" autocomplete="off"></label>
+<label for="s-desc">Description<input id="s-desc" name="new_source_description" maxlength="200" placeholder="Docs techniques"></label>
+<label for="s-cat">{{ lbl("Catégorie par défaut", "new_source_category") }}<select id="s-cat" name="new_source_category"><option value="">aucune</option>{% for cat in categories %}<option value="{{ cat.name }}">{{ cat.label }}</option>{% endfor %}</select></label>
+</div>
+{% else %}
+<p class="meta">Aucun sous-dossier libre dans <code>{{ sources_dir }}</code>. Monter une fois pour toutes le dossier parent de vos sources sur <code>{{ sources_dir }}</code> (variable <code>KURA_SOURCES_DIR</code> du compose), y ranger les dossiers à servir, puis recharger cette page.</p>
+{% endif %}
+</div>
 </section>
 
 <section class="card set" id="reseau" aria-labelledby="t-net">

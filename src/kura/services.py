@@ -27,6 +27,7 @@ from kura.paths import PRIMARY_SOURCE, InvalidPath, dir_excluded, validate_rel
 from kura.policy import PROTECTED_FIELDS
 from kura.ratelimit import RateLimiter
 from kura.roles import RoleStore
+from kura.sourcestore import SourceStore
 from kura.tokens import TokenStore
 from kura.util import parse_iso, utcnow
 from kura.vault import Sources, Vault
@@ -168,6 +169,7 @@ class Services:
     categories: CategoryStore
     folders: FolderStore
     roles: RoleStore
+    source_store: SourceStore
     gits: dict[str, GitWriter] = field(default_factory=dict)  # tous les dépôts, par source
     started_at: float = field(default_factory=time.time)
     http_limiter: RateLimiter = field(default_factory=RateLimiter)
@@ -226,7 +228,8 @@ def build_services(settings: Settings) -> Services:
     vaults = [primary]
     git = GitWriter(settings.git, settings.vault.path, settings.storage.data_dir / "git.lock", db, alerts)
     gits = {PRIMARY_SOURCE: git}
-    for src in settings.sources:
+    source_store = SourceStore(db, settings)
+    for src in [*settings.sources, *source_store.configs()]:
         vaults.append(
             Vault(
                 src.path,
@@ -268,4 +271,5 @@ def build_services(settings: Settings) -> Services:
         categories=categories,
         folders=FolderStore(db, categories),
         roles=RoleStore(db, categories),
+        source_store=source_store,
     )

@@ -173,6 +173,8 @@ class ServerConfig(BaseModel):
 class StorageConfig(BaseModel):
     data_dir: Path = Path("/data")
     backup_dir: Path = Path("/backups")
+    # Dossier parent des sources ajoutées depuis l'admin (E75), monté en lecture seule.
+    sources_dir: Path = Path("/mnt/sources")
 
     @property
     def db_path(self) -> Path:

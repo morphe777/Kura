@@ -378,6 +378,7 @@ def test_compose_file_is_valid(tmp_path):
         "KURA_GIT_DIR": "/tmp/g",
         "KURA_CONFIG_DIR": "/tmp/c",
         "KURA_BACKUP_DIR": "/tmp/b",
+        "KURA_SOURCES_DIR": "/tmp/s",
         "KURA_BIND_IP": "198.51.100.8",
         "KURA_ADMIN_BIND_IP": "127.0.0.1",
         "KURA_VERSION": "dev",
@@ -408,6 +409,9 @@ def test_compose_file_is_valid(tmp_path):
         else:
             pub[int(p["target"])] = p.get("host_ip")
     assert pub == {8443: "198.51.100.8", 8444: "127.0.0.1"}
+    # parent des sources de l'admin (E75) : monté en lecture seule
+    mounts = {m["target"]: m for m in svc["volumes"] if isinstance(m, dict)}
+    assert mounts["/mnt/sources"].get("read_only") is True
     assert svc["cap_drop"] == ["ALL"]
     assert svc["image"].startswith("morphe777/kura:") and not svc["image"].endswith(":latest")
 

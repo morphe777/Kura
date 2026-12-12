@@ -117,6 +117,16 @@ HELP: dict[str, str] = {
     "`kura_class_source`, `kura_classified_at`",
     "settings_network": "Contrôles IP de Kura, appliqués seulement si `trust_source_ip = true` (`config.toml`).\n"
     "- Réseau, TLS et noms d'hôte : `config.toml`, redémarrage requis",
+    "settings_sources": "Une source est un dossier du Mac servi aux agents sous le préfixe `nom:`.\n"
+    "- Depuis l'admin : sous-dossier de `/mnt/sources`, **lecture seule**, servi après **redémarrage**\n"
+    "- Les jetons ne voient une source que si elle est cochée dans leur fiche\n"
+    "- Sources en écriture : `config.toml` (`[[sources]]`, avec un dépôt git)",
+    "new_source_folder": "Sous-dossier de `/mnt/sources`, le dossier parent monté dans le compose.",
+    "new_source_name": "Préfixe des chemins, ex. `docs` → `docs:guides/x.md`.\n"
+    "- 2 à 32 caractères : minuscules, chiffres, `-` et `_`\n- Figé une fois servi : les jetons y font référence",
+    "new_source_category": "Catégorie donnée aux notes **sans** `kura_category`.\n"
+    "- Le classifier ne peut pas écrire dans une source en lecture seule\n"
+    "- Sans catégorie par défaut, ces notes restent **non classées** (invisibles sauf droit sur « Non classée »)",
     "settings_quotas": "Valeurs **par défaut**, surchargeables jeton par jeton.",
     "password_new": "**14 caractères** minimum. Une phrase de passe est plus simple à retenir.",
     # -- Rôles -------------------------------------------------------------------------

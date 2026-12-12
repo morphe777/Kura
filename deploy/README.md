@@ -88,7 +88,16 @@ La config ne contient **aucun secret**. Le mot de passe admin, le TOTP et les je
 
 ### Sources annexes (optionnel)
 
-En plus du vault, Kura peut servir d'autres dossiers du Mac (« sources »). Pour chacune :
+En plus du vault, Kura peut servir d'autres dossiers du Mac (« sources »).
+
+**Depuis l'admin (lecture seule, le plus simple, E75).** La stack monte une fois pour toutes un dossier parent (`KURA_SOURCES_DIR`) en lecture seule sur `/mnt/sources`. Pour ajouter une source :
+
+1. ranger (ou créer) le dossier à servir **dans** `KURA_SOURCES_DIR` ; Docker Desktop doit partager ce dossier (*Settings → Resources → File sharing*) ;
+2. admin › Administration › Réglages › Sources › *Ajouter une source* : choisir le sous-dossier, un nom, une catégorie par défaut, puis **Enregistrer** ;
+3. redémarrer le conteneur (Portainer › *Restart*) ; la source passe à « servie » ;
+4. cocher la source dans les jetons concernés (admin › Jetons) : **une source non cochée est invisible**.
+
+**Depuis `config.toml` (nécessaire pour une source en écriture).** Pour chacune :
 
 1. déclarer un bloc `[[sources]]` dans `config.toml` (modèle commenté à la fin de `config.example.toml`) ;
 2. ajouter le montage dans la stack (bloc commenté dans `compose.yaml`) : `target: /sources/<nom>`, avec `read_only: true` pour une source en lecture seule ;

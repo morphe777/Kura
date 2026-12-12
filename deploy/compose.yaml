@@ -9,6 +9,8 @@
 #   KURA_CONFIG_DIR   config.toml (hors iCloud), ex. /Users/<vous>/kura/config
 #                     (certificat : auto-signé, généré et renouvelé par Kura dans le volume kura-data)
 #   KURA_BACKUP_DIR   sauvegardes chiffrées (hors iCloud), ex. /Users/<vous>/kura/backups
+#   KURA_SOURCES_DIR  dossier PARENT des sources ajoutées depuis l'admin (docs/ECARTS.md E75), monté
+#                     en lecture seule ; chaque sous-dossier peut devenir une source, ex. /Users/<vous>/kura/sources
 #   KURA_BIND_IP        IP où publier le port MCP 8443 (/mcp), ex. 198.51.100.8 — jamais 0.0.0.0
 #   KURA_ADMIN_BIND_IP  IP où publier le port ADMIN 8444 (/admin), ex. 127.0.0.1 (Mac mini seulement).
 #                       Admin derrière un reverse proxy sur une autre machine : IP LAN du Mac mini,
@@ -37,8 +39,12 @@ services:
       - type: bind
         source: ${KURA_BACKUP_DIR}
         target: /backups
+      - type: bind
+        source: ${KURA_SOURCES_DIR}
+        target: /mnt/sources
+        read_only: true
       - kura-data:/data
-      # Sources annexes (docs/ECARTS.md E46) : un montage par source déclarée dans config.toml
+      # Sources déclarées dans config.toml (E46, en écriture notamment) : un montage par source
       # ([[sources]], path = "/sources/<nom>"). En lecture seule : read_only: true. Exemple :
       # - type: bind
       #   source: /Users/<vous>/Documents/Docs-techniques
