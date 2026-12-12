@@ -3,6 +3,25 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.8.0] - 2026-12-12
+
+### Modifié
+- **Administration réécrite en front séparé** (E77) : une application React (dossier `web/`) qui ne parle qu'à une
+  **API JSON** `/admin/api/v1`, décrite en OpenAPI (`/admin/api/v1/openapi.json`). Même apparence, mêmes pages,
+  mêmes actions, mêmes refus. Même image, mêmes ports, même stack : rien à changer au déploiement.
+- Sécurité de l'admin inchangée (sessions, TOTP, verrouillage, contrôles IP, audit, CSP `script-src 'self'`) ;
+  les écritures exigent en plus du JSON et l'en-tête `X-CSRF-Token`.
+- Dépendances `jinja2` et `python-multipart` retirées. L'image se construit en deux temps (front avec Node, puis
+  Python) ; l'image finale ne contient pas Node.
+
+### Ajouté
+- Test de non-régression du **contrat MCP** (outils, champs, réponses, droits par rôle) : Classy et les autres
+  agents voient exactement la même chose qu'en 0.7.
+- Parcours e2e Playwright de l'administration (`make e2e`).
+
+### Corrigé
+- Formulaire d'un jeton : l'expiration était pré-remplie en UTC ; elle s'affiche désormais à l'heure locale.
+
 ## [0.7.0] - 2026-12-12
 
 ### Ajouté
