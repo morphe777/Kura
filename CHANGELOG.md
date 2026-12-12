@@ -3,7 +3,7 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
-## [Non publié]
+## [0.6.3] - 2026-12-12
 
 ### Ajouté
 - **Rôles standard** créés à la mise à jour (E72) : **Classifier** (seul rôle du jeton du classifier), **Lecteur**, **Rédacteur**, **Rangement**, sur les catégories de niveau 1 et 2. Modifiables et supprimables ; un rôle du même nom déjà présent n'est pas touché.
