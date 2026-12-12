@@ -3,6 +3,16 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.6.2] - 2026-12-12
+
+### Modifié
+- **Test T-FS en une commande** (E71) : `bash <(docker run --rm --entrypoint cat morphe777/kura:0.6.2 /app/tfs.sh)` dans le Terminal du Mac mini. Le script crée le dossier de test iCloud, lance lui-même le conteneur de test, demande une seule édition dans Obsidian, affiche OK / ÉCHEC et nettoie. Plus de stack Portainer, de variables ni de copie du vault ; aucun `git` requis sur le Mac.
+- Le script T-FS est embarqué dans l'image (`/app/tfs.sh`).
+
+### Retiré
+- Stack de test `kura-tfs` (`tests/tfs/compose.yaml`) et script `tfs-host.sh` (fusionné dans `tfs.sh`, option `--host-only`).
+- Mesure du rescan dans le T-FS : la prod journalise la durée de chaque scan.
+
 ## [0.6.1] - 2026-12-05
 
 ### Corrigé

@@ -25,7 +25,7 @@ from kura.tlsutil import write_self_signed
 from kura.tokens import TokenSpec
 
 REPO = Path(__file__).resolve().parents[1]
-HOST_SCRIPT = REPO / "tests" / "tfs" / "tfs-host.sh"
+HOST_SCRIPT = REPO / "tests" / "tfs" / "tfs.sh"
 
 
 def write_config(env, monkeypatch, *, recipients=(), extra: str = "") -> Path:
@@ -317,7 +317,9 @@ def test_selftest_refuses_without_marker(tmp_path, env):
 def test_host_script_refuses_real_vault(tmp_path):
     for i in range(60):
         (tmp_path / f"n{i}.md").write_text("x")
-    r = subprocess.run(["bash", str(HOST_SCRIPT), str(tmp_path)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(
+        ["bash", str(HOST_SCRIPT), "--host-only", str(tmp_path)], capture_output=True, text=True, timeout=30
+    )
     assert r.returncode == 2 and "REFUS" in r.stderr
     assert not (tmp_path / "kura-selftest").exists()
 
@@ -333,6 +335,7 @@ def test_selftest_with_host_script(tmp_path, env):
         [
             "bash",
             str(HOST_SCRIPT),
+            "--host-only",
             str(test_dir),
             "--git-dir",
             str(git_dir),
@@ -408,7 +411,7 @@ def test_selftest_waits_for_host_script_and_ignores_stale_session(tmp_path):
     t.start()  # le conteneur démarre AVANT le script hôte (cas de la stack Portainer)
     threading.Event().wait(1.0)
     host = subprocess.run(
-        ["bash", str(HOST_SCRIPT), str(test_dir), "--auto", "--rounds", "3", "--timeout", "30"],
+        ["bash", str(HOST_SCRIPT), "--host-only", str(test_dir), "--auto", "--rounds", "3", "--timeout", "30"],
         capture_output=True,
         text=True,
         timeout=60,

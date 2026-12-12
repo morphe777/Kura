@@ -1,8 +1,9 @@
-# Contexte de build minimal : seuls pyproject.toml, uv.lock, README.md et src/ sont utilisés.
+# Contexte de build minimal : seuls pyproject.toml, uv.lock, README.md, src/ et le script T-FS sont utilisés.
 *
 !pyproject.toml
 !uv.lock
 !README.md
 !src/
+!tests/tfs/tfs.sh
 **/__pycache__
 **/*.pyc

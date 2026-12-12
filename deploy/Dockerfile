@@ -35,6 +35,8 @@ RUN apt-get update \
  && chown 10001:10001 /data /backups \
  && chmod 0700 /data
 COPY --from=build /app/.venv /app/.venv
+# Script du test T-FS, à lancer sur l'hôte : bash <(docker run --rm --entrypoint cat <image> /app/tfs.sh)
+COPY tests/tfs/tfs.sh /app/tfs.sh
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

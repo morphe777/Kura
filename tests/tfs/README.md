@@ -1,73 +1,38 @@
-# Test T-FS pas à pas (Mac mini, ~15 minutes)
+# Test T-FS en une commande (Mac mini, ~3 minutes)
 
-**But.** Vérifier qu'un conteneur Docker Desktop voit **tout de suite** les modifications faites sur le Mac dans un dossier iCloud, et inversement. Si ce n'est pas le cas, Kura risque d'écraser une note avec une version périmée. On ne met donc rien en service avant que ce test soit **OK**.
+**But.** Vérifier que Kura, dans Docker, voit **tout de suite** une note modifiée sur le Mac (Obsidian, iCloud), et inversement. Sinon un agent pourrait réécrire une note à partir d'une version périmée. Tant que ce test n'est pas **OK** : jetons en lecture seule uniquement.
 
-On teste sur un **coffre Obsidian de test**, jamais sur le vrai vault « Perso ».
+**Où.** Sur le **Mac mini** (là où tournent Docker et le vault), dans l'app **Terminal**. Pas dans la console Portainer.
 
-Deux acteurs travaillent ensemble :
-- **le Mac** : le script `tfs-host.sh`, lancé dans le Terminal, joue l'humain (modifie des fichiers, relit ce que le conteneur écrit) ;
-- **le conteneur** : la stack Portainer `kura-tfs` joue Kura.
-
-Ils se parlent par de petits fichiers dans le dossier de test.
-
-## 1. Préparer (une seule fois)
-
-1. **Coffre de test** : dans Obsidian sur le Mac, *Ouvrir un autre coffre → Créer un coffre*. Nom `Kura-TFS`, case **« Stocker dans iCloud »** cochée. Il se trouve alors dans `~/Library/Mobile Documents/iCloud~md~obsidian/Documents/Kura-TFS` et apparaît aussi sur l'iPad.
-2. **Script hôte** : récupérer `tests/tfs/tfs-host.sh` du dépôt Kura sur le Mac, par exemple dans `~/kura/`.
-3. **Copie du vault** (pour mesurer le temps de rescan), hors iCloud. Dans le Terminal :
-   ```sh
-   mkdir -p ~/kura
-   cp -R "$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Perso" ~/kura/vault-copy
-   ```
-   Si iCloud « optimise le stockage », vérifier que le vault est entièrement téléchargé sur le Mac avant de copier.
-4. **Docker Desktop** › *Settings › Resources › File sharing* : `/Users` doit être dans la liste (c'est le cas par défaut).
-
-## 2. Lancer le script sur le Mac (Terminal, fenêtre à garder ouverte)
+## Lancer
 
 ```sh
-bash ~/kura/tfs-host.sh "$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Kura-TFS" \
-     --git-dir ~/kura/tfs-history.git
+bash <(docker run --rm --entrypoint cat morphe777/kura:0.6.2 /app/tfs.sh)
 ```
 
-Le script crée `Kura-TFS/kura-selftest/` et le dépôt git de test, puis affiche « Prêt ». Il attend le conteneur pendant 30 minutes au plus.
+Le script :
+1. crée le dossier de test **`Kura-TFS`** dans iCloud, à côté du vault « Perso » (jamais dans le vault) ;
+2. lance lui-même un conteneur Kura de test (même image que `kura-mcp`) ;
+3. te demande **une seule action**, à l'étape 2 : dans Obsidian, ouvrir le coffre `Kura-TFS`, ouvrir la note `kura-selftest › obsidian`, taper une ligne, attendre 2 secondes. La première fois, ouvrir `Kura-TFS` via le sélecteur de coffres › ouvrir un dossier comme coffre › iCloud Drive › Obsidian › Kura-TFS ;
+4. affiche **`T-FS : OK`** ou **`T-FS : ÉCHEC`**, puis supprime le conteneur et le dépôt git de test.
 
-## 3. Déployer la stack de test dans Portainer
+## Résultat
 
-1. *Stacks → Add stack*, nom **`kura-tfs`**.
-2. Source : le dépôt Git qui héberge les compose, fichier `tests/tfs/compose.yaml`. Ou bien coller son contenu dans le *Web editor*.
-3. *Environment variables* (remplacer `VOUS` par ton nom d'utilisateur macOS, chemins sans guillemets) :
-   | Nom | Valeur |
-   |---|---|
-   | `KURA_TFS_DIR` | `/Users/VOUS/Library/Mobile Documents/iCloud~md~obsidian/Documents/Kura-TFS` |
-   | `KURA_TFS_GIT_DIR` | `/Users/VOUS/kura/tfs-history.git` |
-   | `KURA_TFS_VAULT_COPY` | `/Users/VOUS/kura/vault-copy` |
-4. *Deploy the stack*.
+- **OK** → étape suivante : activer l'ajout automatique du front matter (`deploy/README.md`, « Passage à 0.6 »), puis les jetons en écriture. Le coffre `Kura-TFS` peut être supprimé.
+- **ÉCHEC** → aucun jeton en écriture. Copier tout ce qu'affiche le Terminal et me l'envoyer. Échec aux étapes 1 ou 2 : piste OrbStack, puis repli natif (`deploy/native/`).
+- Relancer : la même commande.
 
-## 4. Pendant le test
+## Ce que le test vérifie
 
-1. **Étape 1** : 20 modifications en place, automatiques, quelques secondes.
-2. **Étape 2** : le Terminal affiche `>>> Étape 2`. Dans Obsidian (coffre `Kura-TFS`), ouvrir `kura-selftest/obsidian.md`, taper une ligne, puis attendre 2 secondes (Obsidian enregistre tout seul).
-3. **Étapes 3 à 5** : automatiques.
+| Étape | Vérification |
+|---|---|
+| 1 | 20 modifications faites sur le Mac, chacune visible **immédiatement** dans le conteneur |
+| 2 | ton édition Obsidian visible dans le conteneur en moins de 2 s |
+| 3 | un fichier écrit par le conteneur est relu à l'identique et modifiable par le Mac |
+| 4 | un commit git fait par le conteneur est visible côté Mac |
 
-Fin : le Terminal affiche `Résultat conteneur : OK` (ou `FAIL`). Le détail ligne par ligne est dans **Portainer › Containers › kura-tfs › Logs**, par exemple :
+La durée d'une réindexation complète n'est plus testée ici : la prod l'écrit dans ses logs à chaque scan (`duration_s`).
 
-```
-[OK  ] 1-modif-en-place : 20/20 modifications visibles immédiatement
-[OK  ] 2-edition-obsidian : visible 180 ms après l'enregistrement
-[OK  ] 3-ecriture-atomique : contenu exact relu par l'hôte, rééditable, …
-[OK  ] 4-git : commit 1a2b3c4d5e visible côté hôte
-[OK  ] 5-rescan : 412 notes indexées en 2.3 s (seuil 10 s)
-T-FS : OK
-```
+## Pour le développement
 
-## 5. Vérifications à la main (2 minutes)
-
-- Dans Obsidian sur le Mac, ouvrir `kura-selftest/from-container.md` (écrit par le conteneur). Il doit s'afficher et se modifier normalement.
-- Sur l'**iPad**, coffre `Kura-TFS` : `from-container.md` doit apparaître après la synchronisation iCloud, avec la ligne ajoutée par le Mac.
-
-## 6. Conclure
-
-- **Tout OK** → supprimer la stack `kura-tfs` dans Portainer, puis passer à l'installation (`deploy/README.md`). Le coffre de test, `~/kura/tfs-history.git` et `~/kura/vault-copy` peuvent être supprimés.
-- **FAIL à l'étape 1 ou 2** → **pas de mise en service**. Garder les logs : prochaine piste, OrbStack, puis le repli natif.
-- **FAIL à l'étape 3, 4 ou 5** → envoyer les logs. C'est en général une question de droits ou de chemin, corrigeable.
-- Pour **relancer** : relancer le script (étape 2), puis *Update the stack* dans Portainer (ou *Start* sur le conteneur `kura-tfs`).
+`tests/tfs/tfs.sh --host-only <dossier> …` ne joue que la partie Mac (le conteneur se lance à part avec `kura selftest fs`) : utilisé par `tests/test_ops.py`. Le parcours complet est testé par `tests/container/test_container.py::test_selftest_fs_one_command_from_image`.

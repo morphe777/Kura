@@ -330,65 +330,42 @@ def test_end_to_end_read_write_git_backup_check(stack):
     assert tok not in logs and "Ajout depuis le conteneur" not in logs and "zorglubine" not in logs
 
 
-def test_selftest_fs_in_container(stack):
-    host = subprocess.Popen(
+def test_selftest_fs_one_command_from_image(stack, tmp_path):
+    # Le vrai point d'entrée du T-FS (E71) : le script est tiré de l'image puis lancé sur l'hôte,
+    # il lance lui-même le conteneur de test. Sur Mac, Docker Desktop présente les fichiers du conteneur
+    # comme appartenant à l'utilisateur hôte (R5) ; sous Linux on l'imite avec --as-host-user.
+    script = docker("run", "--rm", "--entrypoint", "cat", IMAGE, "/app/tfs.sh").stdout
+    assert script == (REPO / "tests" / "tfs" / "tfs.sh").read_text()
+    (tmp_path / "tfs.sh").write_text(script)
+    home = tmp_path / "home"
+    home.mkdir()
+    r = subprocess.run(
         [
             "bash",
-            str(REPO / "tests" / "tfs" / "tfs-host.sh"),
+            str(tmp_path / "tfs.sh"),
+            "--dir",
             str(stack["selftest"]),
+            "--image",
+            IMAGE,
             "--auto",
+            "--as-host-user",
             "--rounds",
             "5",
             "--timeout",
             "60",
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        capture_output=True,
         text=True,
-    )
-    marker = stack["selftest"] / "kura-selftest" / ".marker"
-    for _ in range(100):
-        if marker.exists():
-            break
-        time.sleep(0.05)
-    # Sur Mac, Docker Desktop présente les fichiers écrits par le conteneur comme appartenant à
-    # l'utilisateur hôte (R5). Sous Linux on l'imite en lançant le conteneur avec l'uid hôte ;
-    # avec l'uid 10001, l'étape 3 échoue à juste titre (fichier non modifiable par l'hôte).
-    r = docker(
-        "run",
-        "--rm",
-        "--read-only",
-        "--tmpfs",
-        "/tmp",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges:true",
-        "--user",
-        f"{os.getuid()}:{os.getgid()}",
-        "--mount",
-        f"type=bind,source={stack['selftest']},target=/selftest",
-        "--mount",
-        f"type=bind,source={stack['vault']},target=/vault-copy,readonly",
-        IMAGE,
-        "kura",
-        "selftest",
-        "fs",
-        "--dir",
-        "/selftest",
-        "--rounds",
-        "5",
-        "--timeout",
-        "60",
-        "--rescan-copy",
-        "/vault-copy",
-        check=False,
         timeout=300,
+        env={**os.environ, "HOME": str(home)},
+        check=False,
     )
-    out, _ = host.communicate(timeout=60)
-    assert r.returncode == 0, r.stdout + r.stderr + out
-    assert host.returncode == 0, out
-    assert "[OK  ] 1-modif-en-place" in r.stdout and "[OK  ] 5-rescan" in r.stdout
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "T-FS : OK" in out and "[OK  ] 1-modif-en-place" in out and "[OK  ] 4-git" in out
+    # rien ne traîne : ni conteneur de test, ni dépôt git temporaire
+    assert docker("ps", "-a", "--filter", "name=^kura-tfs$", "--format", "{{.ID}}").stdout.strip() == ""
+    assert list(home.iterdir()) == []
 
 
 def test_compose_file_is_valid(tmp_path):
@@ -433,17 +410,6 @@ def test_compose_file_is_valid(tmp_path):
     assert pub == {8443: "198.51.100.8", 8444: "127.0.0.1"}
     assert svc["cap_drop"] == ["ALL"]
     assert svc["image"].startswith("morphe777/kura:") and not svc["image"].endswith(":latest")
-    # stack de test T-FS
-    tfs = REPO / "tests" / "tfs" / "compose.yaml"
-    if tool == ["docker-compose"]:
-        tmp2 = tmp_path / "tfs.yaml"
-        tmp2.write_text("\n".join(x for x in tfs.read_text().splitlines() if not x.startswith("name:")))
-        tfs = tmp2
-    env2 = {**os.environ, "KURA_TFS_DIR": "/tmp/t", "KURA_TFS_GIT_DIR": "/tmp/g", "KURA_TFS_VAULT_COPY": "/tmp/c"}
-    r = subprocess.run([*tool, "-f", str(tfs), "config"], capture_output=True, text=True, env=env2, check=False)
-    assert r.returncode == 0, r.stderr
-    t = yaml.safe_load(r.stdout)["services"]["kura-tfs"]
-    assert "--wait" in t["command"] and t["read_only"] is True and "/vault" not in [v["target"] for v in t["volumes"]]
 
 
 def test_healthcheck_becomes_healthy(stack):

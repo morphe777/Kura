@@ -92,16 +92,15 @@ Les agents l'adressent `nom:chemin` (ex. `docs:guides/install.md`) ; `whoami` li
 
 ## 4. Test T-FS — BLOQUANT
 
-À faire **avant toute mise en service**. Le pas à pas est dans **`tests/tfs/README.md`** : un coffre Obsidian de test dans iCloud, le script `tfs-host.sh` dans le Terminal du Mac, la stack Portainer `kura-tfs` (`tests/tfs/compose.yaml`).
+À faire **avant tout jeton en écriture**, sur le **Mac mini**, dans l'app **Terminal**, en une commande :
 
-Le test vérifie :
-- qu'une modif en place est visible **immédiatement** (20 tours) ;
-- qu'une édition Obsidian est visible en < 2 s ;
-- qu'une écriture atomique du conteneur est relue et rééditable par le Mac ;
-- qu'un commit fait par le conteneur est visible côté hôte ;
-- que le rescan prend < 10 s.
+```sh
+bash <(docker run --rm --entrypoint cat morphe777/kura:0.6.2 /app/tfs.sh)
+```
 
-**Échec du point 1 ou 2 → pas de mise en service** : essayer OrbStack, puis le repli natif (`deploy/native/`).
+Une seule action manuelle (taper une ligne dans Obsidian), résultat OK / ÉCHEC en ~3 minutes. Détail : **`tests/tfs/README.md`**.
+
+**Échec aux étapes 1 ou 2 → pas de mise en service** : essayer OrbStack, puis le repli natif (`deploy/native/`).
 
 ## 5. Image (Docker Hub)
 

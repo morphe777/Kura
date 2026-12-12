@@ -208,7 +208,7 @@ def run_selftest(
         secs, n = time_rescan(Path(rescan_copy))
         rep.add("OK" if secs < 10 else "FAIL", "5-rescan", f"{n} notes indexées en {secs:.1f} s (seuil 10 s)")
     else:
-        rep.add("SKIP", "5-rescan", "--rescan-copy non fourni")
+        rep.add("SKIP", "5-rescan", "non mesuré ici : la prod journalise la durée de chaque scan (duration_s)")
     _signal(ctl, "done", "FAIL" if rep.failed else "OK")
     return rep
 
