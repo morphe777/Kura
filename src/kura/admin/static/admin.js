@@ -80,3 +80,15 @@ document.addEventListener("click", function (ev) {
     if (!d.contains(ev.target) || ev.target.closest(".menu-list button")) d.removeAttribute("open");
   });
 });
+// Réglages : le bouton Enregistrer signale les modifications non enregistrées.
+document.addEventListener("input", markDirty);
+document.addEventListener("change", markDirty);
+function markDirty(ev) {
+  var form = ev.target.form;
+  if (!form || !form.hasAttribute("data-dirty-watch")) return;
+  var bar = form.querySelector(".savebar");
+  if (!bar || bar.classList.contains("dirty")) return;
+  bar.classList.add("dirty");
+  var msg = bar.querySelector("[data-dirty-msg]");
+  if (msg) msg.textContent = "Modifications non enregistrées.";
+}

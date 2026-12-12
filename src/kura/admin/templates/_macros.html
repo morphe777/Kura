@@ -2,7 +2,7 @@
 {% macro status(v) -%}<span class="tag dot {{ TONES.get(v, '') }}">{{ v }}</span>{%- endmacro %}
 {#- Bulle d'aide « i » (E58) : texte dans kura/admin/help.py. Le <label> qui la contient doit viser
     son champ par for=… (sinon un clic sur le libellé activerait le bouton). -#}
-{% macro info(key, uid="") -%}{% set hid = "h-" ~ key ~ ("--" ~ uid if uid else "") %}<button type="button" class="info" aria-label="Aide" aria-describedby="{{ hid }}">i</button><span class="tip" role="tooltip" id="{{ hid }}">{{ help(key) }}</span>{%- endmacro %}
+{% macro info(key, uid="") -%}{% set hid = "h-" ~ key ~ ("--" ~ uid if uid else "") %}<button type="button" class="info" tabindex="-1" aria-label="Aide" aria-describedby="{{ hid }}">i</button><span class="tip" role="tooltip" id="{{ hid }}">{{ help(key) }}</span>{%- endmacro %}
 {% macro lbl(text, key, uid="") -%}<span class="lbl">{{ text }}{{ info(key, uid) }}</span>{%- endmacro %}
 {% macro level_tag(level) -%}<span class="tag {{ LEVEL_TONE.get(level, '') }}" title="Niveau visuel, sans effet sur les droits">{{ level }} · {{ LEVEL_LABEL.get(level, level) }}</span>{%- endmacro %}
 {% macro alert_kind(k) -%}<span class="tag {{ ALERT_TONES.get(k, 'err') }}">{{ k }}</span>{%- endmacro %}

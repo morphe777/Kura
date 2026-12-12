@@ -1,142 +1,92 @@
 {% extends "base.html" %}{% block title %}Administration{% endblock %}
 {% block content %}
 {% from "_macros.html" import lbl, info %}
-<div class="page-head"><h1>Administration</h1>
-<nav class="segmented" aria-label="Sections"><a href="#parametres">Paramètres</a><a href="#notifications">Notifications</a><a href="#sources">Sources</a><a href="#mot-de-passe">Mot de passe</a><a href="#totp">TOTP</a><a href="#sessions">Sessions</a></nav></div>
+{% include "_settings_head.html" %}
 {% if not trust_source_ip %}
 <p class="banner warn">Contrôles IP applicatifs <strong>désactivés</strong> (<code>trust_source_ip = false</code>) : l'IP vue par le conteneur n'est pas fiable, la barrière IP est <code>pf</code> sur l'hôte.</p>
 {% endif %}
-<form method="post" action="/admin/settings" class="card form" id="parametres">
+<div class="settings-layout">
+<nav class="settings-nav" aria-label="Sections des réglages">
+<a href="#vault">Vault</a><a href="#front-matter">Front matter</a><a href="#notifications">Notifications</a><a href="#sources">Sources</a><a href="#reseau">Réseau</a><a href="#quotas">Quotas et audit</a>
+</nav>
+<form method="post" action="/admin/settings" class="form settings-form" id="parametres" data-dirty-watch>
 <input type="hidden" name="csrf_token" value="{{ csrf }}">
-<div class="fs-grid">
-<fieldset><legend class="lbl">Vault{{ info("settings_vault") }}</legend>
-<div class="tags spaced">{% for e in builtin_excludes %}<code>{{ e }}</code>{% endfor %}</div>
-<div class="pair stretch">
-<label for="f-excl">{{ lbl("Exclusions supplémentaires", "extra_excludes") }}<textarea id="f-excl" name="extra_excludes" rows="6">{{ extra_excludes }}</textarea></label>
-<div>
-<label for="f-inbox">{{ lbl("Inbox des agents", "inbox_dir") }}<input id="f-inbox" name="inbox_dir" value="{{ inbox_dir }}" required></label>
-<label for="f-inbox-max">{{ lbl("Seuil d'alerte Inbox (notes)", "inbox_alert_threshold") }}<input id="f-inbox-max" class="full" name="inbox_alert_threshold" value="{{ inbox_threshold }}" inputmode="numeric"></label>
-</div>
-</div>
-</fieldset>
-<fieldset><legend class="lbl">Gardien du front matter{{ info("settings_guardian") }}</legend>
-<div class="tags spaced">{% for f in core_protected %}<code>{{ f }}</code>{% endfor %}</div>
-<label for="f-prot">{{ lbl("Champs protégés en plus", "protected_fields") }}<textarea id="f-prot" name="protected_fields" rows="3" placeholder="status">{{ protected_fields }}</textarea></label>
-<input type="hidden" name="auto_frontmatter_shown" value="1">
-<label class="check" for="f-autofm"><input type="checkbox" id="f-autofm" name="auto_frontmatter" {% if auto_frontmatter %}checked{% endif %}> Ajout automatique du front matter {{ info("auto_frontmatter") }}</label>
-<div class="tags"><span class="tag{{ ' warn' if frontmatter_pending else ' ok' }}">{{ frontmatter_pending }} note(s) à compléter</span></div>
-</fieldset>
-<fieldset><legend class="lbl">Réseau applicatif{{ info("settings_network") }}{% if not trust_source_ip %}<span class="tag warn">non appliqués</span>{% else %}<span class="tag ok">appliqués</span>{% endif %}</legend>
-<div class="tags spaced">{% for h in server.public_hostnames %}<code>{{ h }}</code>{% endfor %}<code>port {{ server.port }}</code></div>
-<div class="pair">
-<label for="f-acidr">{{ lbl("CIDR agents", "agent_cidrs") }}<textarea id="f-acidr" name="agent_allowed_cidrs" rows="4">{{ agent_cidrs }}</textarea></label>
-<label for="f-dcidr">{{ lbl("CIDR admin", "admin_cidrs") }}<textarea id="f-dcidr" name="admin_allowed_cidrs" rows="4">{{ admin_cidrs }}</textarea></label>
-</div>
-</fieldset>
-<fieldset><legend class="lbl">Quotas, coupe-circuit et audit{{ info("settings_quotas") }}</legend>
-<div class="form-grid">
-<label for="f-rpm">{{ lbl("Requêtes / min", "rate_per_min") }}<input id="f-rpm" name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
-<label for="f-rpd">{{ lbl("Requêtes / jour", "rate_per_day") }}<input id="f-rpd" name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
-<label for="f-bph">{{ lbl("Octets / heure", "bytes_per_hour") }}<input id="f-bph" name="bytes_per_hour" value="{{ lim.bytes_per_hour }}" inputmode="numeric"></label>
-<label for="f-brk">{{ lbl("Coupe-circuit : notes", "breaker_notes") }}<input id="f-brk" name="breaker_notes" value="{{ lim.breaker_notes }}" inputmode="numeric"></label>
-<label for="f-win">{{ lbl("Fenêtre (min)", "breaker_window_min") }}<input id="f-win" name="breaker_window_min" value="{{ lim.breaker_window_min }}" inputmode="numeric"></label>
-<label for="f-ret">{{ lbl("Rétention audit (j)", "audit_retention_days") }}<input id="f-ret" name="audit_retention_days" value="{{ retention }}" inputmode="numeric"></label>
-</div>
-</fieldset>
-</div>
-<div class="form-actions"><button>Enregistrer</button></div>
-</form>
 
-<form method="post" action="/admin/settings/telegram" class="card form" id="notifications">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<div class="card-head"><h2>Notifications Telegram</h2>{% if telegram.enabled %}<span class="tag ok dot">activées</span>{% else %}<span class="tag">désactivées</span>{% endif %}</div>
-<div class="fs-grid">
-<fieldset><legend>Envoi</legend>
-<div class="checks stack">
+<section class="card set" id="vault" aria-labelledby="t-vault">
+<div class="set-head"><h2 id="t-vault" class="lbl">Vault{{ info("settings_vault") }}</h2><p class="meta">Dossier d'arrivée des agents et dossiers ignorés.</p></div>
+<div class="pair">
+<label for="f-inbox">{{ lbl("Inbox des agents", "inbox_dir") }}<input id="f-inbox" name="inbox_dir" value="{{ inbox_dir }}" required></label>
+<label for="f-inbox-max">{{ lbl("Seuil d'alerte Inbox (notes)", "inbox_alert_threshold") }}<input id="f-inbox-max" name="inbox_alert_threshold" value="{{ inbox_threshold }}" inputmode="numeric"></label>
+</div>
+<div class="pair align-top">
+<div class="field"><span>Exclusions intégrées</span><div class="tags">{% for e in builtin_excludes %}<code>{{ e }}</code>{% endfor %}</div></div>
+<label for="f-excl">{{ lbl("Exclusions supplémentaires", "extra_excludes") }}<textarea id="f-excl" name="extra_excludes" rows="4" placeholder="Archive/**">{{ extra_excludes }}</textarea></label>
+</div>
+</section>
+
+<section class="card set" id="front-matter" aria-labelledby="t-fm">
+<div class="set-head"><h2 id="t-fm" class="lbl">Front matter{{ info("settings_guardian") }}</h2><p class="meta">Champs que les agents ne modifient jamais, et ajout automatique.</p></div>
+<input type="hidden" name="auto_frontmatter_shown" value="1">
+<div class="check-line"><label class="check" for="f-autofm"><input type="checkbox" id="f-autofm" name="auto_frontmatter" {% if auto_frontmatter %}checked{% endif %}> Ajout automatique du front matter</label>{{ info("auto_frontmatter") }}
+<span class="tag{{ ' warn' if frontmatter_pending else ' ok' }}">{{ frontmatter_pending }} note(s) à compléter</span></div>
+<div class="pair align-top">
+<div class="field"><span>Champs protégés intégrés</span><div class="tags">{% for f in core_protected %}<code>{{ f }}</code>{% endfor %}</div></div>
+<label for="f-prot">{{ lbl("Champs protégés en plus", "protected_fields") }}<textarea id="f-prot" name="protected_fields" rows="3" placeholder="status">{{ protected_fields }}</textarea></label>
+</div>
+</section>
+
+<section class="card set" id="notifications" aria-labelledby="t-tg">
+<div class="set-head"><h2 id="t-tg">Notifications Telegram {% if telegram.enabled %}<span class="tag ok dot">activées</span>{% else %}<span class="tag">désactivées</span>{% endif %}</h2><p class="meta">Alertes et rapport hebdomadaire. Seul appel sortant de Kura.</p></div>
+<input type="hidden" name="telegram_shown" value="1">
+<div class="checks">
 <label class="check" for="t-on"><input type="checkbox" id="t-on" name="telegram_enabled" {% if telegram.enabled %}checked{% endif %}> Activer Telegram {{ info("telegram_enabled") }}</label>
 <label class="check" for="t-alerts"><input type="checkbox" id="t-alerts" name="telegram_alerts" {% if telegram.alerts %}checked{% endif %}> Envoyer les alertes {{ info("telegram_alerts") }}</label>
 <label class="check" for="t-report"><input type="checkbox" id="t-report" name="telegram_report" {% if telegram.report %}checked{% endif %}> Rapport hebdomadaire {{ info("telegram_report") }}</label>
 </div>
-</fieldset>
-<fieldset><legend>Bot et rapport</legend>
-<div class="pair">
+<div class="form-grid four">
 <label for="t-token">{{ lbl("Jeton du bot", "telegram_bot_token") }}<input id="t-token" name="telegram_bot_token" type="password" autocomplete="off" placeholder="{{ 'configuré ' ~ telegram.token_hint if telegram.has_token else '123456789:ABC…' }}"></label>
 <label for="t-chat">{{ lbl("chat_id", "telegram_chat_id") }}<input id="t-chat" name="telegram_chat_id" value="{{ telegram.chat_id }}" placeholder="ex. 123456789"></label>
-</div>
-<div class="pair">
 <label for="t-day">{{ lbl("Jour du rapport", "report_slot") }}<select id="t-day" name="report_weekday">{% for d in WEEKDAYS %}<option value="{{ loop.index0 }}" {% if loop.index0 == telegram.weekday %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>
-<label for="t-hour">Heure<select id="t-hour" name="report_hour">{% for h in range(24) %}<option value="{{ h }}" {% if h == telegram.hour %}selected{% endif %}>{{ '%02d' % h }}:00</option>{% endfor %}</select></label>
+<label for="t-hour">Heure du rapport<select id="t-hour" name="report_hour">{% for h in range(24) %}<option value="{{ h }}" {% if h == telegram.hour %}selected{% endif %}>{{ '%02d' % h }}:00</option>{% endfor %}</select></label>
 </div>
-</fieldset>
+{% if telegram.has_token %}
+<div class="btn-row set-actions"><span class="meta">Avec les réglages enregistrés :</span>
+{% if telegram.chat_id %}<button class="secondary small" formaction="/admin/settings/telegram/test" formnovalidate>Envoyer un test</button>
+<button class="secondary small" formaction="/admin/settings/telegram/report" formnovalidate>Envoyer le rapport maintenant</button>{% endif %}
+<button class="danger ghost small" formaction="/admin/settings/telegram/forget" formnovalidate>Oublier le jeton</button>
 </div>
-<div class="form-actions"><button>Enregistrer</button>
-{% if telegram.has_token and telegram.chat_id %}<button class="secondary" formaction="/admin/settings/telegram/test" formnovalidate>Envoyer un test</button>
-<button class="secondary" formaction="/admin/settings/telegram/report" formnovalidate>Envoyer le rapport maintenant</button>{% endif %}
-{% if telegram.has_token %}<button class="danger ghost" formaction="/admin/settings/telegram/forget" formnovalidate>Oublier le jeton</button>{% endif %}
-</div>
-</form>
+{% endif %}
+</section>
 
-<section class="card flush" id="sources">
-<div class="card-head"><h2>Sources</h2><span class="meta">Déclarées dans <code>config.toml</code> (<code>[[sources]]</code>)</span></div>
+<section class="card set flush" id="sources" aria-labelledby="t-src">
+<div class="set-head"><h2 id="t-src">Sources</h2><p class="meta">Dossiers servis aux agents en plus du vault, déclarés dans <code>config.toml</code> (<code>[[sources]]</code>).</p></div>
 <div class="scroll"><table><thead><tr><th scope="col">Nom</th><th scope="col">Chemin (conteneur)</th><th scope="col">Mode</th><th scope="col">Description</th></tr></thead><tbody>
 {% for src in sources %}<tr><td class="nowrap"><code>{{ src.name }}{{ '' if src.name == 'vault' else ':' }}</code></td><td class="path">{{ src.root }}</td><td><span class="tag{{ ' warn' if src.writable else '' }}">{{ "read-write" if src.writable else "read-only" }}</span></td><td>{{ src.description or ("vault Obsidian principal" if src.name == 'vault' else "—") }}</td></tr>{% endfor %}
 </tbody></table></div>
 </section>
 
-<div class="grid">
-<section class="card form" id="mot-de-passe">
-<h2>Mot de passe</h2>
-<form method="post" action="/admin/settings/password">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<section class="card set" id="reseau" aria-labelledby="t-net">
+<div class="set-head"><h2 id="t-net" class="lbl">Réseau applicatif{{ info("settings_network") }}{% if not trust_source_ip %}<span class="tag warn">non appliqués</span>{% else %}<span class="tag ok">appliqués</span>{% endif %}</h2>
+<p class="meta">Noms d'hôte MCP : {% for h in server.public_hostnames %}<code>{{ h }}</code> {% endfor %}· port <code>{{ server.port }}</code></p></div>
+<div class="pair">
+<label for="f-acidr">{{ lbl("CIDR agents", "agent_cidrs") }}<textarea id="f-acidr" name="agent_allowed_cidrs" rows="3">{{ agent_cidrs }}</textarea></label>
+<label for="f-dcidr">{{ lbl("CIDR admin", "admin_cidrs") }}<textarea id="f-dcidr" name="admin_allowed_cidrs" rows="3">{{ admin_cidrs }}</textarea></label>
+</div>
+</section>
+
+<section class="card set" id="quotas" aria-labelledby="t-q">
+<div class="set-head"><h2 id="t-q" class="lbl">Quotas et audit{{ info("settings_quotas") }}</h2><p class="meta">Valeurs par défaut des jetons.</p></div>
 <div class="form-grid three">
-<label for="p-old">Ancien<input id="p-old" type="password" name="old" autocomplete="current-password" required></label>
-<label for="p-new">{{ lbl("Nouveau", "password_new") }}<input id="p-new" type="password" name="new" autocomplete="new-password" minlength="14" required></label>
-<label for="p-conf">Confirmation<input id="p-conf" type="password" name="confirm" autocomplete="new-password" minlength="14" required></label>
+<label for="f-rpm">{{ lbl("Requêtes / min", "rate_per_min") }}<input id="f-rpm" name="rate_per_min" value="{{ lim.rate_per_min }}" inputmode="numeric"></label>
+<label for="f-rpd">{{ lbl("Requêtes / jour", "rate_per_day") }}<input id="f-rpd" name="rate_per_day" value="{{ lim.rate_per_day }}" inputmode="numeric"></label>
+<label for="f-bph">{{ lbl("Octets / heure", "bytes_per_hour") }}<input id="f-bph" name="bytes_per_hour" value="{{ lim.bytes_per_hour }}" inputmode="numeric"></label>
+<label for="f-brk">{{ lbl("Coupe-circuit : notes", "breaker_notes") }}<input id="f-brk" name="breaker_notes" value="{{ lim.breaker_notes }}" inputmode="numeric"></label>
+<label for="f-win">{{ lbl("Coupe-circuit : fenêtre (min)", "breaker_window_min") }}<input id="f-win" name="breaker_window_min" value="{{ lim.breaker_window_min }}" inputmode="numeric"></label>
+<label for="f-ret">{{ lbl("Rétention de l'audit (jours)", "audit_retention_days") }}<input id="f-ret" name="audit_retention_days" value="{{ retention }}" inputmode="numeric"></label>
 </div>
-<div class="form-actions"><button class="secondary">Changer le mot de passe</button></div>
-</form>
 </section>
 
-<section class="card" id="totp">
-{% if totp_setup %}
-<div class="card-head"><h2>TOTP</h2><span class="tag warn">activation en cours</span></div>
-<p>Scanner ce QR code avec l'application d'authentification, puis saisir le code affiché.</p>
-<div class="totp-setup">
-<div class="qr">{{ totp_setup.svg|safe }}</div>
-<div>
-<p class="hint">Clé manuelle :</p>
-<div class="copy-group"><pre id="totp-secret">{{ totp_setup.secret }}</pre><button type="button" class="secondary small" data-copy="totp-secret" aria-live="polite">Copier</button></div>
-<form method="post" action="/admin/settings/totp/confirm" class="row">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<label class="field">Code<input name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" required></label>
-<button>Activer</button>
+<div class="savebar"><span class="meta" data-dirty-msg>Aucune modification.</span><button>Enregistrer</button></div>
 </form>
 </div>
-</div>
-{% elif totp_enabled %}
-<div class="card-head"><h2>TOTP</h2><span class="tag ok dot">activé</span></div>
-<details><summary>Désactiver le TOTP</summary>
-<form method="post" action="/admin/settings/totp/disable" class="form pair">
-<input type="hidden" name="csrf_token" value="{{ csrf }}">
-<label>Mot de passe <input type="password" name="password" autocomplete="current-password" required></label>
-<label>Code TOTP <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
-<div class="form-actions wide"><button class="danger">Désactiver</button></div>
-</form>
-</details>
-{% else %}
-<div class="card-head"><h2>TOTP</h2><span class="tag warn">désactivé</span></div>
-<div class="banner warn">TOTP désactivé (fortement recommandé).
-<form method="post" action="/admin/settings/totp/start"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button>Activer le TOTP</button></form></div>
-{% endif %}
-</section>
-
-</div>
-
-<section class="card flush" id="sessions">
-<div class="card-head"><h2>Sessions actives</h2></div>
-<div class="scroll"><table><thead><tr><th scope="col">Créée</th><th scope="col">Dernière activité</th><th scope="col">IP</th><th scope="col">Navigateur</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead><tbody>
-{% for s in sessions %}<tr><td>{{ s.created_at|dt }}</td><td>{{ s.last_seen_at|dt }}</td><td>{{ s.ip }}</td><td class="trunc" title="{{ s.user_agent }}">{{ s.user_agent }}</td>
-<td class="actions">{% if s.id == current %}<span class="tag accent">cette session</span>{% else %}<form method="post" action="/admin/settings/sessions/{{ s.id }}/revoke" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small danger ghost">Révoquer</button></form>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
-</section>
 {% endblock %}

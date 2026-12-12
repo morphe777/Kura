@@ -300,6 +300,22 @@ class AdminApp:
 THEME_COOKIE = "kura_theme"
 
 
+def _telegram_args(f: Any) -> dict[str, Any]:
+    """Champs Telegram du formulaire → arguments de ``Notifier.save`` (ValueError si invalides)."""
+    day, hour = str(f.get("report_weekday") or "0"), str(f.get("report_hour") or "9")
+    if not (day.isdigit() and hour.isdigit()):
+        raise ValueError("Telegram : jour ou heure invalide")
+    return {
+        "enabled": bool(f.get("telegram_enabled")),
+        "chat_id": str(f.get("telegram_chat_id") or ""),
+        "token": str(f.get("telegram_bot_token") or "") or None,
+        "alerts": bool(f.get("telegram_alerts")),
+        "report": bool(f.get("telegram_report")),
+        "weekday": int(day),
+        "hour": int(hour),
+    }
+
+
 def _theme(request: Request) -> str:
     """Thème choisi (cookie non sensible posé par admin.js) : auto, light ou dark."""
     value = request.cookies.get(THEME_COOKIE, "auto")
@@ -889,7 +905,6 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
     # -- paramètres ---------------------------------------------------------------------
     def settings_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
         rt = svc.runtime
-        lim = rt.default_limits()
         return A.render(
             request,
             "settings.html",
@@ -899,7 +914,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             extra_excludes="\n".join(rt.get("extra_excludes", [])),
             builtin_excludes=svc.settings.effective_excludes(),
             inbox_dir=rt.inbox_dir(),
-            lim=lim,
+            lim=rt.default_limits(),
             agent_cidrs="\n".join(rt.agent_cidrs()),
             admin_cidrs="\n".join(rt.admin_cidrs()),
             retention=rt.audit_retention_days(),
@@ -908,12 +923,21 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             protected_fields="\n".join(rt.protected_fields()),
             auto_frontmatter=rt.auto_frontmatter(),
             frontmatter_pending=pending_count(svc),
-            inbox=inbox_counts(svc),
             telegram=notifier.config(),
+            server=svc.settings.server,
+            **kw,
+        )
+
+    def account_view(request: Request, c: Ctx, status: int = 200, **kw: Any) -> Response:
+        """Page « Compte » : mot de passe, TOTP, sessions (actions immédiates, hors formulaire Réglages)."""
+        return A.render(
+            request,
+            "account.html",
+            c,
+            status=status,
             totp_enabled=A.sec.totp_enabled(),
             sessions=A.sec.list_sessions(),
             current=c.session.sid_hash,
-            server=svc.settings.server,
             **kw,
         )
 
@@ -923,6 +947,13 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         if isinstance(c, Response):
             return c
         return settings_view(request, c)
+
+    @app.get("/admin/settings/account", include_in_schema=False)
+    async def account_get(request: Request) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return account_view(request, c)
 
     @app.post("/admin/settings", include_in_schema=False)
     async def settings_post(request: Request) -> Response:
@@ -958,10 +989,21 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
                 values["auto_frontmatter"] = "auto_frontmatter" in f
             if svc.runtime.trust_source_ip and not auth.ip_in_cidrs(c.ip, values["admin_allowed_cidrs"]):
                 raise ValueError("ces CIDR admin excluraient votre propre adresse")
-            svc.runtime.validate_and_save(values)
+            tg = _telegram_args(f) if "telegram_shown" in f else None
+            # Un seul bouton Enregistrer : tout le formulaire passe, ou rien (une transaction).
+            with svc.db.tx():
+                svc.runtime.validate_and_save(values)
+                if tg is not None:
+                    try:
+                        notifier.save(**tg)
+                    except ValueError as e:
+                        raise ValueError(f"Telegram : {e}") from e
         except ValueError as e:
+            svc.runtime.reload()  # surcharges annulées par le ROLLBACK
             return settings_view(request, c, status=400, error=str(e))
         A.audit(c, "settings_update", keys=sorted(values))
+        if tg is not None:
+            A.audit(c, "telegram_update", enabled=tg["enabled"])
         return RedirectResponse("/admin/settings?ok=saved", status_code=303)
 
     @app.post("/admin/settings/password", include_in_schema=False)
@@ -973,13 +1015,13 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         old, new, confirm = (str(f.get(k) or "") for k in ("old", "new", "confirm"))
         if not await anyio.to_thread.run_sync(A.sec.verify_password, old):
             A.audit(c, "password_change", "failed")
-            return settings_view(request, c, status=400, error="Ancien mot de passe incorrect.")
+            return account_view(request, c, status=400, error="Ancien mot de passe incorrect.")
         if new != confirm:
-            return settings_view(request, c, status=400, error="Les deux saisies diffèrent.")
+            return account_view(request, c, status=400, error="Les deux saisies diffèrent.")
         try:
             await anyio.to_thread.run_sync(A.sec.set_password, new)
         except PasswordPolicyError as e:
-            return settings_view(request, c, status=400, error=str(e))
+            return account_view(request, c, status=400, error=str(e))
         A.audit(c, "password_change")
         resp = RedirectResponse("/admin/login?ok=password", status_code=303)
         resp.delete_cookie(SESSION_COOKIE, path="/admin")
@@ -994,7 +1036,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         A.sec.set_pending_totp(c.session.sid_hash, secret)
         qr = segno.make(A.sec.provisioning_uri(secret), error="m")
         svg = qr.svg_inline(scale=5, dark="#000", light="#fff")
-        return settings_view(request, c, totp_setup={"secret": secret, "svg": svg})
+        return account_view(request, c, totp_setup={"secret": secret, "svg": svg})
 
     @app.post("/admin/settings/totp/confirm", include_in_schema=False)
     async def totp_confirm(request: Request) -> Response:
@@ -1005,11 +1047,11 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         secret = c.session.pending_totp_secret
         if not secret or not A.sec.verify_totp(str(f.get("code") or ""), secret):
             A.audit(c, "totp_enable", "failed")
-            return settings_view(request, c, status=400, error="Code TOTP invalide : recommencer l'activation.")
+            return account_view(request, c, status=400, error="Code TOTP invalide : recommencer l'activation.")
         A.sec.enable_totp(secret)
         A.sec.set_pending_totp(c.session.sid_hash, None)
         A.audit(c, "totp_enable")
-        return RedirectResponse("/admin/settings?ok=totp_on", status_code=303)
+        return RedirectResponse("/admin/settings/account?ok=totp_on", status_code=303)
 
     @app.post("/admin/settings/totp/disable", include_in_schema=False)
     async def totp_disable(request: Request) -> Response:
@@ -1021,10 +1063,10 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             A.sec.verify_totp(str(f.get("code") or ""))
         ):
             A.audit(c, "totp_disable", "failed")
-            return settings_view(request, c, status=400, error="Mot de passe ou code invalide.")
+            return account_view(request, c, status=400, error="Mot de passe ou code invalide.")
         A.sec.disable_totp()
         A.audit(c, "totp_disable")
-        return RedirectResponse("/admin/settings?ok=totp_off", status_code=303)
+        return RedirectResponse("/admin/settings/account?ok=totp_off", status_code=303)
 
     @app.post("/admin/settings/sessions/{sid}/revoke", include_in_schema=False)
     async def session_revoke(request: Request, sid: str) -> Response:
@@ -1033,7 +1075,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             return c
         A.sec.destroy(sid)
         A.audit(c, "session_revoke")
-        return RedirectResponse("/admin/settings?ok=session_revoked", status_code=303)
+        return RedirectResponse("/admin/settings/account?ok=session_revoked", status_code=303)
 
     # -- notifications Telegram (E57) -----------------------------------------------------
     @app.post("/admin/settings/telegram", include_in_schema=False)
@@ -1043,18 +1085,7 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
             return c
         f = await request.form()
         try:
-            day, hour = str(f.get("report_weekday") or "0"), str(f.get("report_hour") or "9")
-            if not (day.isdigit() and hour.isdigit()):
-                raise ValueError("jour ou heure invalide")
-            notifier.save(
-                enabled=bool(f.get("telegram_enabled")),
-                chat_id=str(f.get("telegram_chat_id") or ""),
-                token=str(f.get("telegram_bot_token") or "") or None,
-                alerts=bool(f.get("telegram_alerts")),
-                report=bool(f.get("telegram_report")),
-                weekday=int(day),
-                hour=int(hour),
-            )
+            notifier.save(**_telegram_args(f))
         except ValueError as e:
             return settings_view(request, c, status=400, error=f"Telegram : {e}")
         A.audit(c, "telegram_update", enabled=bool(f.get("telegram_enabled")))

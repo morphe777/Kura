@@ -28,7 +28,7 @@
     <a href="/admin/folders" {% if nav == 'folders.html' %}aria-current="page"{% endif %}>Arborescence</a>
     <a href="/admin/unclassified" {% if nav == 'unclassified.html' %}aria-current="page"{% endif %}>Non classées</a>
     <a href="/admin/conflicts" {% if nav == 'conflicts.html' %}aria-current="page"{% endif %}>Conflits</a>
-    <a href="/admin/settings" {% if nav == 'settings.html' %}aria-current="page"{% endif %}>Administration</a>
+    <a href="/admin/settings" {% if nav in ('settings.html','account.html') %}aria-current="page"{% endif %}>Administration</a>
   </nav>
   <div class="top-actions">
     {% include "_theme_toggle.html" %}

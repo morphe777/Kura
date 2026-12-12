@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block title %}Compte{% endblock %}
+{% block content %}
+{% from "_macros.html" import lbl %}
+{% include "_settings_head.html" %}
+<div class="account">
+<section class="card form" id="mot-de-passe" aria-labelledby="t-pwd">
+<div class="set-head"><h2 id="t-pwd">Mot de passe</h2><p class="meta">Changer le mot de passe ferme toutes les sessions.</p></div>
+<form method="post" action="/admin/settings/password">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="form-grid three">
+<label for="p-old">Ancien<input id="p-old" type="password" name="old" autocomplete="current-password" required></label>
+<label for="p-new">{{ lbl("Nouveau", "password_new") }}<input id="p-new" type="password" name="new" autocomplete="new-password" minlength="14" required></label>
+<label for="p-conf">Confirmation<input id="p-conf" type="password" name="confirm" autocomplete="new-password" minlength="14" required></label>
+</div>
+<div class="btn-row end"><button>Changer le mot de passe</button></div>
+</form>
+</section>
+
+<section class="card" id="totp" aria-labelledby="t-totp">
+{% if totp_setup %}
+<div class="set-head"><h2 id="t-totp">TOTP <span class="tag warn">activation en cours</span></h2><p class="meta">Scanner ce QR code avec l'application d'authentification, puis saisir le code affiché.</p></div>
+<div class="totp-setup">
+<div class="qr">{{ totp_setup.svg|safe }}</div>
+<div>
+<p class="hint">Clé manuelle :</p>
+<div class="copy-group"><pre id="totp-secret">{{ totp_setup.secret }}</pre><button type="button" class="secondary small" data-copy="totp-secret" aria-live="polite">Copier</button></div>
+<form method="post" action="/admin/settings/totp/confirm" class="row">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label class="field">Code<input name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" required></label>
+<button>Activer</button>
+</form>
+</div>
+</div>
+{% elif totp_enabled %}
+<div class="set-head"><h2 id="t-totp">TOTP <span class="tag ok dot">activé</span></h2><p class="meta">Un code à usage unique est demandé à chaque connexion.</p></div>
+<details><summary>Désactiver le TOTP</summary>
+<form method="post" action="/admin/settings/totp/disable" class="form">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<div class="form-grid three">
+<label for="d-pwd">Mot de passe<input id="d-pwd" type="password" name="password" autocomplete="current-password" required></label>
+<label for="d-code">Code TOTP<input id="d-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+<div class="field"><span class="visually-hidden">Action</span><button class="danger">Désactiver</button></div>
+</div>
+</form>
+</details>
+{% else %}
+<div class="set-head"><h2 id="t-totp">TOTP <span class="tag warn">désactivé</span></h2></div>
+<div class="banner warn">TOTP désactivé (fortement recommandé).
+<form method="post" action="/admin/settings/totp/start"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button>Activer le TOTP</button></form></div>
+{% endif %}
+</section>
+
+<section class="card flush" id="sessions" aria-labelledby="t-sess">
+<div class="card-head"><h2 id="t-sess">Sessions actives</h2></div>
+<div class="scroll"><table><thead><tr><th scope="col">Créée</th><th scope="col">Dernière activité</th><th scope="col">IP</th><th scope="col">Navigateur</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead><tbody>
+{% for s in sessions %}<tr><td>{{ s.created_at|dt }}</td><td>{{ s.last_seen_at|dt }}</td><td>{{ s.ip }}</td><td class="trunc" title="{{ s.user_agent }}">{{ s.user_agent }}</td>
+<td class="actions">{% if s.id == current %}<span class="tag accent">cette session</span>{% else %}<form method="post" action="/admin/settings/sessions/{{ s.id }}/revoke" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="small danger ghost">Révoquer</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+</section>
+</div>
+{% endblock %}

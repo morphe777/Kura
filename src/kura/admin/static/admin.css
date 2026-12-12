@@ -457,3 +457,42 @@ details.menu .menu-list > button { min-width: 120px; }
 /* Sélecteur segmenté : une seule ligne, défilement horizontal si l'écran est étroit. */
 .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .segmented a { white-space: nowrap; flex: none; }
+
+/* -- 0.7 : page Administration (Réglages / Compte) -----------------------------------------
+   Sommaire à gauche (collant), une carte par section, un seul bouton Enregistrer collé en bas
+   de l'écran tant que la fin du formulaire n'est pas atteinte (position: sticky). */
+.settings-layout { display: grid; gap: var(--s-5); grid-template-columns: 184px minmax(0, 1fr); align-items: start; }
+.settings-nav { position: sticky; top: var(--s-4); display: grid; gap: 2px; }
+.settings-nav a { display: flex; align-items: center; min-height: 36px; padding: 0 var(--s-3); border-radius: var(--r);
+  color: var(--muted); font-size: var(--fs-sm); font-weight: 500; text-decoration: none; border-left: 2px solid transparent; }
+.settings-nav a:hover { color: var(--fg); background: var(--surface-2); }
+.settings-form { max-width: none; min-width: 0; }
+.card.set { scroll-margin-top: var(--s-4); }
+.card.set.flush > .set-head { padding: var(--s-5) var(--s-5) var(--s-4); margin: 0; border-bottom: 1px solid var(--line); }
+.set-head { margin: 0 0 var(--s-4); }
+.set-head h2 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.set-head .meta { margin: var(--s-1) 0 0; }
+.set .pair, .set .form-grid { row-gap: var(--s-4); }
+.form .set :is(.pair, .form-grid) > *, .set > .checks, .set > .check-line { margin-bottom: 0; }
+.set > :not(.set-head, input) ~ :not(input) { margin-top: var(--s-4); }
+.field > span { font-weight: 500; font-size: var(--fs-sm); }
+.check-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-4); }
+.check-line label.check { margin: 0; }
+.check-line .tag { margin-left: var(--s-2); }
+.set-actions { padding-top: var(--s-4); border-top: 1px solid var(--line); }
+@media (min-width: 640px) { .form-grid.four { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1100px) { .form-grid.four { grid-template-columns: 2fr 1fr 1fr 1fr; } }
+.savebar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4);
+  margin: 0; padding: var(--s-3) var(--s-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: 0 -4px 16px rgb(0 0 0 / .08); }
+.savebar.dirty { border-color: var(--accent); }
+.savebar.dirty [data-dirty-msg] { color: var(--accent); font-weight: 600; }
+.savebar button { min-width: 160px; }
+.account .btn-row.end { margin-bottom: 0; }
+@media (max-width: 1000px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { position: static; display: flex; overflow-x: auto; gap: 2px; padding: 3px; background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: var(--r); scrollbar-width: none; }
+  .settings-nav a { flex: none; white-space: nowrap; min-height: 30px; }
+}
+@media (max-width: 600px) { .savebar { padding: var(--s-3) var(--s-4); } .savebar button { flex: 1; min-width: 0; } }
