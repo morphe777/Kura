@@ -40,11 +40,11 @@
 {% else %}<div class="empty-state"><strong>Aucune incohérence</strong>Chaque note a la catégorie de son dossier (ou son dossier n'en a pas).</div>{% endif %}
 </section>
 
-<section class="card">
+<section class="card flush">
 <div class="card-head"><h2 class="lbl">Dossiers sans catégorie{{ info("unclassified_folders") }}</h2><span class="tag">{{ anomalies.unclassified_folders|length }}</span></div>
 {% if anomalies.unclassified_folders %}
-<div class="tags spaced">{% for d in anomalies.unclassified_folders %}<code>{{ d.path }}</code>{% endfor %}</div>
-{% else %}<p class="muted">Tous les dossiers ont une catégorie (propre ou héritée).</p>{% endif %}
+<div class="card-body"><div class="tags">{% for d in anomalies.unclassified_folders %}<code>{{ d.path }}</code>{% endfor %}</div></div>
+{% else %}<div class="empty-state"><strong>Aucun dossier sans catégorie</strong>Tous les dossiers ont une catégorie (propre ou héritée).</div>{% endif %}
 </section>
 </div>
 {% endblock %}

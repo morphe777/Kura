@@ -1323,6 +1323,14 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
         A.audit(c, "folders_update", changes=n)
         return RedirectResponse("/admin/folders?ok=folders", status_code=303)
 
+    # Toujours en dernier : une page inconnue de l'admin s'affiche dans l'interface, pas en JSON brut.
+    @app.get("/admin/{rest:path}", include_in_schema=False)
+    async def admin_not_found(request: Request, rest: str) -> Response:
+        c = await A.ctx(request)
+        if isinstance(c, Response):
+            return c
+        return A.render(request, "error.html", c, status=404, error="Page introuvable.")
+
 
 def _csv_safe(v: Any) -> Any:
     """Neutralise l'injection de formules dans un tableur."""

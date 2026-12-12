@@ -716,3 +716,17 @@ def test_kpi_helpers():
     assert kpi._percentile([], 0.95) == 0 and kpi._percentile([3, 1, 2], 0.5) == 2
     assert kpi._nice_max(0) == 4 and kpi._nice_max(7) == 10 and kpi._nice_max(12345) == 20000
     assert kpi.period_of("7d").key == "7d" and kpi.period_of(None).key == "24h"
+
+
+async def test_unknown_admin_page_renders_html_error(env):
+    # Bug 0.6.2 : une adresse inconnue sous /admin/ affichait {"detail":"Not Found"} (JSON brut).
+    async with running_app(make_settings(env)) as app:
+        async with http(app) as anon:
+            r = await anon.get("/admin/nexistepas")
+            assert r.status_code == 303 and r.headers["location"] == "/admin/login"  # session d'abord
+        c = await logged_in(app)
+        r = await c.get("/admin/nexistepas")
+        assert r.status_code == 404 and r.headers["content-type"].startswith("text/html")
+        assert "Introuvable" in r.text and "Retour au tableau de bord" in r.text and "detail" not in r.text
+        r = await c.get("/admin/static/nexiste.css")  # les fichiers statiques gardent leur 404 brut
+        assert r.status_code == 404

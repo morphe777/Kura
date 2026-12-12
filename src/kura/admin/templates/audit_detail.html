@@ -11,7 +11,7 @@
 <dt>IP</dt><dd>{{ e.ip or "—" }}{% if not trust_source_ip %}<div class="meta">vue par le conteneur (trust_source_ip = false)</div>{% endif %}</dd>
 <dt>Outil / action</dt><dd><code>{{ e.tool_or_action }}</code></dd>
 <dt>Statut</dt><dd>{{ status(e.status) }}</dd>
-<dt>request_id</dt><dd><code>{{ e.request_id or "—" }}</code></dd>
+<dt>request_id</dt><dd>{% if e.request_id %}<code>{{ e.request_id }}</code>{% else %}—{% endif %}</dd>
 <dt>Octets renvoyés</dt><dd title="{{ e.bytes_out }} octets">{{ e.bytes_out|bytes }}</dd>
 <dt>Durée</dt><dd>{{ e.duration_ms }} ms</dd>
 </dl></section>

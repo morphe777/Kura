@@ -3,6 +3,17 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [Non publié]
+
+### Modifié
+- Administration : le compteur « note(s) à compléter » passe sous la case « Ajout automatique du front matter ».
+- Arborescence : la carte « Dossiers sans catégorie » a le même en-tête que sa voisine ; les valeurs des indicateurs restent alignées quand un libellé tient sur deux lignes.
+- Audit : sélecteur « Lignes par page » centré ; détail d'un événement sans `request_id` : simple tiret.
+- `deploy/README.md` : redirection `/` → `/admin/` dans le reverse proxy (NPM).
+
+### Corrigé
+- Une adresse inconnue sous `/admin/` affichait `{"detail":"Not Found"}` : elle affiche maintenant la page d'erreur de l'interface (après connexion).
+
 ## [0.6.2] - 2026-12-12
 
 ### Modifié

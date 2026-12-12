@@ -291,7 +291,7 @@ details[open] > summary { margin-bottom: var(--s-3); }
 
 /* ---- Pagination, onglets, filtres, états vides -------------------------------------------- */
 .per-page { display: inline-flex; align-items: center; gap: var(--s-2); }
-.segmented.small a { padding: 4px 10px; font-size: var(--fs-xs); }
+.segmented.small a { height: 26px; padding: 0 10px; font-size: var(--fs-xs); }
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); }
 .segmented { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); }
 .segmented a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 4px;
@@ -318,6 +318,8 @@ details[open] > summary { margin-bottom: var(--s-3); }
 .kpis { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0 0 var(--s-5); }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s-4); box-shadow: var(--shadow-1); min-width: 0; }
 .kpi-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+/* Libellé sur une ou deux lignes : les valeurs d'une même rangée restent alignées (sous-grille). */
+.kpi { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; align-content: start; }
 .kpi-value { font-size: 1.75rem; font-weight: 650; line-height: 1.2; margin: var(--s-1) 0; font-variant-numeric: tabular-nums; }
 .kpi-of { font-size: var(--fs-base); color: var(--muted); font-weight: 400; }
 .kpi-sub { font-size: var(--fs-xs); color: var(--muted); }

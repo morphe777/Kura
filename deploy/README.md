@@ -59,6 +59,13 @@ admin  ──HTTPS (cert du RP)──▶ RP ──HTTPS (auto-signé)──▶ 1
 3. Deux *proxy hosts* dans le RP, chacun en schéma **`https`**, avec le certificat du RP, *Force SSL*, sans cache ni websockets :
    - `kura.mondomaine.tld` → `198.51.100.8:8443` ;
    - `kura-admin.mondomaine.tld` → `198.51.100.8:8444`, avec une **liste d'accès** (IP d'administration et/ou authentification du RP).
+   - sur le proxy host de l'admin seulement, onglet *Advanced* › *Custom Nginx Configuration*, pour que l'adresse sans `/admin/` mène à l'interface (Kura répond 404 sur `/`) :
+     ```nginx
+     location = / {
+         return 302 /admin/;
+     }
+     ```
+     Jamais sur le proxy host MCP : les agents appellent `/mcp`. Vérifier : `curl -skI https://kura-admin.mondomaine.tld/ | grep -i '^location'` → `location: /admin/`.
 4. Le RP ne vérifie pas le certificat de Kura : c'est le comportement par défaut de NPM, et c'est requis avec un auto-signé.
 5. `pf` : 8443 et 8444 autorisés **seulement depuis l'IP du RP** (voir §7).
 6. URL des agents : `https://kura.mondomaine.tld/mcp`. Admin : `https://kura-admin.mondomaine.tld/admin/`.
