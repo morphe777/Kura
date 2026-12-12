@@ -416,6 +416,14 @@ def mount_admin(app: FastAPI, svc: Services) -> None:
     app.state.admin = A
     notifier = Notifier(svc)
     app.state.notifier = notifier  # les tests y remplacent l'envoi réseau
+    # API JSON (E77) : montée AVANT la page 404 attrape-tout de l'ancienne interface.
+    from kura.admin.api import PREFIX, build_admin_api
+    from kura.admin.core import AdminCore
+
+    core = AdminCore(svc)
+    core.sec, core.notifier = A.sec, notifier
+    app.state.admin_core = core
+    app.mount(PREFIX, build_admin_api(core))
     from importlib import resources
 
     static_dir = resources.files("kura.admin") / "static"
