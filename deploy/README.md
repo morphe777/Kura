@@ -111,7 +111,7 @@ Les agents l'adressent `nom:chemin` (ex. `docs:guides/install.md`) ; `whoami` li
 À faire **avant tout jeton en écriture**, sur le **Mac mini**, dans l'app **Terminal**, en une commande :
 
 ```sh
-bash <(docker run --rm --entrypoint cat morphe777/kura:0.8.0 /app/tfs.sh)
+bash <(docker run --rm --entrypoint cat morphe777/kura:0.8.1 /app/tfs.sh)
 ```
 
 Une seule action manuelle (taper une ligne dans Obsidian), résultat OK / ÉCHEC en ~3 minutes. Détail : **`tests/tfs/README.md`**.

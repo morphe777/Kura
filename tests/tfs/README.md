@@ -7,7 +7,7 @@
 ## Lancer
 
 ```sh
-bash <(docker run --rm --entrypoint cat morphe777/kura:0.8.0 /app/tfs.sh)
+bash <(docker run --rm --entrypoint cat morphe777/kura:0.8.1 /app/tfs.sh)
 ```
 
 Le script :
