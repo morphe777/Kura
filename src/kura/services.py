@@ -49,10 +49,14 @@ EDITABLE_SETTINGS = (
     "auto_frontmatter",
     "ip_controls",
     "trusted_proxies",
+    "rescan_seconds",
 )
 
 DEFAULT_INBOX_ALERT = 20
 FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")  # notes en attente dans l'Inbox des agents avant alerte (E56)
+
+
+RESCAN_MIN, RESCAN_MAX = 5, 3600  # fréquence du scan de l'index réglable dans l'admin (E78)
 
 
 class Runtime:
@@ -104,6 +108,10 @@ class Runtime:
     def auto_frontmatter(self) -> bool:
         """Ajout automatique du front matter (E70) : désactivé par défaut."""
         return bool(self.get("auto_frontmatter", False))
+
+    def rescan_seconds(self) -> int:
+        """Fréquence du scan de l'index (E78) : réglage de l'admin, sinon ``[vault] rescan_seconds``."""
+        return int(self.get("rescan_seconds", self.settings.vault.rescan_seconds))
 
     def inbox_alert_threshold(self) -> int:
         return int(self.get("inbox_alert_threshold", DEFAULT_INBOX_ALERT))
@@ -157,6 +165,8 @@ class Runtime:
                     raise ValueError(f"{k} doit être un entier > 0")
                 if k == "audit_retention_days" and v < 30:
                     raise ValueError("rétention minimale : 30 jours")
+                if k == "rescan_seconds" and not RESCAN_MIN <= v <= RESCAN_MAX:
+                    raise ValueError(f"scan de l'index : entre {RESCAN_MIN} et {RESCAN_MAX} secondes")
                 clean[k] = v
         for k, v in clean.items():
             self.db.set_setting(k, v)

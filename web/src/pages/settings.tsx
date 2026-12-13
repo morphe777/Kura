@@ -16,10 +16,18 @@ function SettingsHead() {
     <div className="page-head">
       <h1>Administration</h1>
       <nav className="segmented" aria-label="Pages de l'administration">
-        <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
+        <Link
+          to="/settings"
+          activeOptions={{ exact: true }}
+          aria-current={pathname === '/settings' ? 'page' : undefined}
+        >
           Réglages
         </Link>
-        <Link to="/settings/account" aria-current={pathname === '/settings/account' ? 'page' : undefined}>
+        <Link
+          to="/settings/account"
+          activeOptions={{ exact: true }}
+          aria-current={pathname === '/settings/account' ? 'page' : undefined}
+        >
           Compte
         </Link>
       </nav>
@@ -46,6 +54,7 @@ function initial(d: Any) {
   return {
     inbox_dir: d.inbox_dir,
     inbox_alert_threshold: String(d.inbox_alert_threshold),
+    rescan_seconds: String(d.rescan_seconds),
     extra_excludes: d.extra_excludes.join('\n'),
     protected_fields: d.protected_fields.join('\n'),
     auto_frontmatter: d.auto_frontmatter,
@@ -157,7 +166,9 @@ function SettingsForm({ data }: { data: Any }) {
                 Vault
                 <Info k="settings_vault" />
               </h2>
-              <p className="meta">Dossier d'arrivée des agents et dossiers ignorés.</p>
+              <p className="meta">
+                Dossier d'arrivée des agents, dossiers ignorés et fréquence du scan de l'index.
+              </p>
             </div>
             <div className="pair">
               <label htmlFor="f-inbox">
@@ -180,6 +191,25 @@ function SettingsForm({ data }: { data: Any }) {
                   inputMode="numeric"
                 />
               </label>
+            </div>
+            <div className="pair">
+              <label htmlFor="f-rescan">
+                <Lbl text="Scan de l'index (secondes)" k="rescan_seconds" />
+                <input
+                  id="f-rescan"
+                  name="rescan_seconds"
+                  inputMode="numeric"
+                  value={f.rescan_seconds}
+                  onChange={set('rescan_seconds')}
+                  disabled={data.rescan_watch}
+                  required
+                />
+              </label>
+              <p className="meta">
+                {data.rescan_watch
+                  ? "Surveillance des fichiers active (config.toml) : scan de secours toutes les 600 s, ce réglage n'agit pas."
+                  : `Entre ${data.rescan_bounds[0]} et ${data.rescan_bounds[1]} s, appliqué sans redémarrage. Un scan ne relit que les fichiers modifiés.`}
+              </p>
             </div>
             <div className="pair align-top">
               <div className="field">

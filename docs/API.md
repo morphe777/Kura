@@ -104,7 +104,7 @@ Erreurs : `{"code": "<CODE>", "message": "…", "details": …?}`, par ex. `VALI
 | Domaine | Routes |
 |---|---|
 | Session | `GET /auth/session`, `POST /auth/login`, `POST /auth/totp`, `POST /auth/logout` |
-| Référentiel | `GET /meta` (version, fuseau, textes d'aide, libellés), `GET /openapi.json` |
+| Référentiel | `GET /meta` (version, commit, fuseau, textes d'aide, libellés), `GET /status` (pied de page : version, commit, état du scan de l'index, E78), `GET /openapi.json` |
 | Tableau de bord | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack` |
 | Catégories | `GET /categories`, `POST /categories`, `PUT /categories/{name}`, `DELETE /categories/{name}` |
 | Rôles | `GET /roles`, `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` |

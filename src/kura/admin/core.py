@@ -17,6 +17,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +32,11 @@ from kura.logs import redact_text
 from kura.normalize import pending_count
 from kura.notify import WEEKDAYS, Notifier, folder_anomalies, inbox_counts
 from kura.roles import CAP_LABEL, RIGHT_LABEL, RIGHT_SHORT
-from kura.services import Services
+from kura.scheduler import rescan_interval
+from kura.services import RESCAN_MAX, RESCAN_MIN, Services
 from kura.sourcestore import SourceError
 from kura.tokens import TokenError, TokenSpec
-from kura.util import iso, utcnow
+from kura.util import iso, parse_iso, utcnow
 
 log = logging.getLogger("kura.admin")
 
@@ -69,8 +71,20 @@ AUDIT_CSV_COLUMNS = (
 )  # fmt: skip
 SETTINGS_INTS = (
     "rate_per_min", "rate_per_day", "bytes_per_hour", "breaker_notes", "breaker_window_min", "audit_retention_days",
-    "inbox_alert_threshold",
+    "inbox_alert_threshold", "rescan_seconds",
 )  # fmt: skip
+SETTINGS_OPTIONAL_INTS = ("inbox_alert_threshold", "rescan_seconds")  # absents : valeur actuelle conservée
+LATE_FACTOR, LATE_SLACK_S = 3, 30  # index « en retard » : plus de 3 intervalles (+ 30 s) sans scan (E78)
+
+
+def build_commit() -> str | None:
+    """Commit court inscrit au build du front (``admin/web/build.json``, E78) ; ``None`` sans build."""
+    try:
+        raw = (resources.files("kura.admin") / "web" / "build.json").read_text(encoding="utf-8")
+        commit = json.loads(raw).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return commit if isinstance(commit, str) and commit else None
 
 
 class AdminError(Exception):
@@ -266,6 +280,7 @@ class AdminCore:
         server = svc.settings.server
         self.hosts = server.allowed_hosts(admin=True)
         self.origins = server.allowed_origins(admin=True)
+        self.build_commit = build_commit()
 
     # -- garde --------------------------------------------------------------------------------
     def ip(self, scope: Any) -> str | None:
@@ -308,6 +323,7 @@ class AdminCore:
     def meta(self) -> dict[str, Any]:
         return {
             "version": __version__,
+            "commit": self.build_commit,
             "tz": local_tz_name(),
             "help": {k: str(help_text.render(k)) for k in help_text.HELP},
             "levels": [{"level": n, "label": label, "tone": tone} for n, label, tone in LEVELS],
@@ -327,6 +343,31 @@ class AdminCore:
             "audit_kinds": list(AUDIT_KINDS),
             "token_actions": {k: {"label": v[0], "detail": v[1]} for k, v in TOKEN_ACTIONS.items()},
             "periods": [{"key": p.key, "label": p.label} for p in kpi.PERIODS.values()],
+        }
+
+    # -- pied de page (E78) : version, commit, état du scan de l'index ----------------------------
+    def status(self) -> dict[str, Any]:
+        svc = self.svc
+        interval = rescan_interval(svc.settings, svc.runtime)
+        stats = svc.indexer.last_stats
+        last = parse_iso(svc.indexer.last_scan)
+        now = utcnow()
+        limit = LATE_FACTOR * interval + LATE_SLACK_S
+        since = now.timestamp() - (svc.started_at if last is None else last.timestamp())
+        late = since > limit
+        missing = (stats.errors + len(stats.placeholders)) if stats is not None else 0
+        state = "ko" if late or missing else ("pending" if last is None else "ok")
+        return {
+            "version": __version__,
+            "commit": self.build_commit,
+            "index": {
+                "state": state,
+                "notes": svc.indexer.counts()["notes"],
+                "last_scan": svc.indexer.last_scan,
+                "interval_s": int(interval),
+                "missing": missing,
+                "late": late,
+            },
         }
 
     # -- tableau de bord -----------------------------------------------------------------------
@@ -679,6 +720,9 @@ class AdminCore:
             },
             "limits": rt.default_limits(),
             "audit_retention_days": rt.audit_retention_days(),
+            "rescan_seconds": rt.rescan_seconds(),
+            "rescan_watch": svc.settings.vault.watch,
+            "rescan_bounds": [RESCAN_MIN, RESCAN_MAX],
         }
 
     def save_settings(self, d: dict[str, Any], scope: Any, ip: str | None) -> dict[str, Any]:
@@ -692,7 +736,7 @@ class AdminCore:
                 "admin_allowed_cidrs": lines(d.get("admin_allowed_cidrs")),
             }
             for k in SETTINGS_INTS:
-                if k == "inbox_alert_threshold" and k not in d:
+                if k in SETTINGS_OPTIONAL_INTS and k not in d:
                     continue  # champ absent : valeur actuelle conservée
                 v = str(d.get(k) if d.get(k) is not None else "").strip()
                 if not v.isdigit():

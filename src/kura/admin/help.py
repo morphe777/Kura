@@ -22,6 +22,12 @@ HELP: dict[str, str] = {
     "inbox_alert_threshold": "Nombre de notes en attente dans l'Inbox **au-delà duquel** une alerte est levée.\n"
     "- Alerte : `nb notes > seuil`\n"
     "- Vérifié toutes les 10 min, envoyé sur Telegram si activé",
+    "rescan_seconds": "Fréquence du **scan de l'index** : Kura repère les notes ajoutées, modifiées ou supprimées "
+    "hors de Kura (Obsidian, iCloud).\n"
+    "- Seuls les fichiers modifiés sont relus : un scan coûte quelques millisecondes\n"
+    "- Plus court : une édition dans Obsidian est vue plus vite par les agents\n"
+    "- Appliqué sans redémarrage ; valeur par défaut : `rescan_seconds` de `config.toml`\n"
+    "- Pied de page : ✓ si le dernier scan est passé sans erreur, ✗ sinon",
     # -- Administration : réseau --------------------------------------------------------
     "agent_cidrs": "Réseaux autorisés à appeler `/mcp` et `/api`.\n"
     "- Un CIDR par ligne, ex. `198.51.100.0/24`\n"

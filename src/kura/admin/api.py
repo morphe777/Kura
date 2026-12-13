@@ -139,6 +139,7 @@ class SettingsBody(Body):
     breaker_notes: Num = None
     breaker_window_min: Num = None
     audit_retention_days: Num = None
+    rescan_seconds: Num = None
     telegram: TelegramBody | None = None
     new_source: NewSourceBody | None = None
 
@@ -252,7 +253,6 @@ def build_admin_api(core: AdminCore) -> FastAPI:
             "stage": stage,
             "login_csrf": sec.login_csrf(nonce),
             "no_password": not sec.has_password(),
-            "version": __version__,
         }
         if sess is not None and stage != "none":
             body["csrf"] = sess.csrf
@@ -345,6 +345,11 @@ def build_admin_api(core: AdminCore) -> FastAPI:
     async def meta(request: Request) -> dict[str, Any]:
         ctx(request)
         return core.meta()
+
+    @api.get("/status", summary="Pied de page : version, commit, état du scan de l'index (E78)")
+    async def status(request: Request) -> dict[str, Any]:
+        ctx(request)
+        return core.status()
 
     @api.get("/openapi.json", summary="Ce document", include_in_schema=False)
     async def openapi(request: Request) -> dict[str, Any]:

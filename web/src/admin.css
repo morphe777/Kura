@@ -63,7 +63,24 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .skip { position: absolute; left: -999px; top: 8px; }
 .skip:focus { left: 8px; z-index: 100; background: var(--surface); padding: 8px 12px; }
 main { padding: var(--s-5) var(--s-4) var(--s-7); max-width: var(--content-max); margin: 0 auto; }
-footer { text-align: center; color: var(--muted); padding: var(--s-5) var(--s-4); font-size: var(--fs-xs); }
+footer { text-align: center; color: var(--muted); padding: var(--s-5) var(--s-4); font-size: var(--fs-xs);
+  display: flex; flex-direction: column; align-items: center; gap: var(--s-2); }
+/* Pied de page (E78) : version cliquable (Nouveautés), état du scan, pastille de rechargement. */
+footer .foot-version { background: none; border: 0; height: auto; min-height: 0; padding: 0; font: inherit; color: inherit;
+  text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+footer .foot-version:hover { color: var(--accent); }
+footer .foot-ok { color: var(--muted); }
+footer a.foot-ko { color: var(--danger); font-weight: 600; text-decoration: none; }
+footer a.foot-ko:hover { text-decoration: underline; }
+footer .foot-reload { height: auto; min-height: 0; padding: var(--s-1) var(--s-3); border-radius: 999px; font-size: var(--fs-xs);
+  background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); font-weight: 600; cursor: pointer; }
+footer .foot-reload:hover { background: var(--accent); color: var(--surface); }
+.changelog { text-align: left; }
+.changelog .release + .release { margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.changelog h3 { font-size: var(--fs-md); margin-bottom: var(--s-2); }
+.changelog h4 { font-size: var(--fs-sm); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: var(--s-3) 0 var(--s-1); }
+.changelog ul { padding-left: var(--s-5); margin: 0; }
+.changelog li { margin: var(--s-1) 0; line-height: 1.5; }
 @media (max-width: 600px) { main { padding: var(--s-4); } }
 
 /* ---- En-tête : marque à gauche, actions à droite, menu aligné sur le bord des cartes ------- */

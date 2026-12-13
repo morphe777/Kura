@@ -168,6 +168,53 @@ test("audit : actions de l'admin listées, détail et filtre", async ({ page }) 
   await expect(page.getByText('token_revoke').first()).toBeVisible();
 });
 
+test('administration : un seul onglet actif (Réglages / Compte)', async ({ page }) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Administration' }).click();
+  const tabs = page.getByRole('navigation', { name: "Pages de l'administration" });
+  await expect(tabs.getByRole('link', { name: 'Réglages' })).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.getByRole('link', { name: 'Compte' })).not.toHaveAttribute('aria-current');
+  await tabs.getByRole('link', { name: 'Compte' }).click();
+  await expect(tabs.getByRole('link', { name: 'Compte' })).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.getByRole('link', { name: 'Réglages' })).not.toHaveAttribute('aria-current');
+});
+
+test('pied de page : version, commit, scan ; Nouveautés ; fréquence ; rechargement ; rien avant connexion', async ({
+  page,
+}) => {
+  await page.goto('/admin/');
+  await expect(page.locator('footer')).toHaveText('Kura');
+  await loggedIn(page);
+  const foot = page.locator('footer');
+  await expect(foot).toContainText(/Kura \d+\.\d+\.\d+ · [0-9a-f]{7}|Kura \d+\.\d+\.\d+ · dev/);
+  await expect(foot).toContainText(/index [✓✗] .*\(toutes les 60 s\)/);
+  // Version cliquable : Nouveautés de la version, puis historique complet.
+  const version = await foot.locator('.foot-version').innerText();
+  await foot.locator('.foot-version').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { level: 2 })).toHaveText(`Nouveautés de Kura ${version}`);
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Historique complet' }).click();
+  await expect(dialog.getByRole('heading', { level: 3, name: /0\.3\.0/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // Fréquence du scan réglable, reprise par le pied de page.
+  await page.getByRole('link', { name: 'Administration' }).click();
+  await page.getByLabel("Scan de l'index (secondes)").fill('30');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Enregistré.')).toBeVisible();
+  await page.getByRole('link', { name: 'Tableau de bord' }).click();
+  await expect(foot).toContainText('(toutes les 30 s)');
+  // Le serveur annonce une autre version : pastille, qui recharge la page.
+  await page.route('**/admin/api/v1/status', async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...(await r.json()), version: '9.9.9' } });
+  });
+  await page.getByRole('link', { name: 'Jetons' }).click();
+  await expect(
+    page.getByRole('button', { name: /Kura 9\.9\.9 disponible : recharger la page/ }),
+  ).toBeVisible();
+});
+
 test('page inconnue : 404 dans l’interface', async ({ page }) => {
   await loggedIn(page);
   await page.goto('/admin/nexistepas');

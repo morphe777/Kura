@@ -3,6 +3,22 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 Détail des choix : `docs/ECARTS.md`.
 
+## [0.8.1] - 2026-12-13
+
+### Ajouté
+- **Pied de page de l'administration** (E78) : version, commit du build et état du scan de l'index
+  (✓ ou ✗, nombre de notes, heure du dernier scan, fréquence). Un ✗ renvoie au tableau de bord.
+- **Nouveautés** : un clic sur la version ouvre le CHANGELOG de cette version, puis l'historique complet.
+- **Pastille « recharger la page »** quand une nouvelle version est déployée alors que l'onglet est ouvert.
+- **Fréquence du scan de l'index** réglable dans *Administration › Réglages › Vault* (5 à 3600 s), appliquée
+  sans redémarrage.
+
+### Modifié
+- Avant connexion, le pied de page n'affiche plus que « Kura » (ni version, ni commit).
+
+### Corrigé
+- *Administration* : sur l'onglet *Compte*, *Réglages* restait aussi sélectionné.
+
 ## [0.8.0] - 2026-12-12
 
 ### Modifié

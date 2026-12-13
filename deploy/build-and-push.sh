@@ -43,6 +43,8 @@ if [ "$(uname -m)" != "aarch64" ] && [ "$(uname -m)" != "arm64" ] && [ ! -e /pro
     exit 1
 fi
 
+COMMIT=$(git rev-parse --short HEAD)
+
 echo "🔨 Build de l'image ($PLATFORM, émulée : plusieurs minutes)..."
 docker build \
     --platform "$PLATFORM" \
@@ -50,6 +52,7 @@ docker build \
     --build-arg NODE_IMAGE="$NODE_IMAGE_ARM64" \
     --build-arg VERSION="$VERSION" \
     --build-arg BUILD_DATE="$BUILD_DATE" \
+    --build-arg KURA_COMMIT="$COMMIT" \
     -f deploy/Dockerfile \
     -t "$IMAGE:$VERSION" \
     -t "$IMAGE:latest" \
@@ -62,6 +65,8 @@ docker run --rm --platform "$PLATFORM" "$IMAGE:$VERSION" kura --version
 docker run --rm --platform "$PLATFORM" --entrypoint git "$IMAGE:$VERSION" --version
 docker run --rm --platform "$PLATFORM" --entrypoint python "$IMAGE:$VERSION" -c \
     "import kura.admin.spa as s; assert (s.web_dir() / 'index.html').is_file(); print('   front embarqué : OK')"
+docker run --rm --platform "$PLATFORM" --entrypoint python "$IMAGE:$VERSION" -c \
+    "import sys, kura.admin.core as c; v = c.build_commit(); print('   commit :', v); sys.exit(v != sys.argv[1])" "$COMMIT"
 [ "$(docker run --rm --platform "$PLATFORM" --entrypoint id "$IMAGE:$VERSION" -u)" = "10001" ] || { echo "❌ uid"; exit 1; }
 echo "   $ARCH, uid 10001 : OK"
 

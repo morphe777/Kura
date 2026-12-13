@@ -6,11 +6,13 @@ import asyncio
 import contextlib
 import datetime as dt
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 import anyio
 
-from kura.services import Services
+from kura.config import Settings
+from kura.services import Runtime, Services
 from kura.tlsmanager import TlsManager
 from kura.util import iso, utcnow
 
@@ -25,6 +27,11 @@ def seconds_until(hhmm: str, now: dt.datetime | None = None) -> float:
     if target <= now:
         target += dt.timedelta(days=1)
     return (target - now).total_seconds()
+
+
+def rescan_interval(settings: Settings, runtime: Runtime) -> float:
+    """Intervalle effectif du scan de l'index : 600 s avec le watcher (filet de sécurité), sinon le réglage."""
+    return 600.0 if settings.vault.watch else float(runtime.rescan_seconds())
 
 
 def purge_housekeeping(svc: Services) -> dict[str, int]:
@@ -46,9 +53,18 @@ class Scheduler:
         self.tls = tls
         self._tasks: list[asyncio.Task[None]] = []
 
-    async def _loop(self, name: str, interval: Callable[[], float], fn: Callable[[], object]) -> None:
+    async def _loop(
+        self, name: str, interval: Callable[[], float], fn: Callable[[], object], *, live: bool = False
+    ) -> None:
         while True:
-            await asyncio.sleep(max(1.0, interval()))
+            if live:
+                # Intervalle relu chaque seconde : un réglage changé dans l'admin s'applique sans attendre
+                # la fin de l'attente en cours (E78).
+                start = time.monotonic()
+                while time.monotonic() - start < max(1.0, interval()):  # noqa: ASYNC110 (relecture voulue)
+                    await asyncio.sleep(1.0)
+            else:
+                await asyncio.sleep(max(1.0, interval()))
             try:
                 await anyio.to_thread.run_sync(fn)
             except Exception:
@@ -57,8 +73,13 @@ class Scheduler:
     def start(self) -> None:
         s = self.svc.settings
         jobs: list[tuple[str, Callable[[], float], Callable[[], object]]] = []
-        rescan = float(s.vault.rescan_seconds) if not s.vault.watch else 600.0
-        jobs.append(("rescan", lambda: rescan, self.svc.indexer.scan))
+        rt = self.svc.runtime
+        self._tasks.append(
+            asyncio.create_task(
+                self._loop("rescan", lambda: rescan_interval(s, rt), self.svc.indexer.scan, live=True),
+                name="kura-rescan",
+            )
+        )
         # E70 : ajout automatique du front matter (sans effet tant que l'interrupteur est désactivé).
         from kura.normalize import normalize
 

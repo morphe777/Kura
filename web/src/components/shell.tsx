@@ -1,9 +1,12 @@
-// Barre du haut (icône à gauche, menu, thème et déconnexion à droite), contenu, pied de page avec la version.
+// Barre du haut (icône à gauche, menu, thème et déconnexion à droite), contenu, pied de page (version · commit ·
+// état du scan de l'index, E78).
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { post } from '../lib/api.ts';
-import { useMeta } from '../lib/hooks.ts';
+import { timeOf } from '../lib/format.ts';
+import { type Meta, useMeta, useStatus } from '../lib/hooks.ts';
+import { ChangelogModal } from './changelog.tsx';
 import { clearFlashUnless, useFlash } from './flash.ts';
 import { Banner } from './ui.tsx';
 
@@ -106,13 +109,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <FlashBanner />
         {children}
       </main>
-      <footer>Kura {meta.data?.version ?? ''}</footer>
+      {meta.data && <Footer meta={meta.data} />}
     </>
   );
 }
 
-/** Écrans sans session (connexion, TOTP) : thème en haut à droite, pied de page. */
-export function BareShell({ version, children }: { version?: string; children: React.ReactNode }) {
+/** Relu à chaque changement de page et au retour sur l'onglet (useStatus), jamais en boucle. */
+function Footer({ meta }: { meta: Meta }) {
+  const { pathname } = useLocation();
+  const qc = useQueryClient();
+  const status = useStatus();
+  const [news, setNews] = useState(false);
+  useEffect(() => {
+    void pathname;
+    qc.invalidateQueries({ queryKey: ['status'] });
+  }, [pathname, qc]);
+  const s = status.data;
+  // Le serveur a changé de version (ou de build) depuis le chargement de cet onglet.
+  const outdated = s !== undefined && (s.version !== meta.version || s.commit !== meta.commit);
+  const ix = s?.index;
+  const at = ix ? timeOf(ix.last_scan, meta.tz) : null;
+  const every = ix ? `toutes les ${ix.interval_s} s` : '';
+  let index: React.ReactNode = null;
+  if (ix?.state === 'ok')
+    index = (
+      <span className="foot-ok" title="Scan de l'index réussi">
+        index ✓ {ix.notes} notes · scan {at} ({every})
+      </span>
+    );
+  else if (ix?.state === 'ko')
+    index = (
+      <Link to="/" className="foot-ko" title="Voir le tableau de bord">
+        index ✗{' '}
+        {ix.late
+          ? `en retard · dernier scan ${at ?? 'jamais'}`
+          : `${ix.missing} fichier${ix.missing > 1 ? 's' : ''} non indexé${ix.missing > 1 ? 's' : ''} · scan ${at}`}{' '}
+        ({every})
+      </Link>
+    );
+  else if (ix) index = <span>index : premier scan en cours ({every})</span>;
+  return (
+    <>
+      <footer>
+        <span className="foot-line">
+          Kura{' '}
+          <button
+            type="button"
+            className="foot-version"
+            title="Nouveautés de cette version"
+            onClick={() => setNews(true)}
+          >
+            {meta.version}
+          </button>
+          {meta.commit && <> · {meta.commit}</>}
+          {index && <> · {index}</>}
+        </span>
+        {outdated && (
+          <button type="button" className="foot-reload" onClick={() => window.location.reload()}>
+            ● Kura {s.version}
+            {s.version === meta.version && s.commit ? ` (${s.commit})` : ''} disponible : recharger la page
+          </button>
+        )}
+      </footer>
+      {news && <ChangelogModal version={meta.version} onClose={() => setNews(false)} />}
+    </>
+  );
+}
+
+/** Écrans sans session (connexion, TOTP) : thème en haut à droite, pied de page réduit au nom. */
+export function BareShell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <a className="skip" href="#main">
@@ -122,7 +187,8 @@ export function BareShell({ version, children }: { version?: string; children: R
         <ThemeToggle />
       </div>
       <main id="main">{children}</main>
-      <footer>Kura {version ?? ''}</footer>
+      {/* Avant connexion : le nom seul, ni version, ni commit, ni état (E78). */}
+      <footer>Kura</footer>
     </>
   );
 }

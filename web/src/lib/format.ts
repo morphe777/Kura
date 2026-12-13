@@ -50,3 +50,11 @@ export function toLocalInput(value: string | null | undefined, tz: string | null
 }
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Heure seule (HH:MM, heure du conteneur) : pied de page. */
+export function timeOf(value: string | null | undefined, tz: string | null): string | null {
+  const d = parseIso(value);
+  if (!d) return null;
+  const p = parts(d, tz);
+  return `${p.hour}:${p.minute}`;
+}

@@ -25,7 +25,7 @@ export function LoginPage({ session, notice }: { session: SessionState; notice?:
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <BareShell version={session.version}>
+    <BareShell>
       <AuthCard title="Connexion à l'administration">
         {notice && !error && (
           <p className="banner ok" role="status">
@@ -96,7 +96,7 @@ export function TotpPage({ session }: { session: SessionState }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState<unknown>(null);
   return (
-    <BareShell version={session.version}>
+    <BareShell>
       <AuthCard title="Vérification en deux étapes">
         <ErrorBanner error={error} />
         <form

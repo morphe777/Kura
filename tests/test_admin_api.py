@@ -126,7 +126,8 @@ class FakeSender:
 async def test_e77_no_session_is_401_everywhere(env):
     async with running_app(make_settings(env)) as app:
         async with http(app) as c:
-            for url in ("/dashboard", "/tokens", "/audit", "/settings", "/unclassified", "/meta", "/openapi.json"):
+            for url in ("/dashboard", "/tokens", "/audit", "/settings", "/unclassified", "/meta", "/status",
+                        "/openapi.json"):  # fmt: skip
                 r = await c.get(P + url)
                 assert r.status_code == 401 and r.json()["code"] == "UNAUTHENTICATED", url
             r = await c.post(P + "/tokens", json={"name": "x"})
@@ -135,6 +136,7 @@ async def test_e77_no_session_is_401_everywhere(env):
             d = r.json()
             assert r.status_code == 200 and d["authenticated"] is False and d["stage"] == "none"
             assert d["login_csrf"] and d["no_password"] is True
+            assert "version" not in d and "commit" not in d  # E78 : rien sur la version avant connexion
 
 
 async def test_e77_login_cookie_flags_and_headers(env):

@@ -13,8 +13,13 @@ WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-# vite écrit dans ../src/kura/admin/web (cf. web/vite.config.ts)
-RUN mkdir -p /src/kura/admin && pnpm build && test -f /src/kura/admin/web/index.html
+# Fenêtre « Nouveautés » (E78) : le CHANGELOG est embarqué dans le front (lu en ../CHANGELOG.md).
+COPY CHANGELOG.md /CHANGELOG.md
+# Commit court affiché dans le pied de page (E78) : pas de .git dans le contexte, il vient du build-arg.
+ARG KURA_COMMIT=dev
+# vite écrit dans ../src/kura/admin/web (cf. web/vite.config.ts), build.json compris
+RUN mkdir -p /src/kura/admin && KURA_COMMIT="$KURA_COMMIT" pnpm build \
+ && test -f /src/kura/admin/web/index.html && test -f /src/kura/admin/web/build.json
 
 FROM ${PYTHON_IMAGE} AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \

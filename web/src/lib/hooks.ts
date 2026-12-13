@@ -3,6 +3,7 @@ import { get } from './api.ts';
 
 export interface Meta {
   version: string;
+  commit: string | null;
   tz: string | null;
   help: Record<string, string>;
   levels: { level: number; label: string; tone: string }[];
@@ -30,7 +31,20 @@ export interface SessionState {
   csrf?: string;
   login_csrf: string;
   no_password: boolean;
+}
+
+/** Pied de page (E78) : version et commit servis maintenant, état du scan de l'index. */
+export interface Status {
   version: string;
+  commit: string | null;
+  index: {
+    state: 'ok' | 'ko' | 'pending';
+    notes: number;
+    last_scan: string | null;
+    interval_s: number;
+    missing: number;
+    late: boolean;
+  };
 }
 
 export interface Category {
@@ -53,6 +67,15 @@ export interface Role {
 /** Référentiel du serveur (textes d'aide, libellés, version) : chargé une fois par session. */
 export const useMeta = () =>
   useQuery({ queryKey: ['meta'], queryFn: () => get<Meta>('/meta'), staleTime: Infinity });
+
+/** Relu au changement de page et au retour sur l'onglet, jamais en boucle : une info, pas un moniteur. */
+export const useStatus = () =>
+  useQuery({
+    queryKey: ['status'],
+    queryFn: () => get<Status>('/status'),
+    staleTime: 0,
+    refetchOnWindowFocus: 'always',
+  });
 
 export const useCategories = () =>
   useQuery({

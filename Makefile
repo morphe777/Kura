@@ -25,7 +25,7 @@ docs:
 	$(UV) run python -c "from kura import coherence; open('docs/COHERENCE.md', 'w', encoding='utf-8').write(coherence.markdown())"
 
 image:
-	docker build -f deploy/Dockerfile -t kura:dev .
+	docker build -f deploy/Dockerfile --build-arg KURA_COMMIT="$$(git rev-parse --short HEAD)" -t kura:dev .
 
 test-container: image
 	KURA_TEST_IMAGE=kura:dev $(UV) run pytest -m container -p no:cacheprovider tests/container
