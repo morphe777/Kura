@@ -1,38 +1,38 @@
-# Test T-FS en une commande (Mac mini, ~3 minutes)
+# One-command T-FS test (Docker host, ~3 minutes)
 
-**But.** Vérifier que Kura, dans Docker, voit **tout de suite** une note modifiée sur le Mac (Obsidian, iCloud), et inversement. Sinon un agent pourrait réécrire une note à partir d'une version périmée. Tant que ce test n'est pas **OK** : jetons en lecture seule uniquement.
+**Why.** Check that Kura, inside Docker, sees a note changed on the Mac (Obsidian, iCloud) **immediately**, and the other way round. Otherwise an agent could rewrite a note from a stale version. Until this test is **OK**: read-only tokens only.
 
-**Où.** Sur le **Mac mini** (là où tournent Docker et le vault), dans l'app **Terminal**. Pas dans la console Portainer.
+**Where.** On the **Mac that runs Docker and holds the vault**, in the **Terminal** app. Not in the Portainer console.
 
-## Lancer
+## Run
 
 ```sh
 bash <(docker run --rm --entrypoint cat morphe777/kura:0.8.1 /app/tfs.sh)
 ```
 
-Le script :
-1. crée le dossier de test **`Kura-TFS`** dans iCloud, à côté du vault « Perso » (jamais dans le vault) ;
-2. lance lui-même un conteneur Kura de test (même image que `kura-mcp`) ;
-3. te demande **une seule action**, à l'étape 2 : dans Obsidian, ouvrir le coffre `Kura-TFS`, ouvrir la note `kura-selftest › obsidian`, taper une ligne, attendre 2 secondes. La première fois, ouvrir `Kura-TFS` via le sélecteur de coffres › ouvrir un dossier comme coffre › iCloud Drive › Obsidian › Kura-TFS ;
-4. affiche **`T-FS : OK`** ou **`T-FS : ÉCHEC`**, puis supprime le conteneur et le dépôt git de test.
+The script:
+1. creates the test folder **`Kura-TFS`** in iCloud, next to the vault (never inside it);
+2. starts a test Kura container itself (same image as `kura-mcp`);
+3. asks for **one action**, at step 2: in Obsidian, open the `Kura-TFS` vault, open the note `kura-selftest › obsidian`, type a line, wait 2 seconds. The first time, open `Kura-TFS` through the vault picker › open folder as vault › iCloud Drive › Obsidian › Kura-TFS;
+4. prints **`T-FS : OK`** or **`T-FS : ÉCHEC`** (failure), then removes the container and the test git repository.
 
-## Résultat
+## Result
 
-- **OK** → étape suivante : activer l'ajout automatique du front matter (`deploy/README.md`, « Passage à 0.6 »), puis les jetons en écriture. Le coffre `Kura-TFS` peut être supprimé.
-- **ÉCHEC** → aucun jeton en écriture. Copier tout ce qu'affiche le Terminal et me l'envoyer. Échec aux étapes 1 ou 2 : piste OrbStack, puis repli natif (`deploy/native/`).
-- Relancer : la même commande.
+- **OK** → next step: turn on automatic front matter (`deploy/README.md`, "Upgrading to 0.6"), then write tokens. The `Kura-TFS` vault can be deleted.
+- **Failure** → no write token. Keep the full Terminal output. Failure at steps 1 or 2: try OrbStack, then the native fallback (`deploy/native/`).
+- Run again: same command.
 
-## Ce que le test vérifie
+## What the test checks
 
-| Étape | Vérification |
+| Step | Check |
 |---|---|
-| 1 | 20 modifications faites sur le Mac, chacune visible **immédiatement** dans le conteneur |
-| 2 | ton édition Obsidian visible dans le conteneur en moins de 2 s |
-| 3 | un fichier écrit par le conteneur est relu à l'identique et modifiable par le Mac |
-| 4 | un commit git fait par le conteneur est visible côté Mac |
+| 1 | 20 changes made on the Mac, each visible **immediately** in the container |
+| 2 | your Obsidian edit visible in the container in under 2 s |
+| 3 | a file written by the container reads back identical and can be changed by the Mac |
+| 4 | a git commit made by the container is visible on the Mac |
 
-La durée d'une réindexation complète n'est plus testée ici : la prod l'écrit dans ses logs à chaque scan (`duration_s`).
+Full reindex time is no longer tested here: production logs it on every scan (`duration_s`).
 
-## Pour le développement
+## For development
 
-`tests/tfs/tfs.sh --host-only <dossier> …` ne joue que la partie Mac (le conteneur se lance à part avec `kura selftest fs`) : utilisé par `tests/test_ops.py`. Le parcours complet est testé par `tests/container/test_container.py::test_selftest_fs_one_command_from_image`.
+`tests/tfs/tfs.sh --host-only <folder> …` only runs the Mac side (the container is started separately with `kura selftest fs`): used by `tests/test_ops.py`. The full flow is tested by `tests/container/test_container.py::test_selftest_fs_one_command_from_image`.

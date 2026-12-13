@@ -1,20 +1,21 @@
 # Kura (蔵)
 
-Passerelle MCP sécurisée, et **seul** accès des agents IA au vault Obsidian « Perso ». Elle a aussi une interface d'administration web.
-Objectif n°1 : empêcher un agent de siphonner les données (deny by default, quotas, coupe-circuit, audit).
+Secure MCP gateway, and the **only** way AI agents reach a personal Obsidian vault. It also has a web admin interface.
+Goal #1: stop an agent from exfiltrating data (deny by default, quotas, circuit breaker, audit).
 
-- Spécifications : `docs/specs/` (elles font foi).
-- Installation (Docker Desktop + Portainer, test T-FS bloquant) : `deploy/README.md`.
-- Conformité aux specs : `docs/CONFORMITE.md` ; écarts et choix : `docs/ECARTS.md`.
+- Install (Docker Desktop + Portainer, blocking T-FS test): `deploy/README.md`.
+- REST API and admin API: `docs/API.md`.
+- Release history: `CHANGELOG.md`.
 
-## Développement
+## Development
 
 ```sh
-uv sync                 # Python 3.12, dépendances figées par uv.lock
-make test               # ruff + mypy --strict (policy, paths, auth) + pytest + seuils de couverture
-make test-container     # construit l'image kura:dev et lance les tests « Conteneur »
-uv run kura dev-cert --out /tmp/kura-tls --host localhost   # certificat AUTO-SIGNÉ (dev uniquement)
+uv sync                 # Python 3.12, dependencies locked by uv.lock
+make test               # ruff + mypy --strict (policy, paths, auth) + pytest + coverage thresholds
+make test-container     # builds the kura:dev image and runs the container tests
+make web                # builds the admin front (web/) into src/kura/admin/web/
+uv run kura dev-cert --out /tmp/kura-tls --host localhost   # SELF-SIGNED certificate (dev only)
 ```
 
-Les tests n'utilisent que des fixtures générées (`tests/vaultgen.py`), jamais un vrai vault.
-Le code ne fait aucun appel réseau sortant et n'a aucune télémétrie.
+Tests only use generated fixtures (`tests/vaultgen.py`), never a real vault.
+The code makes no outbound network call and has no telemetry (the only exception is the optional Telegram notifier, off by default).

@@ -26,3 +26,13 @@ htmlcov/
 
 # Front construit (make web), embarqué dans le paquet
 /src/kura/admin/web/
+
+# AI-facing notes, kept out of Git (dev skill)
+/CLAUDE.md
+/docs/ECARTS.md
+/docs/BACKLOG.md
+/docs/CONFORMITE.md
+/docs/UX-REVUE.md
+/docs/COHERENCE.md
+/docs/specs/
+/docs/DECISIONS.md

@@ -1,120 +1,120 @@
-# API REST de Kura (0.6)
+# Kura REST API (0.6)
 
-Pour les processus externes qui ne parlent pas MCP. **Mêmes outils, mêmes droits, même audit** que `/mcp` :
-chaque outil est défini une seule fois (`src/kura/api.py`) et servi deux fois (E55).
+For external processes that do not speak MCP. **Same tools, same rights, same audit** as `/mcp`:
+each tool is defined once (`src/kura/api.py`) and served twice.
 
-## Accès
+## Access
 
-- Port des **agents** (8443, derrière le reverse proxy : `https://kura-mcp.example.lan`). Absent du port admin.
-- `Authorization: Bearer kura_…` : un jeton créé dans l'admin (jamais dans l'URL : refus `token_in_query`).
-- Mêmes contrôles que `/mcp` : `Host`, `Origin`, CIDR (si `trust_source_ip`), débit, quotas, coupe-circuit.
+- **Agent** port (8443, behind the reverse proxy: `https://kura-mcp.example.test`). Not on the admin port.
+- `Authorization: Bearer kura_…`: a token created in the admin (never in the URL: refused with `token_in_query`).
+- Same checks as `/mcp`: `Host`, `Origin`, CIDR (if `trust_source_ip`), rate, quotas, circuit breaker.
 
 ## Routes
 
-| Méthode | Route | Rôle |
+| Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/tools` | Outils autorisés pour ce jeton, avec le **schéma JSON** de leurs arguments (source de vérité de la doc) |
-| `POST` | `/api/v1/tools/<outil>` | Appelle l'outil ; corps JSON = arguments (objet, clés inconnues refusées) |
+| `GET` | `/api/v1/tools` | Tools allowed for this token, with the **JSON schema** of their arguments (source of truth for the docs) |
+| `POST` | `/api/v1/tools/<tool>` | Calls the tool; JSON body = arguments (object, unknown keys refused) |
 
-Réponse : le résultat de l'outil (JSON, identique au texte renvoyé par le MCP), en-tête `X-Request-Id`.
+Response: the tool result (JSON, identical to the text returned over MCP), header `X-Request-Id`.
 
-Erreurs : corps `{"error": "<code>", "message": "…", "retry_after": n?}` et statut HTTP :
+Errors: body `{"error": "<code>", "message": "…", "retry_after": n?}` and HTTP status:
 
 | Code | HTTP |
 |---|---|
 | `invalid_argument`, `invalid_path` | 400 |
 | `unauthorized` | 401 (+ `WWW-Authenticate: Bearer`) |
 | `forbidden`, `suspended` | 403 |
-| `not_found` (y compris « invisible pour ce jeton ») | 404 |
-| `conflict` (etag périmé) | 409 |
+| `not_found` (including "invisible to this token") | 404 |
+| `conflict` (stale etag) | 409 |
 | `rate_limited` | 429 (+ `Retry-After`) |
 | `internal` | 500 |
 
-## Exemples
+## Examples
 
 ```sh
-TOKEN=kura_xxx   # jeton de l'admin, à garder hors de l'historique du shell
-curl -s -H "Authorization: Bearer $TOKEN" https://kura-mcp.example.lan/api/v1/tools
+TOKEN=kura_xxx   # token from the admin, keep it out of your shell history
+curl -s -H "Authorization: Bearer $TOKEN" https://kura-mcp.example.test/api/v1/tools
 
 curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"query": "pare-feu", "limit": 5}' https://kura-mcp.example.lan/api/v1/tools/search_notes
+  -d '{"query": "firewall", "limit": 5}' https://kura-mcp.example.test/api/v1/tools/search_notes
 
 curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"title": "Idée", "content": "…", "folder": "1. Projects/Genki"}' \
-  https://kura-mcp.example.lan/api/v1/tools/create_note
+  -d '{"title": "Idea", "content": "…", "folder": "1. Projects/Genki"}' \
+  https://kura-mcp.example.test/api/v1/tools/create_note
 ```
 
-## Outils (0.6)
+## Tools (0.6)
 
-Proposés selon les droits du jeton (rôles, E61). Arguments exacts : `GET /api/v1/tools`. Ce que chaque outil
-fait et ne fait pas : `get_coherence_rules` et `docs/COHERENCE.md`.
+Offered according to the token's rights (roles). Exact arguments: `GET /api/v1/tools`. What each tool does
+and does not do: the `get_coherence_rules` tool (also generated as `docs/COHERENCE.md` by `make docs`).
 
-| Groupe | Outils |
+| Group | Tools |
 |---|---|
-| Toujours | `whoami`, `get_guide`, `get_coherence_rules`, `list_categories`, `list_folders` |
-| Lecture | `search_notes`, `list_notes`, `read_note`, `list_changes`, `backlinks`, `broken_links`, `flag_conflict` |
-| Écriture (corps) | `edit_note`, `replace_section`, `append_to_note` |
-| Métadonnées (front matter hors `kura_*`) | `update_frontmatter` (toute clé libre, ex. `due`, `priority`) |
-| Création | `create_note` (`folder` : dossier choisi avec `list_folders` ; la catégorie est **héritée** du dossier ; `frontmatter` : clés libres en plus) |
-| Déplacement | `move_note` (même source ; renommer = déplacer) |
-| Suppression | `delete_note` (corbeille `.trash/` de la source) |
-| Classement (classifier, jeton dédié) | `list_notes_index`, `set_classification`, `set_folder_category` |
+| Always | `whoami`, `get_guide`, `get_coherence_rules`, `list_categories`, `list_folders` |
+| Read | `search_notes`, `list_notes`, `read_note`, `list_changes`, `backlinks`, `broken_links`, `flag_conflict` |
+| Write (body) | `edit_note`, `replace_section`, `append_to_note` |
+| Metadata (front matter except `kura_*`) | `update_frontmatter` (any free key, e.g. `due`, `priority`) |
+| Create | `create_note` (`folder`: chosen with `list_folders`; the category is **inherited** from the folder; `frontmatter`: extra free keys) |
+| Move | `move_note` (same source; renaming = moving) |
+| Delete | `delete_note` (the source's `.trash/` folder) |
+| Classification (classifier, dedicated token) | `list_notes_index`, `set_classification`, `set_folder_category` |
 
-Front matter (E62, E70) :
-- Toute clé `kura_*` appartient à Kura : `kura_id`, `kura_category`, `kura_agent_edit`, `kura_last_editor`,
-  `kura_author` (`ai` = créée par un agent ; absente = créée par un humain), et le classement
+Front matter:
+- Every `kura_*` key belongs to Kura: `kura_id`, `kura_category`, `kura_agent_edit`, `kura_last_editor`,
+  `kura_author` (`ai` = created by an agent; absent = created by a human), and the classification
   (`kura_category`, `kura_confidence`, `kura_class_source` = `classifier` | `human`, `kura_classified_at`).
-- Kura écrit `created`, `updated` (`JJ-MM-AAAA HH:mm`) et `kura_last_editor` à chaque écriture d'un agent ;
-  jamais lors d'un classement. Les champs protégés (`kura_*`, `created`, `updated`, anciennes clés, champs en
-  plus de l'administration) sont refusés.
-- `read_note` renvoie `category` (catégorie qui fait foi) et le front matter **sans** les clés `kura_*`.
+- Kura writes `created`, `updated` (`DD-MM-YYYY HH:mm`) and `kura_last_editor` on every agent write;
+  never on a classification. Protected fields (`kura_*`, `created`, `updated`, legacy keys, extra fields set
+  in the admin) are refused.
+- `read_note` returns `category` (the authoritative category) and the front matter **without** the `kura_*` keys.
 
-Classifier (E70) :
-- `list_notes_index(cursor?, limit?)` : par note `path`, `hash`, `category`, `class_source`, `author`, `mtime`,
-  `replaced_by`, `to_classify` (sans catégorie, hors catalogue ou catégorie remplacée).
-- `hash` = SHA-256 du front matter **sans** les clés `kura_*` (normalisé) et du corps : poser le classement ne
-  le change pas ; toute autre modification le change.
-- `set_classification(path, category, confidence, source, expected_hash)` : écrit seulement les quatre clés
-  du classement. Refus : `conflict` (hash différent), `invalid_argument` (catégorie inconnue ou remplacée,
-  confiance hors 0..1, source inconnue), `forbidden` (classement `human` existant et `source = classifier`).
+Classifier:
+- `list_notes_index(cursor?, limit?)`: per note `path`, `hash`, `category`, `class_source`, `author`, `mtime`,
+  `replaced_by`, `to_classify` (no category, not in the catalogue, or replaced category).
+- `hash` = SHA-256 of the front matter **without** the `kura_*` keys (normalised) and of the body: setting the
+  classification does not change it; any other change does.
+- `set_classification(path, category, confidence, source, expected_hash)`: writes only the four classification
+  keys. Refused: `conflict` (different hash), `invalid_argument` (unknown or replaced category, confidence
+  outside 0..1, unknown source), `forbidden` (existing `human` classification and `source = classifier`).
 
 ---
 
-# API de l'administration (0.8, E77)
+# Admin API (0.8)
 
-Utilisée par le front d'administration (`web/`) ; **pas** pour les agents (un jeton `Bearer` y est refusé).
-Description complète en **OpenAPI 3** : `GET /admin/api/v1/openapi.json` (session requise).
+Used by the admin front (`web/`); **not** for agents (a `Bearer` token is refused there).
+Full description in **OpenAPI 3**: `GET /admin/api/v1/openapi.json` (session required).
 
-## Accès
+## Access
 
-- Port **admin** (8444), préfixe **`/admin/api/v1`**. Absente du port des agents.
-- Session par cookie `kura_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/admin`), ouverte par
-  `POST /auth/login` (+ `POST /auth/totp` si le TOTP est actif).
-- **Écritures** (`POST`, `PUT`, `PATCH`, `DELETE`) : `Content-Type: application/json` obligatoire (sinon 415) et
-  en-tête **`X-CSRF-Token`** = `csrf` de la session (`GET /auth/session`) ; pour `POST /auth/login`, le
-  `login_csrf` de `GET /auth/session` (lié au cookie `kura_login_nonce`). Une `Origin` présente doit être autorisée.
-- Mêmes gardes que l'interface : `Host` (421), `Authorization` (403), CIDR admin si les contrôles IP sont
-  appliqués (403), verrouillage progressif (429), audit de chaque action.
+- **Admin** port (8444), prefix **`/admin/api/v1`**. Not on the agent port.
+- Cookie session `kura_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/admin`), opened by
+  `POST /auth/login` (+ `POST /auth/totp` when TOTP is on).
+- **Writes** (`POST`, `PUT`, `PATCH`, `DELETE`): `Content-Type: application/json` required (otherwise 415) and
+  header **`X-CSRF-Token`** = the session's `csrf` (`GET /auth/session`); for `POST /auth/login`, the
+  `login_csrf` from `GET /auth/session` (bound to the `kura_login_nonce` cookie). An `Origin` header, if present, must be allowed.
+- Same guards as the interface: `Host` (421), `Authorization` (403), admin CIDR when IP controls are
+  enforced (403), progressive lockout (429), every action audited.
 
-Erreurs : `{"code": "<CODE>", "message": "…", "details": …?}`, par ex. `VALIDATION_ERROR` (400),
+Errors: `{"code": "<CODE>", "message": "…", "details": …?}`, e.g. `VALIDATION_ERROR` (400),
 `UNAUTHENTICATED` (401), `CSRF_REJECTED` (403), `NOT_FOUND` (404), `JSON_REQUIRED` (415), `LOCKED` (429).
 
 ## Routes
 
-| Domaine | Routes |
+| Area | Routes |
 |---|---|
 | Session | `GET /auth/session`, `POST /auth/login`, `POST /auth/totp`, `POST /auth/logout` |
-| Référentiel | `GET /meta` (version, commit, fuseau, textes d'aide, libellés), `GET /status` (pied de page : version, commit, état du scan de l'index, E78), `GET /openapi.json` |
-| Tableau de bord | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack` |
-| Catégories | `GET /categories`, `POST /categories`, `PUT /categories/{name}`, `DELETE /categories/{name}` |
-| Rôles | `GET /roles`, `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` |
-| Jetons | `GET /tokens`, `GET /tokens/form`, `POST /tokens` (secret renvoyé **une seule fois**), `GET\|PUT /tokens/{id}`, `POST /tokens/{id}/{suspend\|reactivate\|revoke\|rotate}`, `DELETE /tokens/{id}` (révoqué seulement), `GET /tokens/{id}/preview` |
+| Reference | `GET /meta` (version, commit, time zone, help texts, labels), `GET /status` (footer: version, commit, index scan state), `GET /openapi.json` |
+| Dashboard | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack` |
+| Categories | `GET /categories`, `POST /categories`, `PUT /categories/{name}`, `DELETE /categories/{name}` |
+| Roles | `GET /roles`, `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` |
+| Tokens | `GET /tokens`, `GET /tokens/form`, `POST /tokens` (secret returned **once**), `GET\|PUT /tokens/{id}`, `POST /tokens/{id}/{suspend\|reactivate\|revoke\|rotate}`, `DELETE /tokens/{id}` (revoked only), `GET /tokens/{id}/preview` |
 | Audit | `GET /audit`, `GET /audit/export.csv`, `GET /audit/{id}`, `GET /commits/{sha}?path=` |
 | Vault | `GET /unclassified`, `GET /conflicts?status=`, `PATCH /conflicts/{id}`, `GET /folders`, `PUT /folders` |
-| Réglages | `GET\|PUT /settings` (tout ou rien), `PUT /settings/telegram`, `POST /settings/telegram/{test\|report\|forget}`, `DELETE /settings/sources/{name}` |
-| Compte | `GET /account`, `POST /account/password`, `POST /account/totp/{start\|confirm\|disable}`, `DELETE /account/sessions/{id}` |
+| Settings | `GET\|PUT /settings` (all or nothing), `PUT /settings/telegram`, `POST /settings/telegram/{test\|report\|forget}`, `DELETE /settings/sources/{name}` |
+| Account | `GET /account`, `POST /account/password`, `POST /account/totp/{start\|confirm\|disable}`, `DELETE /account/sessions/{id}` |
 
 ```sh
-# Exemple (navigateur ou client avec jar de cookies) : état de la session
-curl -k -c jar -b jar https://kura.example.lan/admin/api/v1/auth/session
+# Example (browser, or a client with a cookie jar): session state
+curl -k -c jar -b jar https://kura.example.test/admin/api/v1/auth/session
 ```

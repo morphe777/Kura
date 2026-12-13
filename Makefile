@@ -20,7 +20,7 @@ pytest:
 		--cov-report=json:.coverage.json
 	$(UV) run python tests/check_coverage.py .coverage.json
 
-# docs/COHERENCE.md est généré depuis src/kura/coherence.py (un test vérifie qu'il est à jour).
+# docs/COHERENCE.md est généré depuis src/kura/coherence.py (hors git).
 docs:
 	$(UV) run python -c "from kura import coherence; open('docs/COHERENCE.md', 'w', encoding='utf-8').write(coherence.markdown())"
 
