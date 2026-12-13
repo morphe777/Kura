@@ -1,8 +1,9 @@
-# Contexte de build minimal : pyproject.toml, uv.lock, README.md, CHANGELOG.md (Nouveautés du front), src/, web/ (sources du front) et le script T-FS.
+# Contexte de build minimal : pyproject.toml, uv.lock, README.md, LICENSE, CHANGELOG.md (Nouveautés du front), src/, web/ (sources du front) et le script T-FS.
 *
 !pyproject.toml
 !uv.lock
 !README.md
+!LICENSE
 !CHANGELOG.md
 !src/
 !tests/tfs/tfs.sh

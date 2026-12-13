@@ -3,6 +3,8 @@ name = "kura"
 version = "0.1.0"
 description = "Kura (蔵) — passerelle MCP sécurisée vers le vault Obsidian Perso"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "argon2-cffi>=25.1.0",

@@ -2,6 +2,17 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.8.2] - 2026-12-13
+
+### Added
+- MIT license (`LICENSE`), declared in the package and in the image labels (`org.opencontainers.image.licenses`, `org.opencontainers.image.source`).
+
+### Changed
+- Public docs (README, CHANGELOG, install guide, T-FS guide, API) are now in English.
+- Default and example addresses now use documentation ranges and names: `public_hostnames` defaults to
+  `["kura.lan", "198.51.100.8"]`, `agent_allowed_cidrs` / `admin_allowed_cidrs` to `["198.51.100.0/24"]`,
+  examples use `*.example.test`. Set your own values in `config.toml` before enforcing IP controls.
+
 ## [0.8.1] - 2026-12-13
 
 ### Added

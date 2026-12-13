@@ -19,3 +19,7 @@ uv run kura dev-cert --out /tmp/kura-tls --host localhost   # SELF-SIGNED certif
 
 Tests only use generated fixtures (`tests/vaultgen.py`), never a real vault.
 The code makes no outbound network call and has no telemetry (the only exception is the optional Telegram notifier, off by default).
+
+## License
+
+MIT, see `LICENSE`.

@@ -27,7 +27,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
 RUN pip install uv==0.13.7
 WORKDIR /src
 # Dépendances d'abord (cache de couche), puis le projet, non éditable.
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 COPY --from=web /src/kura/admin/web ./src/kura/admin/web
@@ -40,6 +40,8 @@ ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kura" \
       org.opencontainers.image.description="Kura — passerelle MCP sécurisée vers un vault Obsidian" \
       org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/morphe777/Kura" \
       org.opencontainers.image.created="${BUILD_DATE}"
 # Paquets runtime : git, tini, ca-certificates, tzdata (fuseaux horaires, cf. E47). Rien d'autre.
 RUN apt-get update \
