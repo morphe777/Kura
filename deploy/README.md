@@ -111,7 +111,7 @@ Agents address it as `name:path` (e.g. `docs:guides/install.md`); `whoami` lists
 To do **before any write token**, on the **Mac**, in the **Terminal** app, in one command:
 
 ```sh
-bash <(docker run --rm --entrypoint cat morphe777/kura:0.9.0 /app/tfs.sh)
+bash <(docker run --rm --entrypoint cat morphe777/kura:0.9.1 /app/tfs.sh)
 ```
 
 A single manual action (type a line in Obsidian), OK / failure result in ~3 minutes. Details: **`tests/tfs/README.md`**.

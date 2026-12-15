@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Modal } from './ui.tsx';
 
 type Block = { kind: 'h2' | 'h3' | 'p'; text: string } | { kind: 'ul'; items: string[] };
-type Release = { title: string; blocks: Block[] };
+type Release = { version: string; date: string; blocks: Block[] };
 
 /** Découpe le CHANGELOG en versions (`## [x.y.z] - date`), chacune en titres, paragraphes et listes. */
 export function parseChangelog(src: string): Release[] {
@@ -22,7 +22,8 @@ export function parseChangelog(src: string): Release[] {
     const line = raw.trimEnd();
     if (line.startsWith('## ')) {
       flush();
-      cur = { title: line.slice(3).replace(/[[\]]/g, ''), blocks: [] };
+      const [version = '', date = ''] = line.slice(3).replace(/[[\]]/g, '').split(' - ');
+      cur = { version, date, blocks: [] };
       out.push(cur);
     } else if (!cur) {
     } else if (line.startsWith('### ')) {
@@ -58,7 +59,11 @@ function Inline({ text }: { text: string }) {
         if (p.startsWith('`') && p.endsWith('`') && p.length > 1)
           return <code key={key}>{p.slice(1, -1)}</code>;
         if (p.startsWith('**') && p.endsWith('**') && p.length > 3)
-          return <strong key={key}>{p.slice(2, -2)}</strong>;
+          return (
+            <strong key={key}>
+              <Inline text={p.slice(2, -2)} />
+            </strong>
+          );
         if (p.startsWith('*') && p.endsWith('*') && p.length > 1) return <em key={key}>{p.slice(1, -1)}</em>;
         return p;
       })}
@@ -69,9 +74,12 @@ function Inline({ text }: { text: string }) {
 function ReleaseView({ r }: { r: Release }) {
   return (
     <section className="release">
-      <h3>{r.title}</h3>
+      <h3>
+        {r.version}
+        {r.date && <span className="date">{r.date}</span>}
+      </h3>
       {r.blocks.map((b, i) => {
-        const key = `${r.title}-${i}`;
+        const key = `${r.version}-${i}`;
         if (b.kind === 'ul')
           return (
             <ul key={key}>
@@ -98,29 +106,31 @@ function ReleaseView({ r }: { r: Release }) {
   );
 }
 
-export function ChangelogModal({ version, onClose }: { version: string; onClose: () => void }) {
+const LATEST = 5; // versions affichées d'abord, comme dans Classy
+
+export function ChangelogModal({ onClose }: { onClose: () => void }) {
   const [releases, setReleases] = useState<Release[] | null>(null);
   const [all, setAll] = useState(false);
   useEffect(() => {
-    import('../../../CHANGELOG.md?raw').then((m) => setReleases(parseChangelog(m.default)));
+    import('../../../CHANGELOG.md?raw').then((m) =>
+      // « Unreleased » : pas encore livré, jamais montré.
+      setReleases(parseChangelog(m.default).filter((r) => r.version.toLowerCase() !== 'unreleased')),
+    );
   }, []);
-  const current = releases?.filter((r) => r.title.startsWith(`${version} `)) ?? [];
-  const shown = all || current.length === 0 ? (releases ?? []) : current;
+  const shown = all ? releases : releases?.slice(0, LATEST);
   return (
-    <Modal title={all ? 'Historique des versions' : `Nouveautés de Kura ${version}`} wide onClose={onClose}>
+    <Modal title="Nouveautés" onClose={onClose}>
       <div className="changelog">
-        {releases === null ? (
-          <p className="meta">Chargement…</p>
+        {shown ? (
+          shown.map((r) => <ReleaseView key={r.version} r={r} />)
         ) : (
-          shown.map((r) => <ReleaseView key={r.title} r={r} />)
+          <p className="meta">Chargement…</p>
         )}
       </div>
-      {releases !== null && current.length > 0 && (
-        <div className="form-actions">
-          <button type="button" className="link" onClick={() => setAll(!all)}>
-            {all ? `Revenir à la ${version}` : 'Historique complet'}
-          </button>
-        </div>
+      {!all && releases && releases.length > LATEST && (
+        <button type="button" className="link changelog-all" onClick={() => setAll(true)}>
+          Historique complet
+        </button>
       )}
     </Modal>
   );

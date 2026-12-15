@@ -171,7 +171,7 @@ function Footer({ meta }: { meta: Meta }) {
           </button>
         )}
       </footer>
-      {news && <ChangelogModal version={meta.version} onClose={() => setNews(false)} />}
+      {news && <ChangelogModal onClose={() => setNews(false)} />}
     </>
   );
 }

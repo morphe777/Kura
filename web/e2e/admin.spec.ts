@@ -188,12 +188,14 @@ test('pied de page : version, commit, scan ; Nouveautés ; fréquence ; recharge
   const foot = page.locator('footer');
   await expect(foot).toContainText(/Kura \d+\.\d+\.\d+ · [0-9a-f]{7}|Kura \d+\.\d+\.\d+ · dev/);
   await expect(foot).toContainText(/index [✓✗] .*\(toutes les 60 s\)/);
-  // Version cliquable : Nouveautés de la version, puis historique complet.
+  // Version cliquable : 5 dernières versions, puis historique complet.
   const version = await foot.locator('.foot-version').innerText();
   await foot.locator('.foot-version').click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { level: 2 })).toHaveText(`Nouveautés de Kura ${version}`);
-  await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(1);
+  await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Nouveautés');
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(5);
+  await expect(dialog.getByRole('heading', { level: 3 }).first()).toContainText(version);
+  await expect(dialog.locator('strong code', { hasText: 'rename_note' })).toBeVisible(); // code dans du gras
   await dialog.getByRole('button', { name: 'Historique complet' }).click();
   await expect(dialog.getByRole('heading', { level: 3, name: /0\.3\.0/ })).toBeVisible();
   await page.keyboard.press('Escape');

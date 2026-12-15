@@ -2,6 +2,14 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.9.1] - 2026-12-15
+
+### Changed
+- *What's new*: easier to read. The five latest versions at once, the date next to the version, a narrower window.
+
+### Fixed
+- *What's new*: code inside bold text showed its backquotes.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added
