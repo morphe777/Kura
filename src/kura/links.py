@@ -59,13 +59,16 @@ class Resolver:
         """Notes visées par un lien de ``src`` : liste (vide = lien cassé) ; ``None`` = non vérifié
         (pièce jointe)."""
         t = target.replace("\\", "/").strip()
-        if not t or is_attachment(t):
+        if not t:
             return None
         try:
             source, local_src = split_source(src)
         except InvalidPath:
-            return []
+            return None if is_attachment(t) else []
         nomd = strip_md(t)
+        # « Projet 2.0 » ressemble à un fichier joint : une note de ce nom l'emporte.
+        if is_attachment(t) and (source, target_key(t)) not in self.stems:
+            return None
         if not by_path(t, kind):
             return sorted(self.stems.get((source, nomd.lower()), []))
         candidates: list[str] = []
@@ -88,3 +91,43 @@ class Resolver:
                 p for p in self.stems.get((source, stem), []) if strip_md(split_source(p)[1]).lower().endswith(suffix)
             ]
         return sorted(candidates)
+
+    def retarget(self, src: str, target: str, kind: str, moved: dict[str, str]) -> tuple[str | None, bool]:
+        """Nouvelle cible d'un lien de ``src`` quand les notes ``moved`` (ancien → nouveau chemin) sont
+        renommées (E82). Renvoie (cible ou ``None`` si rien à changer, lien ambigu laissé tel quel).
+        La forme du lien est gardée : nom seul, chemin partiel, chemin complet ou relatif, avec ou sans ``.md``."""
+        found = self.resolve(src, target, kind) or []
+        hits = [f for f in found if f in moved]
+        if not hits:
+            return None, False
+        source, old = split_source(hits[0])
+        new = split_source(moved[hits[0]])[1]
+        ext = ".md" if target.lower().endswith(".md") else ""
+        new_nomd, old_stem = strip_md(new), strip_md(old).rsplit("/", 1)[-1]
+        new_stem = new_nomd.rsplit("/", 1)[-1]
+        if not by_path(target, kind):
+            if new_stem == old_stem:
+                return None, False
+            if len(found) > 1:  # plusieurs notes portent l'ancien nom : on ne devine pas
+                return None, True
+            others = [p for p in self.stems.get((source, new_stem.lower()), []) if p != hits[0]]
+            return (new_nomd if others else new_stem) + ext, False
+        if len(found) > 1:
+            return None, True
+        t = target.replace("\\", "/").strip()
+        local_src = split_source(src)[1]
+        new_src = split_source(moved.get(src, src))[1]
+        if kind == "md" or t.startswith(("./", "../")):
+            rel = posixpath.normpath(posixpath.join(posixpath.dirname(local_src), strip_md(t)))
+            if rel.lower() == strip_md(old).lower():
+                out = posixpath.relpath(new_nomd, posixpath.dirname(new_src) or ".")
+                if t.startswith("./") and not out.startswith("."):
+                    out = "./" + out
+                return _changed(target, out + ext)
+        lead = "/" if t.startswith("/") else ""
+        parts = strip_md(t).strip("/").count("/") + 1
+        return _changed(target, lead + "/".join(new_nomd.split("/")[-parts:]) + ext)
+
+
+def _changed(target: str, new: str) -> tuple[str | None, bool]:
+    return (None if new == target else new), False

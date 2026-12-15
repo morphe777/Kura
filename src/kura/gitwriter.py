@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import json
 import logging
 import os
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -71,6 +73,7 @@ class GitWriter:
         self.alerts = alerts
         self._tlock = threading.Lock()
         self.last_error: str | None = None
+        self.last_retry: str | None = None
         self.committer = parse_ident(cfg.committer)
         self.sweep_author = parse_ident(cfg.sweep_author)
 
@@ -164,15 +167,40 @@ class GitWriter:
         à commiter. Lève :class:`GitError` en cas d'échec."""
         if not self.enabled:
             return None
-        rels = [self.disk_rel(d) for d in (disk_path, *others, *removed)]
+        return self._commit_rels(
+            [self.disk_rel(d) for d in (disk_path, *others, *removed)],
+            token_name=token_name,
+            token_id=token_id,
+            tool=tool,
+            request_id=request_id,
+            others=len(others),
+        )
+
+    def _clear_stale_locks(self) -> None:
+        """Verrou laissé par un ``git`` tué (délai dépassé, arrêt du conteneur) : sans ce nettoyage, aucun
+        commit ne repasserait jamais. Kura est le seul écrivain et tient déjà son propre verrou ; seul un
+        fichier plus vieux que le délai maximal d'une commande est retiré."""
+        limit = self.cfg.timeout_seconds + 60
+        for lock in (self.git_dir / "index.lock", self.git_dir / "HEAD.lock", *self.git_dir.glob("refs/heads/*.lock")):
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > limit:
+                    lock.unlink()
+                    log.warning("git_stale_lock_removed", extra={"lock": lock.name, "source": self.source})
+
+    def _commit_rels(
+        self, rels: list[str], *, token_name: str, token_id: str | None, tool: str, request_id: str, others: int = 0
+    ) -> str | None:
+        if not self.enabled:
+            return None
         if any(r.startswith("..") for r in rels):
             raise GitError("chemin hors work-tree")
-        more = f" (+{len(others)})" if others else ""
+        more = f" (+{others})" if others else ""
         message = (
             f"kura({tool}): {rels[0]}{more}\n\n"
             f"KB-Token-Id: {token_id or '-'}\nKB-Tool: {tool}\nKB-Request-Id: {request_id}\n"
         )
         with self.locked():
+            self._clear_stale_locks()
             # Un chemin absent du disque ET jamais suivi n'a rien à commiter (pathspec refusé par git).
             keep = [
                 r
@@ -209,21 +237,32 @@ class GitWriter:
         tool: str,
         request_id: str,
         removed: tuple[Path, ...] = (),
+        others: tuple[Path, ...] = (),
     ) -> tuple[str | None, str | None]:
         """(sha, warning). Un échec git n'annule jamais l'écriture : warning + alerte + file d'attente."""
         try:
             sha = self.commit_path(
-                disk_path, token_name=token_name, token_id=token_id, tool=tool, request_id=request_id, removed=removed
+                disk_path,
+                token_name=token_name,
+                token_id=token_id,
+                tool=tool,
+                request_id=request_id,
+                removed=removed,
+                others=others,
             )
             self.last_error = None
             return sha, None
         except GitError as e:
             self.last_error = str(e)
-            log.error("git_commit_failed", extra={"tool": tool, "request_id": request_id})
+            log.error(
+                "git_commit_failed",
+                extra={"tool": tool, "request_id": request_id, "source": self.source, "error": str(e)[:300]},
+            )
             if self.db is not None:
                 self.db.execute(
-                    "INSERT INTO git_pending (ts, path, token_id, token_name, tool, request_id, last_error, source) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT INTO git_pending "
+                    "(ts, path, token_id, token_name, tool, request_id, last_error, source, paths) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         iso(),
                         self.disk_rel(disk_path),
@@ -233,6 +272,7 @@ class GitWriter:
                         request_id,
                         str(e)[:500],
                         self.source,
+                        json.dumps([self.disk_rel(d) for d in (disk_path, *others, *removed)], ensure_ascii=False),
                     ),
                 )
             if self.alerts is not None:
@@ -242,28 +282,36 @@ class GitWriter:
             return None, "écriture faite mais commit git en échec (réessai automatique au prochain cycle)"
 
     def retry_pending(self) -> int:
-        """Rejoue les commits d'agent en échec (avant le balayage, pour garder la bonne attribution)."""
+        """Rejoue les commits d'agent en échec (toutes les 5 minutes, et avant chaque balayage pour garder la
+        bonne attribution). Suppressions, déplacements et lots compris ; échec et reprise journalisés (E87)."""
         if not self.enabled or self.db is None:
             return 0
         done = 0
-        for row in self.db.fetchall("SELECT * FROM git_pending WHERE source = ? ORDER BY id", (self.source,)):
-            path = Path(os.path.realpath(self.work_tree)) / row["path"]
+        rows = self.db.fetchall("SELECT * FROM git_pending WHERE source = ? ORDER BY id", (self.source,))
+        if rows:
+            self.last_retry = iso()
+        for row in rows:
+            info = {"tool": row["tool"], "request_id": row["request_id"], "source": self.source}
+            rels = json.loads(row["paths"]) if row["paths"] else [row["path"]]
             try:
-                if path.exists():
-                    self.commit_path(
-                        path,
-                        token_name=row["token_name"],
-                        token_id=row["token_id"],
-                        tool=row["tool"],
-                        request_id=row["request_id"],
-                    )
+                sha = self._commit_rels(
+                    rels,
+                    token_name=row["token_name"],
+                    token_id=row["token_id"],
+                    tool=row["tool"],
+                    request_id=row["request_id"],
+                )
                 self.db.execute("DELETE FROM git_pending WHERE id=?", (row["id"],))
                 done += 1
+                log.info("git_retry_ok", extra={**info, "commit": sha, "attempts": row["attempts"] + 1})
             except GitError as e:
                 self.db.execute(
                     "UPDATE git_pending SET attempts=attempts+1, last_error=? WHERE id=?", (str(e)[:500], row["id"])
                 )
                 self.last_error = str(e)
+                log.warning("git_retry_failed", extra={**info, "attempts": row["attempts"] + 1, "error": str(e)[:300]})
+        if rows and done == len(rows):
+            self.last_error = None
         return done
 
     def sweep(self) -> str | None:
@@ -272,6 +320,7 @@ class GitWriter:
             return None
         self.retry_pending()
         with self.locked():
+            self._clear_stale_locks()
             status = self._run("status", "--porcelain", "-z", "--untracked-files=all").stdout
             if not status.strip("\x00").strip():
                 return None

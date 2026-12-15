@@ -697,6 +697,7 @@ class AdminCore:
             "inbox_dir": rt.inbox_dir(),
             "inbox_alert_threshold": rt.inbox_alert_threshold(),
             "extra_excludes": list(rt.get("extra_excludes", [])),
+            "archive_dirs": list(rt.archive_dirs()),
             "builtin_excludes": list(svc.settings.effective_excludes()),
             "core_protected": [f"{policy.KURA_PREFIX}*", *sorted(policy.PROTECTED_FIELDS)],
             "protected_fields": list(rt.protected_fields()),
@@ -744,6 +745,8 @@ class AdminCore:
                 values[k] = int(v)
             if "protected_fields" in d:
                 values["protected_fields"] = lines(d.get("protected_fields"))
+            if "archive_dirs" in d:
+                values["archive_dirs"] = lines(d.get("archive_dirs"))
             if "auto_frontmatter" in d:
                 values["auto_frontmatter"] = bool(d["auto_frontmatter"])
             if "trusted_proxies" in d:

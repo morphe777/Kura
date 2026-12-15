@@ -139,7 +139,7 @@ def _vault(env):
 def test_read_and_etag(env):
     v = _vault(env)
     nf = v.read(env.files["genki"])
-    assert nf.etag == etag_of((env.vault / env.files["genki"]).read_bytes())
+    assert nf.raw_hash == etag_of((env.vault / env.files["genki"]).read_bytes())
     assert nf.facts().category == "technical"
     with pytest.raises(PathNotFound):
         v.read("lien-externe.md")

@@ -77,7 +77,8 @@ class Indexer:
         d = data or {}
         created = parse_fm_date(d.get("created"))
         updated = parse_fm_date(d.get("updated"))
-        links = md.extract_links(body) if nf.text is not None else []
+        # Liens du corps et [[liens]] du front matter (ex. areas: ["[[Santé]]"], E88).
+        links = [*md.extract_links(body), *md.frontmatter_links(d)] if nf.text is not None else []
         row = {
             "path": nf.rel,
             "id": _str_or_none(d.get(F_ID)),
@@ -91,7 +92,7 @@ class Indexer:
             "updated": _str_or_none(jsonable(d.get("updated"))),
             "size": nf.size,
             "mtime": nf.mtime_ns,
-            "content_hash": nf.etag,
+            "content_hash": nf.raw_hash,
             "frontmatter_json": dumps(jsonable(data)) if data is not None else None,
             "parse_error": None if data is not None else (nf.parsed.error or "front matter invalide"),
             "indexed_at": iso(),
@@ -232,7 +233,7 @@ class Indexer:
                     continue
                 # Contenu identique : seule la date change. Sauf ligne incomplète (empreinte du classifier
                 # absente : note indexée avant 0.6, E70), qui est relue entièrement.
-                if not force and prev is not None and prev[2] == nf.etag and prev[3] is not None:
+                if not force and prev is not None and prev[2] == nf.raw_hash and prev[3] is not None:
                     self.db.execute("UPDATE notes SET mtime = ?, size = ? WHERE path = ?", (nf.mtime_ns, nf.size, rel))
                     stats.unchanged += 1
                     continue

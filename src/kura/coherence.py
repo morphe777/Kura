@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from typing import Any
 
 PRINCIPLES: tuple[str, ...] = (
-    "Kura autorise, refuse, trace et informe ; il ne répare pas la cohérence des données.",
+    "Kura autorise, refuse, trace et informe ; il ne répare pas la cohérence des données. Seule exception : "
+    "rename_note et rename_folder mettent à jour les liens des notes que le jeton peut écrire.",
     "Seul le classifier attribue ou change une catégorie (capacité Classement). Un agent ne choisit jamais "
     "la catégorie d'une note : elle hérite de celle de son dossier, sinon elle est « non classée ».",
     "Kura est le gardien du front matter : toute clé kura_*, created, updated (et les champs protégés en plus "
@@ -37,7 +38,7 @@ class ToolCoherence:
 TOOLS: dict[str, ToolCoherence] = {
     "whoami": ToolCoherence("Donne les droits du jeton (rôles, catégories, capacités)."),
     "get_guide": ToolCoherence(
-        "Sert les règles d'usage du vault (_Agents.md).", "Ne vérifie pas que l'agent les applique."
+        "Sert les règles d'usage du vault (note _Agents.md).", "Ne vérifie pas que l'agent les applique."
     ),
     "get_coherence_rules": ToolCoherence("Dit ce que Kura fait et ne fait pas, et ce qui revient au classifier."),
     "list_categories": ToolCoherence(
@@ -48,7 +49,12 @@ TOOLS: dict[str, ToolCoherence] = {
     "list_folders": ToolCoherence(
         "Arborescence visible, catégorie (héritée), dates, `can_create`.", "Ne crée pas de structure seul."
     ),
-    "search_notes": ToolCoherence("Recherche filtrée par les droits.", "Ne détecte pas les doublons.", "C8"),
+    "search_notes": ToolCoherence(
+        "Recherche dans les notes actives, filtrée par les droits ; compte les notes archivées qui correspondent.",
+        "Ne détecte pas les doublons.",
+        "C8",
+    ),
+    "search_archives": ToolCoherence("Recherche dans les archives seulement, filtrée par les droits."),
     "list_notes": ToolCoherence("Liste filtrée par les droits."),
     "read_note": ToolCoherence("Lecture filtrée par les droits, etag."),
     "list_changes": ToolCoherence(
@@ -59,7 +65,7 @@ TOOLS: dict[str, ToolCoherence] = {
     "backlinks": ToolCoherence("Liens entrants d'une note (notes visibles seulement).", "Ne les répare pas.", "C5"),
     "broken_links": ToolCoherence("Liens cassés des notes visibles.", "Ne les répare pas.", "C5"),
     "edit_note": ToolCoherence(
-        "Écrit le corps, etag obligatoire, met à jour updated / kura_last_editor, commit git.",
+        "Écrit le corps (une occurrence ou tout), etag obligatoire, met à jour updated / kura_last_editor, commit git.",
         "Ne vérifie pas les liens ajoutés ou retirés ; ne reclasse pas une note dont le contenu change de nature.",
         "C5, C7",
     ),
@@ -73,7 +79,7 @@ TOOLS: dict[str, ToolCoherence] = {
     ),
     "update_frontmatter": ToolCoherence(
         "Pose des clés du front matter (titre, statut, tags, clés libres) ; refuse kura_* et les champs protégés.",
-        "Ne renomme pas le fichier quand le titre change.",
+        "Ne renomme pas le fichier quand le titre change (rename_note le fait).",
         "C10",
     ),
     "create_note": ToolCoherence(
@@ -87,6 +93,24 @@ TOOLS: dict[str, ToolCoherence] = {
         "Ne réécrit pas les liens qui citent l'ancien chemin.",
         "C3, C5",
     ),
+    "rename_note": ToolCoherence(
+        "Change title, le nom du fichier et les liens des notes que le jeton peut écrire ; un commit git, journal.",
+        "Ne touche pas les liens des notes que le jeton ne peut pas écrire.",
+        "C5",
+    ),
+    "rename_folder": ToolCoherence(
+        "Renomme le dossier (catégorie gardée) et met à jour les liens qui citent son chemin ; un commit git, journal.",
+        "Ne renomme pas les notes du dossier ; ne touche pas les liens des notes que le jeton ne peut pas écrire.",
+        "C5",
+    ),
+    "get_template": ToolCoherence("Lit un modèle avec les droits du jeton."),
+    "create_project": ToolCoherence(
+        "Crée le dossier et les trois notes du projet depuis les modèles, tout ou rien ; catégorie héritée.",
+        "Ne crée pas le projet dans Memento ; ne crée pas les Areas citées.",
+        "C1",
+    ),
+    "list_projects": ToolCoherence("Liste les projets visibles, par Area et par statut."),
+    "git_status": ToolCoherence("Liste les commits git en attente et leur dernière erreur."),
     "delete_note": ToolCoherence(
         "Met la note dans la corbeille .trash de la source (récupérable), commit git, journal.",
         "Ne retire pas les liens vers la note supprimée.",
@@ -99,7 +123,8 @@ TOOLS: dict[str, ToolCoherence] = {
     ),
     "set_classification": ToolCoherence(
         "Pose le classement d'une note (classifier seulement) : quatre clés kura_*, ni updated ni "
-        "kura_last_editor ; contrôle du hash ; un classement humain n'est pas remplacé par le classifier ; audit, "
+        "kura_last_editor ; rien n'est écrit si catégorie et source sont déjà celles demandées ; contrôle du "
+        "hash ; un classement humain n'est pas remplacé par le classifier ; audit, "
         "commit git, journal.",
         "Ne décide rien : c'est le classifier qui choisit.",
     ),
@@ -135,7 +160,7 @@ CLASSIFIER_QUEUE: tuple[tuple[str, str, str], ...] = (
     ("C7", "Revoir la catégorie des notes modifiées.", "list_notes_index (hash changé), list_changes"),
     ("C8", "Détecter les doublons et relier les notes proches.", "list_changes, search_notes"),
     ("C9", "Découper les fiches à données mixtes (ex. fiche personne : identité / santé).", "sujet ouvert"),
-    ("C10", "Aligner le nom de fichier sur le titre quand il change (= déplacement).", "list_changes"),
+    ("C10", "Aligner le nom de fichier sur le titre quand il change.", "list_changes, rename_note"),
 )
 
 HUMAN: tuple[str, ...] = (

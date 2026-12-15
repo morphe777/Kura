@@ -26,6 +26,9 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+from kura.paths import BAD_NAME_RE, validate_rel
+from kura.policy import DOMAINS
+
 DEFAULT_CONFIG_PATH = "/config/config.toml"
 
 # Exclusions globales imposées (docs/specs/01, règle non négociable). Elles s'appliquent toujours,
@@ -49,10 +52,40 @@ def _check_cidrs(values: list[str]) -> list[str]:
 class VaultConfig(BaseModel):
     path: Path = Path("/vault")
     inbox_dir: str = "0. Inbox-Agents"
+    # Guide des agents (get_guide) : ``guide_path``, sinon ``guide_file`` à la racine (repli, E79).
+    guide_path: str = "9. System/_Agents.md"
     guide_file: str = "_Agents.md"
+    # Nom du vault dans Obsidian (champ obsidian_uri des réponses, E86) ; vide = pas de lien.
+    obsidian_name: str = Field(default="", max_length=200)
     exclude: list[str] = Field(default_factory=lambda: list(BUILTIN_EXCLUDES))
+    # Archives (E89) : hors de search_notes, cherchées par search_archives. Mêmes globs que ``exclude``.
+    archive_dirs: list[str] = Field(default_factory=lambda: ["4. Archives/**"])
     watch: bool = False
     rescan_seconds: int = Field(default=60, ge=5)
+
+
+class ProjectsConfig(BaseModel):
+    """Projets créés par ``create_project`` (E84)."""
+
+    root: str = "1. Projects"
+    templates_dir: str = "9. System/Templates"
+    # Domaines acceptés : dossiers de ``root`` ET valeurs du champ ``domain`` (une seule liste, E88).
+    domains: list[str] = Field(default_factory=lambda: list(DOMAINS))
+
+    @field_validator("root", "templates_dir")
+    @classmethod
+    def _check_dir(cls, v: str) -> str:
+        return validate_rel(v.rstrip("/"))
+
+    @field_validator("domains")
+    @classmethod
+    def _check_domains(cls, v: list[str]) -> list[str]:
+        for d in v:
+            if not d.strip() or d != d.strip() or d.startswith(".") or len(d) > 100 or BAD_NAME_RE.search(d):
+                raise ValueError(f"projects.domains : nom de dossier invalide : {d!r}")
+        if len({d.casefold() for d in v}) != len(v):
+            raise ValueError("projects.domains : doublon")
+        return v
 
 
 # Noms de source : minuscules, chiffres, - et _ (2 à 32 caractères). « vault » = vault principal.
@@ -224,6 +257,7 @@ class Settings(BaseSettings):
     )
 
     vault: VaultConfig = Field(default_factory=VaultConfig)
+    projects: ProjectsConfig = Field(default_factory=ProjectsConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)

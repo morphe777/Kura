@@ -21,6 +21,7 @@ from kura import policy
 from kura.tokens import TokenSpec
 from tests.conftest import make_settings
 from tests.helpers import call, http, mcp_client, running_app
+from tests.vaultgen import fm
 
 SNAPSHOT = Path(__file__).parent / "contract" / "mcp_contract.json"
 PROFILES = ("Classifier", "Lecteur", "Rédacteur", "Rangement", "Tout")
@@ -77,6 +78,7 @@ async def journey(app: Any, env: Any, toks: dict[str, str]) -> dict[str, Any]:
         await step(c, "lecteur.list_categories", "list_categories")
         await step(c, "lecteur.list_folders", "list_folders")
         await step(c, "lecteur.search_notes", "search_notes", query="tournesol")
+        await step(c, "lecteur.search_archives", "search_archives", query="tournesol")
         await step(c, "lecteur.list_notes", "list_notes", folder="1. Projects/Genki", recursive=True, limit=5)
         await step(c, "lecteur.read_note", "read_note", path=genki)
         await step(c, "lecteur.read_note.section", "read_note", path=env.files["genki_adr"], section="Décision")
@@ -122,6 +124,18 @@ async def journey(app: Any, env: Any, toks: dict[str, str]) -> dict[str, Any]:
     async with mcp_client(app, toks["Tout"]) as c:
         d = await step(c, "tout.read_note", "read_note", path=env.files["n02"])
         await step(c, "tout.delete_note", "delete_note", path=env.files["n02"], expected_etag=d.get("etag", ""))
+
+        # Lot 0.9 (E82, E84, E87, E88)
+        for suffix in ("Page principale", "Décisions", "Journal"):
+            tpl = env.vault / "9. System/Templates" / f"Modèle - Projet - {suffix}.md"
+            tpl.parent.mkdir(parents=True, exist_ok=True)
+            tpl.write_text(fm("technical", title="M") + "# {{name}}\n", encoding="utf-8")
+        await step(c, "tout.get_template", "get_template", name="Modèle - Projet - Journal")
+        await step(c, "tout.create_project", "create_project", domain="tech", name="Essai", areas=["Santé"])
+        await step(c, "tout.list_projects", "list_projects")
+        await step(c, "tout.rename_note", "rename_note", path=env.files["n03"], new_title="Note renommée")
+        await step(c, "tout.rename_folder", "rename_folder", path="1. Projects/tech/Essai", new_name="Essai 2")
+        await step(c, "tout.git_status", "git_status")
 
     async with mcp_client(app, toks["Classifier"]) as c:
         d = await step(c, "classifier.list_notes_index", "list_notes_index", limit=3)

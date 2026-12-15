@@ -56,6 +56,7 @@ function initial(d: Any) {
     inbox_alert_threshold: String(d.inbox_alert_threshold),
     rescan_seconds: String(d.rescan_seconds),
     extra_excludes: d.extra_excludes.join('\n'),
+    archive_dirs: d.archive_dirs.join('\n'),
     protected_fields: d.protected_fields.join('\n'),
     auto_frontmatter: d.auto_frontmatter,
     ip_controls: d.ip_controls,
@@ -139,6 +140,7 @@ function SettingsForm({ data }: { data: Any }) {
             const body = {
               ...f,
               extra_excludes: lines(f.extra_excludes),
+              archive_dirs: lines(f.archive_dirs),
               protected_fields: lines(f.protected_fields),
               trusted_proxies: lines(f.trusted_proxies),
               agent_allowed_cidrs: lines(f.agent_allowed_cidrs),
@@ -226,12 +228,23 @@ function SettingsForm({ data }: { data: Any }) {
                   id="f-excl"
                   name="extra_excludes"
                   rows={4}
-                  placeholder="Archive/**"
+                  placeholder="Brouillons/**"
                   value={f.extra_excludes}
                   onChange={set('extra_excludes')}
                 />
               </label>
             </div>
+            <label htmlFor="f-arch">
+              <Lbl text="Archives (hors recherche courante)" k="archive_dirs" />
+              <textarea
+                id="f-arch"
+                name="archive_dirs"
+                rows={3}
+                placeholder="4. Archives/**"
+                value={f.archive_dirs}
+                onChange={set('archive_dirs')}
+              />
+            </label>
           </section>
 
           <section className="card set" id="front-matter" aria-labelledby="t-fm">

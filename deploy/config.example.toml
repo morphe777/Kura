@@ -5,10 +5,19 @@
 [vault]
 path = "/vault"
 inbox_dir = "0. Inbox-Agents"
-guide_file = "_Agents.md"
+guide_path = "9. System/_Agents.md"   # règles servies par get_guide
+guide_file = "_Agents.md"             # repli à la racine si guide_path est absent
+obsidian_name = ""                    # nom du vault dans Obsidian : active les liens obsidian:// des réponses
+archive_dirs = ["4. Archives/**"]     # hors de search_notes, cherchées par search_archives (réglable dans l'admin)
 exclude = [".obsidian/**", ".trash/**", ".git/**", "Templates/**", "Excalidraw/**", "**/.*"]
 watch = false              # conteneur : rescan seulement
 rescan_seconds = 60
+
+[projects]                  # create_project, get_template
+root = "1. Projects"
+templates_dir = "9. System/Templates"
+# Domaines acceptés par create_project ET par le champ domain des notes (une seule liste).
+domains = ["tech", "securite", "perso", "finance", "sante", "admin"]
 
 [git]
 enabled = true

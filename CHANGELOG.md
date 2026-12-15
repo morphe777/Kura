@@ -2,6 +2,36 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.9.0] - 2026-12-15
+
+### Added
+- **Two searches**: `search_notes` covers active notes only and returns `archived_matches`; the new `search_archives`
+  covers archives only. Archive folders are set in *Administration › Settings › Vault* (default `4. Archives/**`).
+- **`rename_note`** and **`rename_folder`**: rename in place, update `title`, and rewrite the links of the notes the
+  token may write, in a single commit. Both appear in `list_changes`.
+- **`create_project`** and **`get_template`**: a project folder and its three notes, built from your templates.
+- **`list_projects`** (by Area, by status) and a **`frontmatter` filter** on `search_notes` and `list_notes`.
+- **`edit_note(content=…)`** replaces the whole body; the front matter is kept.
+- **`git_status`**: pending commits and their last error.
+- **`obsidian_uri`** in `read_note`, `create_note`, `rename_note` and `create_project` (set `vault.obsidian_name`).
+- Settings `vault.guide_path`, `vault.obsidian_name`, `vault.archive_dirs` and the `[projects]` section.
+
+### Changed
+- **Classifying a note no longer causes conflicts**: body writes only check the body, `update_frontmatter` only checks
+  the front matter, and the keys written by Kura never count. Moving or deleting still checks both.
+- `set_classification` writes nothing when the category and the source are already the requested ones.
+- The agents' guide is read from `9. System/_Agents.md` first, then `_Agents.md` at the root; the error gives the path.
+- Note types: `note`, `decision`, `procedure`, `journal`, `project`, `index`, `spec`, `agent`. `diagram` can no longer
+  be created; existing notes are still read and searched.
+- `domain` values come from `projects.domains`, the same list as `create_project`.
+
+### Fixed
+- Failed git commits are retried every 5 minutes instead of every hour, and logged with their error.
+- A failed commit of a deletion or a move was dropped on retry and later attributed to a human; it is now replayed.
+- A lock file left by a killed `git` process blocked every later commit; it is removed once stale.
+- `backlinks` and `broken_links` now see links in the front matter, links with an alias inside a table, and links to
+  notes whose name looks like a file extension (`Project 2.0`).
+
 ## [0.8.2] - 2026-12-13
 
 ### Added

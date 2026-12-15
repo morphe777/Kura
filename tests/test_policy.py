@@ -187,7 +187,12 @@ def test_tools_by_rights():
     assert P.tool_access(ro, "edit_note").code is Code.FORBIDDEN
     assert P.tool_access(ro, "delete_note").code is Code.FORBIDDEN
     assert P.tool_access(ro, "read_note").allowed
-    assert "rename_note" not in P.ALL_TOOLS  # renommer = déplacer (move_note), E64
+    both = legacy_scope(can_read=True, can_create=True, exclude=EX)
+    assert not P.PROJECT_TOOLS & P.allowed_tools(both)  # E84 : il faut aussi l'Arborescence
+    tree = legacy_scope(can_read=True, can_create=True, caps={"tree"}, exclude=EX)
+    assert P.PROJECT_TOOLS <= P.allowed_tools(tree)
+    # renommer = droit Déplacement (E82, révise E64)
+    assert "rename_note" in P.MOVE_TOOLS and P.tool_access(ro, "rename_note").code is Code.FORBIDDEN
 
 
 def test_scope_json_roundtrip():

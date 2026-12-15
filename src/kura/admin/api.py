@@ -127,6 +127,7 @@ class SettingsBody(Body):
     inbox_dir: str = ""
     inbox_alert_threshold: Num = None
     extra_excludes: list[str] | str = []
+    archive_dirs: list[str] | str | None = None
     protected_fields: list[str] | str | None = None
     auto_frontmatter: bool | None = None
     ip_controls: bool | None = None

@@ -14,9 +14,10 @@ import datetime as dt
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 from kura import __version__, coherence, paths, policy
 from kura import frontmatter as fmod
@@ -28,8 +29,8 @@ from kura.indexer import note_row_facts_sql, projects_of
 from kura.links import Resolver, by_path, target_key
 from kura.policy import UNCLASSIFIED
 from kura.services import Services
-from kura.util import fm_now, iso, new_id, utcnow
-from kura.vault import FileTooLarge, NoteFile, Vault
+from kura.util import dumps, fm_now, iso, new_id, utcnow
+from kura.vault import FileTooLarge, NoteFile, Vault, body_etag, meta_etag
 
 NOT_FOUND_MESSAGE = "Note introuvable."
 MAX_INPUT_CHARS = 200_000
@@ -37,7 +38,7 @@ MAX_NOTE_BYTES = 2_000_000
 MAX_NEW_FOLDER_LEVELS = 3  # sous-dossiers créés d'un coup par un agent (capacité Arborescence)
 ETAG_RE = re.compile(r"^[0-9a-f]{64}$")
 CLASS_SOURCES = ("classifier", "human")  # human : validé dans l'interface de revue du classifier (E70)
-_SLUG_BAD = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f\x7f]')
+_SLUG_BAD = paths.BAD_NAME_RE
 
 
 class OpError(Exception):
@@ -119,6 +120,30 @@ def _folder_prefix(folder: str) -> str:
     return folder if folder.endswith(":") else folder + "/"
 
 
+def frontmatter_filter(raw: object) -> tuple[list[str], list[Any]]:
+    """Filtre ``{clé: valeur}`` sur le front matter (E85) → conditions SQL (toutes exigées) + paramètres.
+
+    Une liste correspond si elle contient la valeur. Comparaison exacte, en texte : ``42`` = ``"42"``."""
+    if raw in (None, {}):
+        return [], []
+    if not isinstance(raw, Mapping) or len(raw) > 10:
+        raise OpError("invalid_argument", "frontmatter : objet {clé: valeur} de 10 clés au plus.")
+    conds, params = [], []
+    for key, value in raw.items():
+        if not isinstance(key, str) or not 0 < len(key) <= 100 or policy.is_kura_key(key):
+            raise OpError("invalid_argument", "frontmatter : clé invalide ou interne à Kura (kura_*).")
+        if not isinstance(value, str | int | float):
+            raise OpError("invalid_argument", f"frontmatter.{key} : texte, nombre ou booléen attendu.")
+        text = str(value).lower() if isinstance(value, bool) else str(value)
+        same = "(CASE WHEN {0}.type IN ('true', 'false') THEN {0}.type ELSE CAST({0}.value AS TEXT) END) = ?"
+        conds.append(
+            "EXISTS (SELECT 1 FROM json_each(n.frontmatter_json) e WHERE e.key = ? AND CASE WHEN e.type = 'array' "  # noqa: S608
+            f"THEN EXISTS (SELECT 1 FROM json_each(e.value) v WHERE {same.format('v')}) ELSE {same.format('e')} END)"
+        )
+        params += [key, text, text]
+    return conds, params
+
+
 def _clamp(value: object, default: int, lo: int, hi: int, name: str) -> int:
     if value is None:
         return default
@@ -156,6 +181,16 @@ class Operations:
         if not policy.visibility(p.scope, nf.facts()).allowed:
             raise not_found()
         return nf
+
+    def _domains(self) -> tuple[str, ...]:
+        return tuple(self.svc.settings.projects.domains)
+
+    def _obsidian_uri(self, rel: str) -> str | None:
+        """Lien ``obsidian://`` d'une note du vault principal (E86) ; None sans ``vault.obsidian_name``."""
+        name = self.svc.settings.vault.obsidian_name
+        if not name or paths.split_source(rel)[0] != paths.PRIMARY_SOURCE:
+            return None
+        return f"obsidian://open?vault={quote(name, safe='')}&file={quote(rel[:-3], safe='')}"
 
     def _category_name(self, p: Principal, raw: object) -> str | None:
         """Catégorie qui fait foi pour une valeur de kura_category (nom canonique ; None = non classée)."""
@@ -284,7 +319,8 @@ class Operations:
     def get_guide(self, p: Principal) -> OpResult:
         nf = self.svc.vault.read_guide()
         if nf is None or nf.text is None:
-            raise not_found()
+            where = " ou ".join(f"« {g} »" for g in self.svc.vault.guide_candidates())
+            raise OpError("not_found", f"Guide introuvable : note attendue à {where}.")
         return OpResult({"path": nf.rel, "etag": nf.etag, "content": nf.parsed.body if nf.parsed.ok else nf.text})
 
     def list_categories(self, p: Principal) -> OpResult:
@@ -394,6 +430,7 @@ class Operations:
         if "classify" in p.scope.caps:  # le classifier reçoit l'empreinte et son bloc (E70)
             out["hash"] = nf.class_hash
             out["kura"] = self._kura_block(nf)
+        out["obsidian_uri"] = self._obsidian_uri(nf.rel)
         out["sections"] = md.h2_titles(body)
         out["size"] = nf.size
         if section is not None:
@@ -421,7 +458,11 @@ class Operations:
         path_prefix: object = None,
         type: object = None,
         project: object = None,
+        frontmatter: object = None,
+        *,
+        archives: bool = False,
     ) -> OpResult:
+        """Recherche dans les notes actives, ou SEULEMENT dans les archives (``archives``, E89)."""
         q = _str_arg("query", query, max_len=200).strip()
         fts = _fts_query(q)
         if not fts:
@@ -443,6 +484,12 @@ class Operations:
         if project is not None:
             extra.append("EXISTS (SELECT 1 FROM json_each(n.projects) WHERE json_each.value = ?)")
             eparams.append(_str_arg("project", project, max_len=100))
+        fm_conds, fm_params = frontmatter_filter(frontmatter)
+        extra += fm_conds
+        eparams += fm_params
+        globs = dumps(list(self.svc.runtime.archive_dirs()))
+        extra.append("kura_archived(?, n.path) = ?")
+        eparams += [globs, int(archives)]
         extra_sql = "".join(f" AND {e}" for e in extra)
         # CTE matérialisée : bm25()/snippet() sont évalués dans le contexte FTS (pas d'aplatissement
         # dans l'agrégat) ; le filtre de visibilité est DANS la requête FTS, avant tri et LIMIT.
@@ -484,7 +531,17 @@ class Operations:
                 }
             )
         paths_ = [x["path"] for x in results]
-        return OpResult({"query": q, "results": results, "count": len(results)}, snippets=paths_, touched=paths_)
+        out: dict[str, Any] = {"query": q, "scope": "archives" if archives else "active"}
+        out |= {"results": results, "count": len(results)}
+        if not archives:
+            # Même requête côté archives, en nombre seulement : l'agent sait s'il vaut la peine d'y chercher.
+            n = self.svc.db.scalar(
+                "SELECT COUNT(DISTINCT c.path) FROM chunks_fts JOIN chunks c ON c.rid = chunks_fts.rowid "  # noqa: S608
+                f"JOIN notes n ON n.path = c.path WHERE chunks_fts MATCH ? AND {where}{extra_sql}",
+                [fts, *params, *eparams[:-1], 1],
+            )
+            out["archived_matches"] = int(n or 0)
+        return OpResult(out, snippets=paths_, touched=paths_)
 
     def _fresh_and_visible(self, p: Principal, row: Any) -> bool:
         """Garde-fou contre un index en retard (< rescan) : si le fichier a changé depuis
@@ -503,7 +560,13 @@ class Operations:
         return bool(self.svc.db.scalar(f"SELECT 1 FROM notes n WHERE n.path = ? AND {where}", [rel, *params]))  # noqa: S608 - fragments SQL constants, valeurs paramétrées
 
     def list_notes(
-        self, p: Principal, folder: object = "", recursive: object = False, limit: object = 50, cursor: object = None
+        self,
+        p: Principal,
+        folder: object = "",
+        recursive: object = False,
+        limit: object = 50,
+        cursor: object = None,
+        frontmatter: object = None,
     ) -> OpResult:
         folder_s = _str_arg("folder", folder, max_len=512, required=False).rstrip("/")
         try:
@@ -529,6 +592,9 @@ class Operations:
             cparams += [len(prefix), prefix]
         else:  # racine = vault principal seul (les sources se listent avec 'nom:')
             cond.append(PRIMARY_ONLY_SQL)
+        fm_conds, fm_params = frontmatter_filter(frontmatter)
+        cond += fm_conds
+        cparams += fm_params
         direct = "instr(substr(n.path, ?), '/') = 0"
         sql_items = (
             f"SELECT n.path, n.title, n.type, n.updated FROM notes n WHERE {' AND '.join(cond)}"  # noqa: S608 - fragments SQL constants, valeurs paramétrées
@@ -604,7 +670,9 @@ class Operations:
                 raise OpError("forbidden", d.reason[:1].upper() + d.reason[1:] + ".")
             if not self.svc.vault.is_writable(rel):
                 raise OpError("forbidden", "Source en lecture seule.")
-            if check_etag and nf.etag != expected_etag:
+            # Corps ou front matter : seule la moitié de l'etag qui concerne l'écriture compte (E83).
+            part = meta_etag if right == "meta" else body_etag
+            if check_etag and part(nf.etag) != part(str(expected_etag)):
                 raise OpError("conflict", "La note a changé depuis la lecture : relire puis refaire la modification.")
             new_text = mutate(nf)
             try:
@@ -641,8 +709,32 @@ class Operations:
                 raise OpError("forbidden", f"Champ protégé (gardé par Kura) : {k}.")
 
     def edit_note(
-        self, p: Principal, path: object, old_text: object, new_text: object, expected_etag: object, request_id: str
+        self,
+        p: Principal,
+        path: object,
+        old_text: object,
+        new_text: object,
+        expected_etag: object,
+        request_id: str,
+        content: object = None,
     ) -> OpResult:
+        """Remplace une occurrence (``old_text`` → ``new_text``) ou tout le corps (``content``, E81)."""
+        if content is not None:
+            if old_text is not None or new_text is not None:
+                raise OpError(
+                    "invalid_argument", "content remplace tout le corps : ne pas fournir old_text / new_text."
+                )
+            whole = _str_arg("content", content, max_len=MAX_INPUT_CHARS)
+            if not whole.strip():
+                raise OpError("invalid_argument", "content est vide : pour supprimer la note, utiliser delete_note.")
+
+            def replace_all(nf: NoteFile) -> str:
+                # Toujours une ligne vide avant le corps : un corps qui commence par « --- » reste du corps.
+                return f"{nf.parsed.fm_block}\n" + whole.lstrip("\r\n").rstrip("\n") + "\n"
+
+            return self._write(p, path, expected_etag, "edit_note", request_id, replace_all)
+        if new_text is None:
+            raise OpError("invalid_argument", "Fournir old_text et new_text, ou content (tout le corps).")
         old = _str_arg("old_text", old_text, max_len=MAX_INPUT_CHARS)
         new = _str_arg("new_text", new_text, max_len=MAX_INPUT_CHARS, required=False)
 
@@ -706,7 +798,7 @@ class Operations:
             raise OpError("invalid_argument", "fields doit être un objet.")
 
         def mutate(nf: NoteFile) -> str:
-            d = policy.frontmatter_update(fields, self._extra_protected())
+            d = policy.frontmatter_update(fields, self._extra_protected(), domains=self._domains())
             if not d.allowed:
                 raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
             assert nf.text is not None
@@ -718,8 +810,7 @@ class Operations:
         res = self._write(p, path, expected_etag, "update_frontmatter", request_id, mutate, right="meta")
         if "title" in fields:
             res.data["guidance"] = [
-                "Le nom du fichier n'a pas changé (Kura ne renomme pas) : l'aligner sur le titre revient au "
-                "classifier (C10, = déplacement)."
+                "Le nom du fichier n'a pas changé : rename_note change le titre, le fichier et les liens (C10)."
             ]
         return res
 
@@ -792,6 +883,26 @@ class Operations:
             raise OpError("invalid_argument", "folder et source désignent deux sources différentes.")
         return fsrc, paths.join_source(fsrc, flocal)
 
+    def _category_for_new(self, p: Principal, folder: str) -> str | None:
+        """Catégorie d'une note créée dans ``folder`` : héritée du dossier (E62), None = non classée.
+        Lève ``forbidden`` sans droit de création sur cette catégorie."""
+        inherited, _o = effective(folder, self.svc.folders.assigned())
+        inherited = self.svc.categories.canonical(inherited) if inherited else None
+        # Catégorie de dossier remplacée : la note prend celle qui la remplace (E70).
+        key = policy.note_key(p.scope, inherited) if inherited else UNCLASSIFIED
+        d = policy.create_access(p.scope, key)
+        if not d.allowed:
+            raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
+        return None if key == UNCLASSIFIED else self.svc.categories.canonical(key)
+
+    @staticmethod
+    def _kura_fields(p: Principal, note_id: str, now: str, category: str | None) -> dict[str, Any]:
+        """Champs posés par Kura sur une note créée par un agent (E62, E63, E70)."""
+        out: dict[str, Any] = {"created": now, "updated": now, policy.F_ID: note_id}
+        if category:
+            out[policy.F_CATEGORY] = category
+        return out | {policy.F_AGENT_EDIT: True, policy.F_AUTHOR: "ai", policy.F_LAST_EDITOR: p.name}
+
     def create_note(
         self,
         p: Principal,
@@ -815,7 +926,7 @@ class Operations:
         fields_check: dict[str, object] = {"type": type or "note", "projects": projects or [], "tags": tags or []}
         if domain is not None:
             fields_check["domain"] = domain
-        fd = policy.frontmatter_update(fields_check)
+        fd = policy.frontmatter_update(fields_check, domains=self._domains(), types=policy.NOTE_TYPES)
         if not fd.allowed:
             raise OpError("invalid_argument", fd.reason[:1].upper() + fd.reason[1:] + ".")
         free: dict[str, Any] = {}
@@ -848,15 +959,7 @@ class Operations:
             inbox_rel = dest
         else:
             inbox_rel = target.canon(paths.validate_rel(target.inbox_dir()))
-        # Catégorie héritée du dossier (garde-fou si le classifier ne passe pas).
-        inherited, _o = effective(inbox_rel, self.svc.folders.assigned())
-        inherited = self.svc.categories.canonical(inherited) if inherited else None
-        # Catégorie de dossier remplacée : la note prend celle qui la remplace (E70).
-        key = policy.note_key(p.scope, inherited) if inherited else UNCLASSIFIED
-        final = None if key == UNCLASSIFIED else self.svc.categories.canonical(key)
-        d = policy.create_access(p.scope, key)
-        if not d.allowed:
-            raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
+        final = self._category_for_new(p, inbox_rel)
         if dest:
             inbox_disk = self._make_folders(p, target, dest, to_create)
         else:
@@ -875,10 +978,7 @@ class Operations:
             "tags": list(fields_check["tags"]),  # type: ignore[call-overload]
         }
         fields |= free
-        fields |= {"created": now, "updated": now, policy.F_ID: note_id}
-        if final:
-            fields[policy.F_CATEGORY] = final
-        fields |= {policy.F_AGENT_EDIT: True, policy.F_AUTHOR: "ai", policy.F_LAST_EDITOR: p.name}
+        fields |= self._kura_fields(p, note_id, now, final)
         data = fmod.render_new(fields, c).encode("utf-8")
         base = safe_filename(t)
         guidance = []
@@ -917,6 +1017,7 @@ class Operations:
                 "etag": written.etag,
                 "commit": sha,
                 "category": final,
+                "obsidian_uri": self._obsidian_uri(rel),
             }
             if warning:
                 out["warning"] = warning
@@ -1214,6 +1315,20 @@ class Operations:
             current = (nf.parsed.frontmatter or {}).get(policy.F_CLASS_SOURCE)
             if current == "human" and source == "classifier":
                 raise OpError("forbidden", "Classement validé par un humain : le classifier ne le remplace pas.")
+            stored = (nf.parsed.frontmatter or {}).get(policy.F_CATEGORY)
+            if current == source and isinstance(stored, str) and self.svc.categories.canonical(stored) == canon:
+                # Déjà classée ainsi : aucune écriture, ni date, ni commit (E83).
+                return OpResult(
+                    {
+                        "path": rel,
+                        "category": canon,
+                        "class_source": source,
+                        "hash": nf.class_hash,
+                        "etag": nf.etag,
+                        "commit": None,
+                    },
+                    touched=[rel],
+                )
             fields = {
                 policy.F_CATEGORY: canon,
                 policy.F_CONFIDENCE: round(float(confidence), 4),
@@ -1300,10 +1415,10 @@ class Operations:
             "SELECT kind, ts, path, old_path, category, token_name FROM change_log WHERE ts >= ? ORDER BY ts DESC",
             (since,),
         ):
-            if kind in ("deleted", "moved"):
+            if kind in ("deleted", "moved", "renamed"):
                 # catégorie notée au moment du changement + règles de chemin (la note peut avoir disparu)
                 ok = bool(cat) and p.scope.has(cat, "read") and policy.path_in_scope(p.scope, path).allowed
-            elif kind == "folder_created" or (kind == "category_set" and not path.endswith(".md")):
+            elif kind in ("folder_created", "folder_renamed") or (kind == "category_set" and not path.endswith(".md")):
                 ok = path in visible
             else:
                 ok = bool(
@@ -1311,7 +1426,8 @@ class Operations:
                 )
             if ok:
                 ev: dict[str, Any] = {"kind": kind, "at": ts, "path": path, "by": who}
-                if old_path and kind == "moved" and policy.path_in_scope(p.scope, old_path).allowed:
+                in_scope = policy.folder_in_scope if kind == "folder_renamed" else policy.path_in_scope
+                if old_path and in_scope(p.scope, old_path).allowed:
                     ev["old_path"] = old_path
                 events.append(ev)
             if len(events) >= lim:
@@ -1328,8 +1444,8 @@ class Operations:
                 "truncated": len(rows) > lim,
                 "events": events,
                 "folders": [{"path": f, "notes_changed": c} for f, c in sorted(folders.items()) if f in visible],
-                "rule": "Notes créées ou modifiées (dates created / updated du front matter), et déplacements, "
-                "suppressions, dossiers créés, catégories posées par Kura. Filtré par les droits du jeton.",
+                "rule": "Notes créées ou modifiées (dates created / updated du front matter), déplacements, "
+                "renommages, suppressions, dossiers créés, catégories posées par Kura. Filtré par les droits du jeton.",
             }
         )
 

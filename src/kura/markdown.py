@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
@@ -232,7 +233,7 @@ def extract_links(text: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for line in _prose_lines(text):
         for m in _WIKI.finditer(line):
-            target = m.group(1).strip()
+            target = m.group(1).strip().rstrip("\\")  # « [[Note\|alias]] » dans un tableau
             if target:
                 out.append((target, "wiki"))
         for m in _MDLINK.finditer(line):
@@ -243,3 +244,65 @@ def extract_links(text: str) -> list[tuple[str, str]]:
             if target:
                 out.append((target, "md"))
     return out
+
+
+def frontmatter_links(value: object) -> list[tuple[str, str]]:
+    """``[[liens]]`` des valeurs du front matter (texte, listes, dictionnaires imbriqués)."""
+    if isinstance(value, str):
+        return [(t, k) for t, k in extract_links(value) if k == "wiki"]
+    if isinstance(value, dict):
+        return [x for v in value.values() for x in frontmatter_links(v)]
+    if isinstance(value, list | tuple):
+        return [x for v in value for x in frontmatter_links(v)]
+    return []
+
+
+def rewrite_links(text: str, retarget: Callable[[str, str], str | None]) -> str:
+    """``text`` avec les cibles changées par ``retarget(cible, type)`` (``None`` = lien gardé). Ancre,
+    alias et le reste du texte sont intacts ; les blocs et le code en ligne ne sont pas touchés (E82)."""
+    from urllib.parse import quote, unquote
+
+    def wiki(m: re.Match[str]) -> str:
+        raw = m.group(1)
+        target = raw.strip().rstrip("\\")
+        new = retarget(target, "wiki") if target else None
+        if new is None:
+            return m.group(0)
+        a, b = m.start(1) - m.start(), m.end(1) - m.start()
+        return m.group(0)[:a] + raw.replace(target, new, 1) + m.group(0)[b:]
+
+    def mdlink(m: re.Match[str]) -> str:
+        g = 1 if m.group(1) else 2
+        raw = m.group(g) or ""
+        if not raw.strip() or raw.startswith("#") or _SCHEME.match(raw.strip()):
+            return m.group(0)
+        path, sep, anchor = raw.partition("#")
+        new = retarget(unquote(path).strip(), "md")
+        if new is None:
+            return m.group(0)
+        a, b = m.start(g) - m.start(), m.end(g) - m.start()
+        return m.group(0)[:a] + quote(new, safe="/") + sep + anchor + m.group(0)[b:]
+
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines(keepends=True):
+        f = _FENCE.match(line)
+        if f:
+            mark = f.group(1)[0] * 3
+            fence = mark if fence is None else (None if mark == fence else fence)
+            out.append(line)
+            continue
+        if fence is None:
+            for rx, fn in ((_WIKI, wiki), (_MDLINK, mdlink)):
+                code = [c.span() for c in _INLINE_CODE.finditer(line)]
+
+                def outside(
+                    m: re.Match[str],
+                    fn: Callable[[re.Match[str]], str] = fn,
+                    code: list[tuple[int, int]] = code,
+                ) -> str:
+                    return m.group(0) if any(a <= m.start() < b for a, b in code) else fn(m)
+
+                line = rx.sub(outside, line)
+        out.append(line)
+    return "".join(out)

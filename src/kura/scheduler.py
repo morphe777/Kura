@@ -18,6 +18,8 @@ from kura.util import iso, utcnow
 
 log = logging.getLogger("kura.scheduler")
 
+GIT_RETRY_SECONDS = 300.0  # reprise des commits en échec (E87)
+
 
 def seconds_until(hhmm: str, now: dt.datetime | None = None) -> float:
     """Secondes jusqu'à la prochaine occurrence de ``HH:MM`` (heure locale)."""
@@ -85,6 +87,7 @@ class Scheduler:
 
         jobs.append(("frontmatter", lambda: 60.0, lambda: normalize(self.svc)))
         if s.git.enabled:
+            jobs.append(("git_retry", lambda: GIT_RETRY_SECONDS, self._retry_commits))
             jobs.append(("git_sweep", lambda: s.git.sweep_minutes * 60.0, self._sweep))
         jobs.append(("housekeeping", lambda: 6 * 3600.0, lambda: purge_housekeeping(self.svc)))
         if s.backup.enabled and self.backup is not None:
@@ -101,6 +104,11 @@ class Scheduler:
         jobs.append(("weekly_report", lambda: 900.0, notifier.weekly_report))
         for name, iv, fn in jobs:
             self._tasks.append(asyncio.create_task(self._loop(name, iv, fn), name=f"kura-{name}"))
+
+    def _retry_commits(self) -> None:
+        """Commits d'agent en attente (E87) : sans effet quand la file est vide."""
+        for g in self.svc.gits.values():
+            g.retry_pending()
 
     def _sweep(self) -> None:
         failed: list[str] = []

@@ -86,23 +86,55 @@ def public_frontmatter(data: Mapping[str, object]) -> dict[str, object]:
     return {k: v for k, v in data.items() if not is_kura_key(k)}
 
 
-NOTE_TYPES: Final[tuple[str, ...]] = ("note", "decision", "diagram", "journal")
+NOTE_TYPES: Final[tuple[str, ...]] = (
+    "note",
+    "decision",
+    "procedure",
+    "journal",
+    "project",
+    "index",
+    "spec",
+    "agent",
+)
+# Types encore lus, cherchés et gardés sur une note existante, mais refusés à la création (E80).
+LEGACY_TYPES: Final[tuple[str, ...]] = ("diagram",)
+# Valeurs par défaut de ``[projects] domains`` (E88).
 DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sante", "admin")
 
 ALWAYS_TOOLS: Final[frozenset[str]] = frozenset(
     {"whoami", "get_guide", "get_coherence_rules", "list_categories", "list_folders"}
 )
 READ_TOOLS: Final[frozenset[str]] = frozenset(
-    {"search_notes", "list_notes", "read_note", "flag_conflict", "list_changes", "backlinks", "broken_links"}
+    {
+        "search_notes",
+        "search_archives",
+        "list_notes",
+        "read_note",
+        "flag_conflict",
+        "list_changes",
+        "backlinks",
+        "broken_links",
+    }
+    | {"get_template", "list_projects", "git_status"}
 )
 WRITE_TOOLS: Final[frozenset[str]] = frozenset({"edit_note", "replace_section", "append_to_note"})
 META_TOOLS: Final[frozenset[str]] = frozenset({"update_frontmatter"})
 CREATE_TOOLS: Final[frozenset[str]] = frozenset({"create_note"})
-MOVE_TOOLS: Final[frozenset[str]] = frozenset({"move_note"})
+# Créer un projet lit les modèles et crée des dossiers : Création + Lecture + Arborescence (E84).
+PROJECT_TOOLS: Final[frozenset[str]] = frozenset({"create_project"})
+MOVE_TOOLS: Final[frozenset[str]] = frozenset({"move_note", "rename_note", "rename_folder"})
 DELETE_TOOLS: Final[frozenset[str]] = frozenset({"delete_note"})
 CLASSIFY_TOOLS: Final[frozenset[str]] = frozenset({"list_notes_index", "set_classification", "set_folder_category"})
 ALL_TOOLS: Final[frozenset[str]] = (
-    ALWAYS_TOOLS | READ_TOOLS | WRITE_TOOLS | META_TOOLS | CREATE_TOOLS | MOVE_TOOLS | DELETE_TOOLS | CLASSIFY_TOOLS
+    ALWAYS_TOOLS
+    | READ_TOOLS
+    | WRITE_TOOLS
+    | META_TOOLS
+    | CREATE_TOOLS
+    | PROJECT_TOOLS
+    | MOVE_TOOLS
+    | DELETE_TOOLS
+    | CLASSIFY_TOOLS
 )
 
 
@@ -383,9 +415,16 @@ def inbox_path_allowed(scope: Scope, path: str) -> Decision:
     return path_in_scope(scope, path)
 
 
-def frontmatter_update(fields: Mapping[str, object], extra_protected: Iterable[str] = ()) -> Decision:
+def frontmatter_update(
+    fields: Mapping[str, object],
+    extra_protected: Iterable[str] = (),
+    *,
+    domains: tuple[str, ...] = DOMAINS,
+    types: tuple[str, ...] = NOTE_TYPES + LEGACY_TYPES,
+) -> Decision:
     """Clés posées par un agent (E70) : toute clé libre hors champs protégés et ``kura_*``.
-    ``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62)."""
+    ``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62) ; ``domains`` :
+    domaines configurés (E88) ; ``types`` : types acceptés (création : sans les anciens, E80)."""
     if not fields:
         return Decision.deny(Code.INVALID_ARGUMENT, "aucun champ fourni")
     if len(fields) > MAX_FM_FIELDS:
@@ -397,7 +436,7 @@ def frontmatter_update(fields: Mapping[str, object], extra_protected: Iterable[s
     for k, v in fields.items():
         if not FREE_KEY_RE.match(k):
             return Decision.deny(Code.INVALID_ARGUMENT, f"nom de clé invalide : {k[:64]!r}")
-        err = _check_field_value(k, v)
+        err = _check_field_value(k, v, domains, types)
         if err:
             return Decision.deny(Code.INVALID_ARGUMENT, err)
     return Decision.ok()
@@ -406,7 +445,7 @@ def frontmatter_update(fields: Mapping[str, object], extra_protected: Iterable[s
 _SCALAR = (str, int, float, bool)
 
 
-def _check_field_value(key: str, value: object) -> str | None:
+def _check_field_value(key: str, value: object, domains: tuple[str, ...], types: tuple[str, ...]) -> str | None:
     if key in ("projects", "tags"):
         if not isinstance(value, list) or not all(isinstance(x, str) and 0 < len(x) <= 100 for x in value):
             return f"{key} doit être une liste de chaînes (≤ 100 caractères)"
@@ -416,10 +455,10 @@ def _check_field_value(key: str, value: object) -> str | None:
     if key in ("type", "domain", "title", "status"):
         if not isinstance(value, str):
             return f"{key} doit être une chaîne"
-        if key == "type" and value not in NOTE_TYPES:
+        if key == "type" and value not in types:
             return f"type inconnu (valeurs : {', '.join(NOTE_TYPES)})"
-        if key == "domain" and value not in DOMAINS:
-            return f"domain inconnu (valeurs : {', '.join(DOMAINS)})"
+        if key == "domain" and value not in domains:
+            return f"domain inconnu (valeurs : {', '.join(domains)})"
     if isinstance(value, list):
         if len(value) > 50 or not all(isinstance(x, _SCALAR) for x in value):
             return f"{key} : liste de 50 valeurs simples au plus"
@@ -456,6 +495,8 @@ def allowed_tools(scope: Scope) -> frozenset[str]:
             tools |= DELETE_TOOLS
     if scope.any("create"):
         tools |= CREATE_TOOLS
+        if scope.any("read") and "tree" in scope.caps:
+            tools |= PROJECT_TOOLS
     if "classify" in scope.caps and scope.any("read"):
         tools |= CLASSIFY_TOOLS
     return frozenset(tools)
@@ -516,4 +557,23 @@ def sql_writable(
     return 1 if write_access(scope, facts).allowed else 0
 
 
-SQL_FUNCTIONS: Final = (("kura_visible", 6, sql_visible), ("kura_writable", 6, sql_writable))
+@functools.lru_cache(maxsize=64)
+def _archive_patterns(patterns_json: str) -> tuple[str, ...]:
+    return tuple(str(x) for x in json.loads(patterns_json))
+
+
+def sql_archived(patterns_json: str, path: str) -> int:
+    """``kura_archived(globs, path)`` : la note est-elle dans les archives (E89) ? Tri de la recherche, pas un
+    droit : la visibilité reste jugée par ``kura_visible``."""
+    try:
+        source, rel = split_source(path)
+    except InvalidPath:
+        return 0
+    return int(glob_any(rel, source_patterns(source, _archive_patterns(patterns_json)), ignore_case=True))
+
+
+SQL_FUNCTIONS: Final = (
+    ("kura_visible", 6, sql_visible),
+    ("kura_writable", 6, sql_writable),
+    ("kura_archived", 2, sql_archived),
+)

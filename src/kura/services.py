@@ -35,6 +35,7 @@ from kura.vault import Sources, Vault
 # Clés éditables depuis l'admin (écran Paramètres).
 EDITABLE_SETTINGS = (
     "extra_excludes",
+    "archive_dirs",
     "inbox_dir",
     "rate_per_min",
     "rate_per_day",
@@ -53,6 +54,7 @@ EDITABLE_SETTINGS = (
 )
 
 DEFAULT_INBOX_ALERT = 20
+READS = ("read_note", "get_template")  # outils qui renvoient une note entière (coupe-circuit)
 FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")  # notes en attente dans l'Inbox des agents avant alerte (E56)
 
 
@@ -78,6 +80,10 @@ class Runtime:
 
     def excludes(self, source: str | None = None) -> tuple[str, ...]:
         return self.settings.effective_excludes(list(self.get("extra_excludes", [])), source)
+
+    def archive_dirs(self) -> tuple[str, ...]:
+        """Globs des archives (E89) : réglage de l'admin, sinon ``[vault] archive_dirs``."""
+        return tuple(str(x) for x in self.get("archive_dirs", self.settings.vault.archive_dirs))
 
     def inbox_dir(self) -> str:
         return str(self.get("inbox_dir", self.settings.vault.inbox_dir))
@@ -139,9 +145,9 @@ class Runtime:
                 if dir_excluded(rel, self.excludes()):
                     raise ValueError("INBOX_DIR est exclu")
                 clean[k] = rel
-            elif k == "extra_excludes":
+            elif k in ("extra_excludes", "archive_dirs"):
                 if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in v):
-                    raise ValueError("exclusions invalides")
+                    raise ValueError("exclusions ou dossiers d'archives invalides")
                 clean[k] = v
             elif k == "protected_fields":
                 if not isinstance(v, list) or not all(isinstance(x, str) and FIELD_RE.match(x) for x in v):
@@ -226,8 +232,8 @@ class Services:
                 if ts > now.timestamp() - 3600:
                     byts.append((ts, int(r["bytes_out"] or 0)))
                 if ts > now.timestamp() - window and r["status"] == "ok":
-                    w = READ_WEIGHT if r["tool_or_action"] == "read_note" else self.breaker.snippet_weight
-                    if r["tool_or_action"] in ("read_note", "search_notes"):
+                    w = READ_WEIGHT if r["tool_or_action"] in READS else self.breaker.snippet_weight
+                    if r["tool_or_action"] in (*READS, "search_notes", "search_archives"):
                         events += [(ts, p, w) for p in r["notes"]]
             self.limiter.warm(t["id"], req, byts)
             self.breaker.warm(t["id"], events)
@@ -244,6 +250,7 @@ def build_services(settings: Settings) -> Services:
         excludes=runtime.excludes,
         inbox_dir=runtime.inbox_dir,
         guide_file=settings.vault.guide_file,
+        guide_path=settings.vault.guide_path,
     )
     vaults = [primary]
     git = GitWriter(settings.git, settings.vault.path, settings.storage.data_dir / "git.lock", db, alerts)

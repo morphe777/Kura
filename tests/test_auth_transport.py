@@ -176,6 +176,10 @@ async def test_readonly_token_tools(env):
                 "list_changes",
                 "backlinks",
                 "broken_links",
+                "get_template",  # E84
+                "list_projects",  # E88
+                "git_status",  # E87
+                "search_archives",  # E89
             }
             for tool, args in [
                 ("edit_note", {"path": "a.md", "old_text": "a", "new_text": "b", "expected_etag": "0" * 64}),

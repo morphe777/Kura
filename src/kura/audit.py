@@ -37,9 +37,14 @@ _KEEP = {
     "expected_etag",
     "expected_hash",
     "domain",
+    "name",
+    "new_name",
+    "memento_id",
+    "area",
+    "status",
 }
 # Arguments textuels dont on ne garde que la longueur.
-_SIZE_ONLY = {"old_text", "new_text", "content", "description", "evidence", "title"}
+_SIZE_ONLY = {"old_text", "new_text", "content", "description", "evidence", "title", "new_title"}
 
 
 def sanitize_args(args: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -56,7 +61,7 @@ def sanitize_args(args: Mapping[str, Any] | None) -> dict[str, Any]:
             out[f"{k}_len"] = len(v) if isinstance(v, str) else None
         elif k in ("fields", "frontmatter") and isinstance(v, Mapping):
             out["fields_keys"] = sorted(str(x) for x in v)[:50]
-        elif k == "projects" or k == "tags":
+        elif k in ("projects", "tags", "areas"):
             out[f"{k}_count"] = len(v) if isinstance(v, list) else None
         else:
             out[f"{k}_present"] = True

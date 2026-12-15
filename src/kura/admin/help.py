@@ -14,8 +14,13 @@ import re
 HELP: dict[str, str] = {
     # -- Administration : vault ---------------------------------------------------------
     "extra_excludes": "Dossiers ou fichiers **jamais lus** par Kura, en plus des exclusions intégrées.\n"
-    "- Un glob par ligne, ex. `Archives/**`\n"
-    "- Appliqué à toutes les sources",
+    "- Un glob par ligne, ex. `Brouillons/**`\n"
+    "- Appliqué à toutes les sources\n"
+    "- Pas pour les archives : elles ne seraient plus trouvables du tout (voir *Archives*)",
+    "archive_dirs": "Dossiers **archivés** : lisibles, mais absents de la recherche courante des agents.\n"
+    "- `search_notes` cherche dans les notes actives, `search_archives` dans ces dossiers seulement\n"
+    "- Un glob par ligne, ex. `4. Archives/**`, ou `**/Archives/**` pour tous les dossiers de ce nom\n"
+    "- Ne change aucun droit",
     "inbox_dir": "Dossier où arrivent les notes créées **sans dossier précisé**.\n"
     "- Les agents doivent plutôt choisir le bon dossier (`list_folders`)\n"
     "- Créé s'il manque",

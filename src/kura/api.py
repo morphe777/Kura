@@ -26,8 +26,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from kura import coherence, policy
 from kura.audit import sanitize_args
 from kura.auth import Principal
-from kura.operations import Operations, OpError, OpResult
+from kura.operations import OpError, OpResult
 from kura.services import Services
+from kura.structure import StructureOps
 from kura.util import new_id
 
 log = logging.getLogger("kura.api")
@@ -50,6 +51,7 @@ HTTP_STATUS: dict[str, int] = {
 WRITE_LIKE = (
     policy.WRITE_TOOLS
     | policy.CREATE_TOOLS
+    | policy.PROJECT_TOOLS
     | policy.MOVE_TOOLS
     | policy.DELETE_TOOLS
     | policy.CLASSIFY_TOOLS
@@ -69,7 +71,7 @@ class Param:
 class ToolDef:
     name: str
     description: str
-    run: Callable[[Operations, Principal, str, dict[str, Any]], OpResult]
+    run: Callable[[StructureOps, Principal, str, dict[str, Any]], OpResult]
     params: tuple[Param, ...] = ()
     read_only: bool = True
 
@@ -84,6 +86,22 @@ class ToolDef:
 
 _PATH = Param("path", str, "Chemin de la note.")
 _ETAG = Param("expected_etag", str, "etag renvoyé par read_note.")
+_FM_FILTER = Param(
+    "frontmatter",
+    dict[str, Any] | None,
+    'Filtre sur le front matter, ex. {"memento_id": "42"} : valeur exacte, ou contenue dans une liste.',
+    None,
+)
+
+# Mêmes paramètres pour search_notes et search_archives (E89).
+_SEARCH_PARAMS = (
+    Param("query", str, "Mots à chercher (200 caractères max)."),
+    Param("limit", int, "Nombre de résultats (1-20).", 10),
+    Param("path_prefix", str | None, "Limiter à un dossier, ex. '1. Projects/Genki' ou 'docs:'.", None),
+    Param("type", str | None, " | ".join(policy.NOTE_TYPES), None),
+    Param("project", str | None, "Projet, ex. 'genki'.", None),
+    _FM_FILTER,
+)
 
 
 TOOLS: tuple[ToolDef, ...] = (
@@ -100,7 +118,7 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "get_guide",
-        "Règles d'usage du vault pour les agents (_Agents.md). À lire avant toute écriture.",
+        "Règles d'usage du vault pour les agents (note _Agents.md). À lire avant toute écriture.",
         lambda o, p, rid, a: o.get_guide(p),
     ),
     ToolDef(
@@ -118,26 +136,31 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "search_notes",
-        "Recherche plein texte dans les notes visibles (max 20 résultats, extraits courts). "
-        "Cherche toujours avant de créer une note.",
+        "Recherche plein texte dans les notes ACTIVES visibles, archives exclues (max 20 résultats, extraits courts). "
+        "La recherche par défaut : cherche toujours avant de créer une note. archived_matches donne le nombre de "
+        "notes archivées qui correspondent aussi : search_archives les montre.",
         lambda o, p, rid, a: o.search_notes(p, **a),
-        (
-            Param("query", str, "Mots à chercher (200 caractères max)."),
-            Param("limit", int, "Nombre de résultats (1-20).", 10),
-            Param("path_prefix", str | None, "Limiter à un dossier, ex. '1. Projects/Genki' ou 'docs:'.", None),
-            Param("type", str | None, "note | decision | diagram | journal", None),
-            Param("project", str | None, "Projet, ex. 'genki'.", None),
-        ),
+        _SEARCH_PARAMS,
+    ),
+    ToolDef(
+        "search_archives",
+        "Recherche plein texte SEULEMENT dans les archives (projets terminés, notes rangées), mêmes paramètres que "
+        "search_notes. À utiliser pour l'historique ou le passé, ou quand search_notes ne suffit pas et annonce des "
+        "archived_matches. Une note archivée peut être périmée : dis-le si tu t'en sers.",
+        lambda o, p, rid, a: o.search_notes(p, archives=True, **a),
+        _SEARCH_PARAMS,
     ),
     ToolDef(
         "list_notes",
-        "Liste les notes visibles d'un dossier et ses sous-dossiers non vides (paginé, max 100).",
+        "Liste les notes visibles d'un dossier et ses sous-dossiers non vides (paginé, max 100). Retrouver une note "
+        'par une clé : recursive=true et frontmatter, ex. {"memento_id": "42"}.',
         lambda o, p, rid, a: o.list_notes(p, **a),
         (
             Param("folder", str, "Dossier ('' = racine du vault, 'docs:' = racine de la source docs).", ""),
             Param("recursive", bool, "Inclure les sous-dossiers.", False),
             Param("limit", int, "Taille de page (1-100).", 50),
             Param("cursor", str | None, "next_cursor de la page précédente.", None),
+            _FM_FILTER,
         ),
     ),
     ToolDef(
@@ -155,13 +178,15 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef(
         "edit_note",
         "Remplace UNE occurrence exacte de old_text par new_text dans le corps de la note "
-        "(jamais le front matter). Exige l'etag lu ; en cas de conflict, relis puis recommence.",
+        "(jamais le front matter), ou TOUT le corps avec content. Exige l'etag lu ; en cas de conflict, relis puis "
+        "recommence. Un changement du seul front matter (classement compris) ne provoque pas de conflict.",
         lambda o, p, rid, a: o.edit_note(p, request_id=rid, **a),
         (
             _PATH,
-            Param("old_text", str, "Texte exact à remplacer (doit être unique)."),
-            Param("new_text", str, "Nouveau texte."),
+            Param("old_text", str | None, "Texte exact à remplacer (doit être unique).", None),
+            Param("new_text", str | None, "Nouveau texte.", None),
             _ETAG,
+            Param("content", str | None, "Nouveau corps complet, à la place de old_text / new_text.", None),
         ),
         read_only=False,
     ),
@@ -215,9 +240,9 @@ TOOLS: tuple[ToolDef, ...] = (
         (
             Param("title", str, "Titre (sert de nom de fichier)."),
             Param("content", str, "Corps Markdown."),
-            Param("type", str, "note | decision | diagram | journal", "note"),
+            Param("type", str, " | ".join(policy.NOTE_TYPES), "note"),
             Param("projects", list[str] | None, "Projets, ex. ['genki'].", None),
-            Param("domain", str | None, "tech | securite | perso | finance | sante | admin", None),
+            Param("domain", str | None, "Domaine, de la liste configurée dans Kura (une erreur la rappelle).", None),
             Param("tags", list[str] | None, "Tags.", None),
             Param("folder", str | None, "Dossier cible, ex. '2. Areas/Santé' (voir list_folders).", None),
             Param("source", str | None, "Source où créer (défaut : vault principal ; voir whoami).", None),
@@ -276,6 +301,59 @@ TOOLS: tuple[ToolDef, ...] = (
         lambda o, p, rid, a: o.move_note(p, request_id=rid, **a),
         (_PATH, Param("folder", str, "Dossier cible, ex. '1. Projects/Genki/Archives'."), _ETAG),
         read_only=False,
+    ),
+    ToolDef(
+        "rename_note",
+        "Renomme une note sur place : title, nom du fichier, et les liens [[…]] des notes que tu peux écrire. "
+        "Demande les droits Déplacement et Métadonnées. Un nom déjà pris est refusé.",
+        lambda o, p, rid, a: o.rename_note(p, request_id=rid, **a),
+        (_PATH, Param("new_title", str, "Nouveau titre (sert aussi de nom de fichier).")),
+        read_only=False,
+    ),
+    ToolDef(
+        "rename_folder",
+        "Renomme un dossier sur place et met à jour les liens qui citent son chemin. Demande la capacité "
+        "Arborescence et le droit Déplacement sur toutes ses notes ; jamais au premier niveau. Les notes gardent leur "
+        "nom : notes_with_old_name liste celles à passer ensuite à rename_note.",
+        lambda o, p, rid, a: o.rename_folder(p, request_id=rid, **a),
+        (
+            Param("path", str, "Dossier, ex. '1. Projects/Genki'."),
+            Param("new_name", str, "Nouveau nom, sans chemin."),
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "get_template",
+        "Lit un modèle de note (dossier des modèles de Kura) : front matter, contenu et champs {{…}} à remplir.",
+        lambda o, p, rid, a: o.get_template(p, **a),
+        (Param("name", str, "Nom du modèle, ex. 'Modèle - Projet - Journal'."),),
+    ),
+    ToolDef(
+        "create_project",
+        "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir "
+        "des modèles. status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence.",
+        lambda o, p, rid, a: o.create_project(p, request_id=rid, **a),
+        (
+            Param("domain", str, "Domaine, de la liste configurée dans Kura (une erreur la rappelle)."),
+            Param("name", str, "Nom du projet (80 caractères max)."),
+            Param("memento_id", str | None, "Identifiant du projet dans Memento.", None),
+            Param("areas", list[str] | None, "Areas liées, ex. ['Santé'] (écrites en [[liens]]).", None),
+        ),
+        read_only=False,
+    ),
+    ToolDef(
+        "list_projects",
+        "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+        lambda o, p, rid, a: o.list_projects(p, **a),
+        (
+            Param("area", str | None, "Area citée dans le champ areas, ex. 'Santé' ou '[[Santé]]'.", None),
+            Param("status", str | None, "Statut exact, ex. 'active'.", None),
+        ),
+    ),
+    ToolDef(
+        "git_status",
+        "Diagnostic : commits git en attente après un échec (la note est écrite, seul le commit manque).",
+        lambda o, p, rid, a: o.git_status(p),
     ),
     ToolDef(
         "delete_note",
@@ -363,7 +441,7 @@ class Outcome:
 class Api:
     def __init__(self, svc: Services) -> None:
         self.svc = svc
-        self.ops = Operations(svc)
+        self.ops = StructureOps(svc)
         self.models: dict[str, type[BaseModel]] = {t.name: t.model() for t in TOOLS}
 
     def catalog(self, p: Principal) -> list[dict[str, Any]]:

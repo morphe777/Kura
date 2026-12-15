@@ -281,6 +281,15 @@ class FolderStore:
     def assigned(self) -> dict[str, str]:
         return {r[0]: r[1] for r in self.db.fetchall("SELECT path, category FROM folder_categories")}
 
+    def rename(self, old: str, new: str) -> None:
+        """Un dossier renommé garde sa catégorie et celles de ses sous-dossiers (E82)."""
+        moves = [(p, new + p[len(old) :]) for p in self.assigned() if p == old or p.startswith(old + "/")]
+        with self.db.tx() as conn:
+            for _src, dst in moves:
+                conn.execute("DELETE FROM folder_categories WHERE path = ?", (dst,))
+            for src, dst in moves:
+                conn.execute("UPDATE folder_categories SET path = ?, updated_at = ? WHERE path = ?", (dst, iso(), src))
+
     def set_many(self, values: dict[str, str | None]) -> int:
         """Pose (ou retire, valeur vide) la catégorie de dossiers. Renvoie le nombre de changements."""
         current = self.assigned()

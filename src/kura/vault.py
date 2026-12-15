@@ -22,7 +22,7 @@ from pathlib import Path
 
 from kura import frontmatter as fm
 from kura import paths
-from kura.policy import F_AGENT_EDIT, F_CATEGORY, NoteFacts
+from kura.policy import F_AGENT_EDIT, F_CATEGORY, NoteFacts, is_protected
 
 log = logging.getLogger("kura.vault")
 
@@ -38,6 +38,18 @@ def etag_of(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+# etag d'une note (E83) : 32 caractères pour le corps + 32 pour le front matter qu'un agent peut poser.
+ETAG_HALF = 32
+
+
+def body_etag(etag: str) -> str:
+    return etag[:ETAG_HALF]
+
+
+def meta_etag(etag: str) -> str:
+    return etag[ETAG_HALF:]
+
+
 class FileTooLarge(Exception):
     pass
 
@@ -47,17 +59,27 @@ class NoteFile:
     rel: str
     disk: Path
     raw: bytes
-    etag: str
+    raw_hash: str  # SHA-256 du fichier : détection de changement par l'index
     text: str | None  # None si non UTF-8
     parsed: fm.ParsedNote
     mtime_ns: int
     size: int
 
     @property
+    def etag(self) -> str:
+        """Version vue par les agents (E83) : moitié corps, moitié front matter SANS les champs que seul Kura
+        écrit (``kura_*``, dates, anciennes clés). Un classement ne la change donc pas."""
+        if self.text is None or not self.parsed.ok or self.parsed.frontmatter is None:
+            return self.raw_hash
+        kept = {k: v for k, v in self.parsed.frontmatter.items() if not is_protected(k)}
+        body = hashlib.sha256(self.parsed.body.encode("utf-8")).hexdigest()
+        return body[:ETAG_HALF] + fm.content_hash(kept, "")[:ETAG_HALF]
+
+    @property
     def class_hash(self) -> str:
         """Empreinte pour le classifier (E70) ; front matter illisible ou fichier non UTF-8 : le fichier brut."""
         if self.text is None or not self.parsed.ok or self.parsed.frontmatter is None:
-            return self.etag
+            return self.raw_hash
         return fm.content_hash(self.parsed.frontmatter, self.parsed.body)
 
     def facts(self) -> NoteFacts:
@@ -95,6 +117,7 @@ class Vault:
         excludes: Callable[[], tuple[str, ...]],
         inbox_dir: Callable[[], str],
         guide_file: str = "_Agents.md",
+        guide_path: str = "",
         name: str = paths.PRIMARY_SOURCE,
         writable: bool = True,
         default_sensitivity: str | None = None,
@@ -108,6 +131,7 @@ class Vault:
         self._excludes = excludes
         self._inbox_dir = inbox_dir
         self.guide_file = guide_file
+        self.guide_path = guide_path
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -197,12 +221,17 @@ class Vault:
         return self.read_disk(rel, disk)
 
     def read_guide(self) -> NoteFile | None:
-        """``_Agents.md`` à la racine (toujours lisible par un jeton valide)."""
-        try:
-            disk = paths.safe_resolve(self.root, self.guide_file, must_exist=True, expect="file")
-        except paths.PathError:
-            return None
-        return self.read_disk(paths.nfc(self.guide_file), disk)
+        """Guide des agents (toujours lisible par un jeton valide) : ``guide_path``, sinon ``guide_file`` (E79)."""
+        for rel in self.guide_candidates():
+            try:
+                disk = paths.safe_resolve(self.root, rel, must_exist=True, expect="file")
+                return self.read_disk(paths.nfc(rel), disk)
+            except paths.PathError:
+                continue
+        return None
+
+    def guide_candidates(self) -> list[str]:
+        return [g for g in dict.fromkeys((self.guide_path, self.guide_file)) if g]
 
     # -- écriture -----------------------------------------------------------------------
     def atomic_write(self, disk: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
@@ -393,6 +422,9 @@ class Sources:
     @property
     def guide_file(self) -> str:
         return self.primary.guide_file
+
+    def guide_candidates(self) -> list[str]:
+        return self.primary.guide_candidates()
 
     def excludes(self) -> tuple[str, ...]:
         return self.primary.excludes()

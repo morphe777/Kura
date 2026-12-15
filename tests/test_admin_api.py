@@ -94,6 +94,7 @@ def settings_body(**over: Any) -> dict[str, Any]:
         "agent_allowed_cidrs": ["198.51.100.0/24"],
         "admin_allowed_cidrs": ["198.51.100.0/24"],
         "auto_frontmatter": False,
+        "archive_dirs": ["4. Archives/**"],
         "protected_fields": [],
         "rate_per_min": "100",
         "breaker_notes": "100",
@@ -677,6 +678,8 @@ async def test_e77_settings_update_and_password_change(env):
                              admin_allowed_cidrs=["198.51.100.0/24"])  # fmt: skip
         r = await a.put("/settings", base)
         assert r.status_code == 200 and r.json() == {"ok": True, "restart_needed": False}
+        r = await a.put("/settings", base | {"archive_dirs": ["**/Vieux/**"]})  # E89
+        assert r.status_code == 200 and (await a.get("/settings")).json()["archive_dirs"] == ["**/Vieux/**"]
         assert svc.runtime.default_limits().rate_per_min == 30 and "Archive/**" in svc.runtime.excludes()
         for bad in ({"inbox_dir": "../x"}, {"audit_retention_days": "5"}, {"agent_allowed_cidrs": ["pas-un-cidr"]},
                     {"rate_per_min": "0x1"}, {"rate_per_min": ""}):  # fmt: skip

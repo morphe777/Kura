@@ -33,6 +33,8 @@ MAX_PATH_LEN = 512
 NOTE_SUFFIX = ".md"
 
 _PCT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+# Caractères refusés dans un nom de fichier ou de dossier créé par Kura (Obsidian, Windows, liens).
+BAD_NAME_RE = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f\x7f]')
 _DRIVE = re.compile(r"^[A-Za-z]:")
 # Caractères de formatage bidirectionnels / séparateurs de ligne Unicode : refusés.
 _FORBIDDEN_FORMAT = frozenset("  ‪‫‬‭‮⁦⁧⁨⁩‎‏﻿")
