@@ -366,7 +366,7 @@ def templates(env) -> None:
 
 
 def project_settings(env, **vault):
-    return make_settings(env, vault=vault, projects={"domains": ["Santé", "Maison"]})
+    return make_settings(env, vault=vault)
 
 
 async def test_e84_get_template_follows_rights(env):
@@ -392,17 +392,15 @@ async def test_e84_create_project_three_notes_from_templates(env):
         svc.folders.set_many({ROOT: "Technical"})
         _, tok = make_token(app, grants=ALL, caps={"tree"})
         async with mcp_client(app, tok) as c:
-            d = await ok(c, "create_project", domain="santé", name="Dos", memento_id="42", areas=["Corps", "[[Sport]]"])
+            d = await ok(c, "create_project", domain="Santé", name="Dos", memento_id="42", areas=["Corps", "[[Sport]]"])
             base = f"{ROOT}/Santé/Dos"
             assert d["folder"] == base and d["status"] == "active" and d["category"] == "Technical"
             assert [n["path"] for n in d["notes"]] == [
                 f"{base}/Dos.md", f"{base}/Dos - Décisions.md", f"{base}/Dos - Journal.md"
             ]  # fmt: skip
             assert d["obsidian_uri"].startswith("obsidian://open?vault=Coffre&file=1.%20Projects%2FSant%C3%A9%2F")
-            assert "{{inconnu}}" in d["guidance"][0]
+            assert any("{{inconnu}}" in g for g in d["guidance"])
             assert (await ko(c, "create_project", domain="Santé", name="Dos"))["error"] == "conflict"
-            bad = await ko(c, "create_project", domain="Autre", name="X")
-            assert bad["error"] == "invalid_argument" and "Santé, Maison" in bad["message"]
             assert (await ko(c, "create_project", domain="Santé", name="a/b"))["error"] == "invalid_argument"
             idea = await ok(c, "create_project", domain="Maison", name="Cabane")
             assert idea["status"] == "idea"
@@ -451,12 +449,6 @@ async def test_e84_create_project_is_all_or_nothing(env, monkeypatch):
             await ok(c, "create_project", domain="Santé", name="Dos")  # un nouvel essai passe
         async with mcp_client(app, flat) as c:
             assert (await ko(c, "create_project", domain="Santé", name="Z"))["error"] == "forbidden"
-
-
-def test_e84_projects_config_rejects_bad_domains():
-    for bad in (["a/b"], [".x"], ["Santé", "santé"], [" x"]):
-        with pytest.raises(ValueError, match="domains"):
-            ProjectsConfig(domains=bad)
 
 
 # -- E85, E86 : filtre front matter, lien Obsidian -----------------------------------------------------------
@@ -560,13 +552,60 @@ def test_e87_stale_git_lock_is_removed_recent_one_is_kept(env):
 # -- E88 : domaines, catégorie des sous-dossiers, liens du front matter -----------------------------------------
 
 
-async def test_e88_one_list_of_domains(env):
+async def test_e92_domains_come_from_memento_no_list_in_kura(env):
+    """Aucune liste : dossier réutilisé sans casse ni accents, sinon créé et signalé."""
+    templates(env)
+    note(env, f"{ROOT}/Santé/Ancien/Ancien.md", "x\n")
+    note(env, f"{ROOT}/Secret/S.md", "x\n", "personal")
     async with running_app(project_settings(env)) as app:
-        _, tok = make_token(app, grants=ALL | {("_unclassified", "create")})
+        svc = app.state.services
+        svc.indexer.scan()
+        svc.folders.set_many({ROOT: "Technical", f"{ROOT}/Secret": "Personal"})
+        _, tok = make_token(app, grants=ALL | {("_unclassified", "create")}, caps={"tree"})
         async with mcp_client(app, tok) as c:
-            args = {"content": "x", "folder": f"{ROOT}/Genki"}
-            await ok(c, "create_note", title="A", domain="Santé", **args)
-            assert "Maison" in (await ko(c, "create_note", title="B", domain="tech", **args))["message"]
+            for i, raw in enumerate(("Santé", "santé", "SANTE", " sante ")):
+                d = await ok(c, "create_project", domain=raw, name=f"P{i}")
+                assert d["folder"] == f"{ROOT}/Santé/P{i}" and d["domain"] == "Santé" and d["domain_created"] is False
+            d = await ok(c, "create_project", domain="Amis & Social", name="Fête")
+            assert d["domain_created"] is True and d["folder"] == f"{ROOT}/Amis & Social/Fête"
+            assert "Amis & Social" in d["guidance"][0] and "Santé" in d["guidance"][0]
+            assert "Secret" not in d["guidance"][0]  # dossier invisible pour ce jeton : jamais nommé
+            assert (await ok(c, "create_project", domain="Amis & Social", name="Bal"))["domain_created"] is False
+            for bad in ("a/b", ".x", "", "a:b"):
+                d = await ko(c, "create_project", domain=bad, name="X")
+                assert d["error"] == "invalid_argument", bad
+            await ok(c, "create_note", title="A", content="x", folder=f"{ROOT}/Genki", domain="Patrimoine")
+    assert fm_of(env, f"{ROOT}/Santé/P2/P2.md")["domain"] == "Santé"
+
+
+def test_e92_old_domains_key_in_config_is_ignored():
+    assert not hasattr(ProjectsConfig.model_validate({"domains": ["tech"]}), "domains")
+
+
+async def test_e91_vault_and_project_settings_apply_without_restart(env):
+    templates(env)
+    note(env, "Regles.md", "Mes règles.\n")
+    note(env, "Modeles/Essai.md", "e\n")
+    note(env, "2. Areas/Zone.md", "z\n")
+    async with running_app(make_settings(env)) as app:
+        rt = app.state.services.runtime
+        app.state.services.folders.set_many({"2. Areas": "Technical"})
+        _, tok = make_token(app, grants=ALL, caps={"tree"})
+        async with mcp_client(app, tok) as c:
+            assert (await ok(c, "read_note", path=env.files["genki"]))["obsidian_uri"] is None
+            rt.validate_and_save({"obsidian_name": " Coffre ", "guide_path": "Regles.md", "templates_dir": "Modeles/"})
+            assert "vault=Coffre&" in (await ok(c, "read_note", path=env.files["genki"]))["obsidian_uri"]
+            assert "Mes règles." in str(await ok(c, "get_guide"))
+            await ok(c, "get_template", name="Essai")
+            rt.validate_and_save({"templates_dir": TPL, "projects_root": "2. Areas"})
+            d = await ok(c, "create_project", domain="Maison", name="Serre")
+            assert d["folder"] == "2. Areas/Maison/Serre"
+            rt.validate_and_save({"guide_path": ""})  # vide : guide à la racine
+            assert "Mes règles." not in str(await ok(c, "get_guide"))
+    for bad in ({"guide_path": "../x.md"}, {"guide_path": "x.txt"}, {"projects_root": ""}, {"templates_dir": "/a"},
+                {"obsidian_name": "a\nb"}):  # fmt: skip
+        with pytest.raises(ValueError):
+            rt.validate_and_save(bad)
 
 
 async def test_e88_new_subfolder_inherits_parent_category(env):

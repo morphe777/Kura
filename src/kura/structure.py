@@ -41,11 +41,15 @@ _TEMPLATE_HINT = (
 )
 
 
+def _fold(raw: str) -> str:
+    """Sans accents ni casse."""
+    s = unicodedata.normalize("NFKD", raw)
+    return "".join(c for c in s if not unicodedata.combining(c)).casefold()
+
+
 def _var_key(raw: str) -> str:
     """« Memento ID » → ``memento_id`` ; sans accents ni casse."""
-    s = unicodedata.normalize("NFKD", raw)
-    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
-    return re.sub(r"[\s-]+", "_", s.strip())
+    return re.sub(r"[\s-]+", "_", _fold(raw).strip())
 
 
 def _area_key(raw: str) -> str:
@@ -78,8 +82,8 @@ class StructureOps(Operations):
                 raise OpError("forbidden", d.reason[:1].upper() + d.reason[1:] + ".")
 
     def _config_paths(self) -> list[str]:
-        s = self.svc.settings
-        dirs = [self.svc.runtime.inbox_dir(), s.projects.root, s.projects.templates_dir]
+        rt = self.svc.runtime
+        dirs = [rt.inbox_dir(), rt.projects_root(), rt.templates_dir()]
         return [*self.svc.vault.guide_candidates(), *dirs]
 
     # -- liens (E82) --------------------------------------------------------------------------
@@ -363,7 +367,7 @@ class StructureOps(Operations):
     def _template(self, p: Principal, name: object) -> NoteFile:
         """Note modèle, lue avec les droits du jeton (aucun passe-droit)."""
         n = strip_md(_str_arg("name", name, max_len=200, single_line=True).strip())
-        path = f"{self.svc.settings.projects.templates_dir}/{n}.md"
+        path = f"{self.svc.runtime.templates_dir()}/{n}.md"
         if "/" in n:
             raise OpError("invalid_argument", "name : nom du modèle seul, sans dossier.")
         try:
@@ -379,15 +383,24 @@ class StructureOps(Operations):
         out["placeholders"] = sorted({m.group(1) for m in _VAR.finditer(nf.text or "")})
         return OpResult(out, reads=[nf.rel], touched=[nf.rel])
 
+    def _domain_folder(self, raw: object, root: str, visible: dict[str, Any]) -> tuple[str, list[str]]:
+        """(dossier du domaine, domaines existants visibles). Memento fait foi (E92) : tout nom utilisable comme
+        dossier est accepté ; un dossier qui ne diffère que par la casse ou les accents est réutilisé."""
+        dom = paths.nfc(_str_arg("domain", raw, max_len=100, single_line=True).strip())
+        if dom != safe_filename(dom):
+            raise OpError("invalid_argument", "domain : caractères interdits dans un nom de dossier.")
+        known = sorted(
+            f[len(root) + 1 :] for f in visible if f.startswith(root + "/") and "/" not in f[len(root) + 1 :]
+        )
+        same = [d for d in known if _fold(d) == _fold(dom)]
+        return (dom if dom in same or not same else same[0]), known
+
     def create_project(
         self, p: Principal, domain: object, name: object, memento_id: object, areas: object, request_id: str
     ) -> OpResult:
         """Dossier ``<root>/<domaine>/<nom>`` et ses trois notes, à partir des modèles : tout ou rien."""
-        cfg = self.svc.settings.projects
-        dom_raw = _str_arg("domain", domain, max_len=100, single_line=True).strip()
-        dom = next((d for d in cfg.domains if d.casefold() == paths.nfc(dom_raw).casefold()), None)
-        if dom is None:
-            raise OpError("invalid_argument", f"domain inconnu (valeurs : {', '.join(cfg.domains)}).")
+        root, visible = self.svc.runtime.projects_root(), self._visible_folders(p)
+        dom, domains = self._domain_folder(domain, root, visible)
         nm = paths.nfc(_str_arg("name", name, max_len=PROJECT_NAME_MAX, single_line=True).strip())
         if nm != safe_filename(nm):
             raise OpError("invalid_argument", "name : caractères interdits dans un nom de dossier.")
@@ -401,9 +414,9 @@ class StructureOps(Operations):
             area_links.append(a if a.startswith("[[") else f"[[{a}]]")
         if "tree" not in p.scope.caps:
             raise OpError("forbidden", "Créer un projet crée un dossier : capacité Arborescence requise.")
-        dest = f"{cfg.root}/{dom}/{nm}"
+        dest = f"{root}/{dom}/{nm}"
         target = self.svc.vault.primary
-        to_create, _ = self._target_folder(p, target, dest, self._visible_folders(p))
+        to_create, _ = self._target_folder(p, target, dest, visible)
         if not to_create:
             raise OpError("conflict", f"Le dossier du projet existe déjà : {dest}.")
         category = self._category_for_new(p, dest)
@@ -434,9 +447,7 @@ class StructureOps(Operations):
             if mid is None:
                 fields.pop("memento_id", None)
             fields["projects"] = fields.get("projects") or [nm]
-            d = policy.frontmatter_update(
-                fields, self._extra_protected(), domains=self._domains(), types=policy.NOTE_TYPES
-            )
+            d = policy.frontmatter_update(fields, self._extra_protected(), types=policy.NOTE_TYPES)
             if not d.allowed:
                 raise OpError("invalid_argument", f"Modèle « {tpl_name} » : {d.reason}.")
             if p.scope.projects_allow is not None and not set(fields["projects"]) & p.scope.projects_allow:
@@ -482,6 +493,8 @@ class StructureOps(Operations):
         )
         out: dict[str, Any] = {
             "folder": dest,
+            "domain": dom,
+            "domain_created": dom not in domains,
             "notes": notes,
             "status": status,
             "category": category,
@@ -489,6 +502,11 @@ class StructureOps(Operations):
             "commit": sha,
         }
         guidance = []
+        if dom not in domains:
+            guidance.append(
+                f"Nouveau dossier de domaine créé : « {dom} » (déjà présents : {', '.join(domains) or 'aucun'}). "
+                "Vérifie que c'est le nom exact du domaine dans Memento ; sinon, signale-le à l'utilisateur."
+            )
         if unknown:
             guidance.append(f"Champs des modèles laissés tels quels : {', '.join(sorted(unknown))}.")
         if category is None:

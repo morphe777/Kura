@@ -182,12 +182,9 @@ class Operations:
             raise not_found()
         return nf
 
-    def _domains(self) -> tuple[str, ...]:
-        return tuple(self.svc.settings.projects.domains)
-
     def _obsidian_uri(self, rel: str) -> str | None:
         """Lien ``obsidian://`` d'une note du vault principal (E86) ; None sans ``vault.obsidian_name``."""
-        name = self.svc.settings.vault.obsidian_name
+        name = self.svc.runtime.obsidian_name()
         if not name or paths.split_source(rel)[0] != paths.PRIMARY_SOURCE:
             return None
         return f"obsidian://open?vault={quote(name, safe='')}&file={quote(rel[:-3], safe='')}"
@@ -798,7 +795,7 @@ class Operations:
             raise OpError("invalid_argument", "fields doit être un objet.")
 
         def mutate(nf: NoteFile) -> str:
-            d = policy.frontmatter_update(fields, self._extra_protected(), domains=self._domains())
+            d = policy.frontmatter_update(fields, self._extra_protected())
             if not d.allowed:
                 raise OpError(d.code.value, d.reason[:1].upper() + d.reason[1:] + ".")
             assert nf.text is not None
@@ -926,7 +923,7 @@ class Operations:
         fields_check: dict[str, object] = {"type": type or "note", "projects": projects or [], "tags": tags or []}
         if domain is not None:
             fields_check["domain"] = domain
-        fd = policy.frontmatter_update(fields_check, domains=self._domains(), types=policy.NOTE_TYPES)
+        fd = policy.frontmatter_update(fields_check, types=policy.NOTE_TYPES)
         if not fd.allowed:
             raise OpError("invalid_argument", fd.reason[:1].upper() + fd.reason[1:] + ".")
         free: dict[str, Any] = {}

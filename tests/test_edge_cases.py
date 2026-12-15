@@ -248,17 +248,17 @@ def test_create_note_validation_and_domain(env):
     assert code(create, title="")[0] == "invalid_argument"
     assert code(create, title="a\nb")[0] == "invalid_argument"
     assert code(create, type="roman")[0] == "invalid_argument"
-    assert code(create, domain="cuisine")[0] == "invalid_argument"
+    assert code(create, domain="a\nb")[0] == "invalid_argument"  # E92 : domaine libre, sur une ligne
     # E70 : un agent ne choisit pas la catégorie ; clés libres acceptées, kura_* et champs nommés refusés.
     assert code(create, frontmatter={"kura_category": "health"})[0] == "forbidden"
     assert code(create, frontmatter={"created": "x"})[0] == "forbidden"
     assert code(create, frontmatter={"type": "note"})[0] == "invalid_argument"
     assert code(create, frontmatter=["x"])[0] == "invalid_argument"
-    r = create(title="Avec domaine", domain="tech", tags=["a"], projects=None)
+    r = create(title="Avec domaine", domain="cuisine", tags=["a"], projects=None)
     path = r.data["path"]
     assert path.startswith("0. Inbox-Agents/")
     nf = svc.vault.read(path)
-    assert nf.parsed.frontmatter["domain"] == "tech" and nf.parsed.frontmatter["kura_agent_edit"] is True
+    assert nf.parsed.frontmatter["domain"] == "cuisine" and nf.parsed.frontmatter["kura_agent_edit"] is True
     # noms de fichiers sûrs
     assert safe_filename("../../etc/passwd") == "etc passwd"
     assert safe_filename("   ") == "note"

@@ -651,6 +651,8 @@
    "shape": {
     "category": "null",
     "commit": "str",
+    "domain": "str",
+    "domain_created": "bool",
     "folder": "str",
     "guidance": [
      "str"
@@ -4617,7 +4619,7 @@
          }
         ],
         "default": null,
-        "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+        "description": "Domaine : nom exact dans Memento, jamais inventé.",
         "title": "Domain"
        },
        "folder": {
@@ -5898,7 +5900,7 @@
           }
          ],
          "default": null,
-         "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+         "description": "Domaine : nom exact dans Memento, jamais inventé.",
          "title": "Domain"
         },
         "folder": {
@@ -6312,7 +6314,7 @@
          }
         ],
         "default": null,
-        "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+        "description": "Domaine : nom exact dans Memento, jamais inventé.",
         "title": "Domain"
        },
        "folder": {
@@ -6415,7 +6417,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
      },
-     "description": "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir des modèles. status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence. Kura ne fait pas : ne crée pas le projet dans Memento ; ne crée pas les Areas citées.",
+     "description": "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir des modèles. Les domaines viennent de Memento : le dossier du domaine est créé s'il manque (domain_created). status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence. Kura ne fait pas : ne crée pas le projet dans Memento ; ne crée pas les Areas citées.",
      "inputSchema": {
       "properties": {
        "areas": {
@@ -6435,7 +6437,7 @@
         "title": "Areas"
        },
        "domain": {
-        "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+        "description": "Domaine : nom exact lu dans Memento (list_domains), jamais inventé.",
         "title": "Domain",
         "type": "string"
        },
@@ -7778,7 +7780,7 @@
           }
          ],
          "default": null,
-         "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+         "description": "Domaine : nom exact dans Memento, jamais inventé.",
          "title": "Domain"
         },
         "folder": {
@@ -8094,7 +8096,7 @@
       "read_only": true
      },
      {
-      "description": "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir des modèles. status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence. Kura ne fait pas : ne crée pas le projet dans Memento ; ne crée pas les Areas citées.",
+      "description": "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir des modèles. Les domaines viennent de Memento : le dossier du domaine est créé s'il manque (domain_created). status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence. Kura ne fait pas : ne crée pas le projet dans Memento ; ne crée pas les Areas citées.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
@@ -8115,7 +8117,7 @@
          "title": "Areas"
         },
         "domain": {
-         "description": "Domaine, de la liste configurée dans Kura (une erreur la rappelle).",
+         "description": "Domaine : nom exact lu dans Memento (list_domains), jamais inventé.",
          "title": "Domain",
          "type": "string"
         },

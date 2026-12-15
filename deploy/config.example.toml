@@ -16,8 +16,7 @@ rescan_seconds = 60
 [projects]                  # create_project, get_template
 root = "1. Projects"
 templates_dir = "9. System/Templates"
-# Domaines acceptés par create_project ET par le champ domain des notes (une seule liste).
-domains = ["tech", "securite", "perso", "finance", "sante", "admin"]
+# Pas de liste de domaines : les agents prennent leur nom dans Memento, Kura crée le dossier manquant.
 
 [git]
 enabled = true

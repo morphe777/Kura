@@ -128,6 +128,10 @@ class SettingsBody(Body):
     inbox_alert_threshold: Num = None
     extra_excludes: list[str] | str = []
     archive_dirs: list[str] | str | None = None
+    obsidian_name: str | None = None
+    guide_path: str | None = None
+    projects_root: str | None = None
+    templates_dir: str | None = None
     protected_fields: list[str] | str | None = None
     auto_frontmatter: bool | None = None
     ip_controls: bool | None = None

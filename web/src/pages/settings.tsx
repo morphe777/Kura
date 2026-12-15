@@ -57,6 +57,10 @@ function initial(d: Any) {
     rescan_seconds: String(d.rescan_seconds),
     extra_excludes: d.extra_excludes.join('\n'),
     archive_dirs: d.archive_dirs.join('\n'),
+    obsidian_name: d.obsidian_name,
+    guide_path: d.guide_path,
+    projects_root: d.projects_root,
+    templates_dir: d.templates_dir,
     protected_fields: d.protected_fields.join('\n'),
     auto_frontmatter: d.auto_frontmatter,
     ip_controls: d.ip_controls,
@@ -169,7 +173,7 @@ function SettingsForm({ data }: { data: Any }) {
                 <Info k="settings_vault" />
               </h2>
               <p className="meta">
-                Dossier d'arrivée des agents, dossiers ignorés et fréquence du scan de l'index.
+                Dossiers utilisés par les agents, dossiers ignorés et fréquence du scan de l'index.
               </p>
             </div>
             <div className="pair">
@@ -191,6 +195,49 @@ function SettingsForm({ data }: { data: Any }) {
                   value={f.inbox_alert_threshold}
                   onChange={set('inbox_alert_threshold')}
                   inputMode="numeric"
+                />
+              </label>
+            </div>
+            <div className="pair">
+              <label htmlFor="f-obs">
+                <Lbl text="Nom du vault dans Obsidian" k="obsidian_name" />
+                <input
+                  id="f-obs"
+                  name="obsidian_name"
+                  value={f.obsidian_name}
+                  onChange={set('obsidian_name')}
+                />
+              </label>
+              <label htmlFor="f-guide">
+                <Lbl text="Guide des agents" k="guide_path" />
+                <input
+                  id="f-guide"
+                  name="guide_path"
+                  value={f.guide_path}
+                  onChange={set('guide_path')}
+                  placeholder={data.guide_file}
+                />
+              </label>
+            </div>
+            <div className="pair">
+              <label htmlFor="f-proj">
+                <Lbl text="Dossier des projets" k="projects_root" />
+                <input
+                  id="f-proj"
+                  name="projects_root"
+                  value={f.projects_root}
+                  onChange={set('projects_root')}
+                  required
+                />
+              </label>
+              <label htmlFor="f-tpl">
+                <Lbl text="Dossier des modèles" k="templates_dir" />
+                <input
+                  id="f-tpl"
+                  name="templates_dir"
+                  value={f.templates_dir}
+                  onChange={set('templates_dir')}
+                  required
                 />
               </label>
             </div>

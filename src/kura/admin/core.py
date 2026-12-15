@@ -698,6 +698,11 @@ class AdminCore:
             "inbox_alert_threshold": rt.inbox_alert_threshold(),
             "extra_excludes": list(rt.get("extra_excludes", [])),
             "archive_dirs": list(rt.archive_dirs()),
+            "obsidian_name": rt.obsidian_name(),
+            "guide_path": rt.guide_path(),
+            "guide_file": svc.settings.vault.guide_file,
+            "projects_root": rt.projects_root(),
+            "templates_dir": rt.templates_dir(),
             "builtin_excludes": list(svc.settings.effective_excludes()),
             "core_protected": [f"{policy.KURA_PREFIX}*", *sorted(policy.PROTECTED_FIELDS)],
             "protected_fields": list(rt.protected_fields()),
@@ -747,6 +752,9 @@ class AdminCore:
                 values["protected_fields"] = lines(d.get("protected_fields"))
             if "archive_dirs" in d:
                 values["archive_dirs"] = lines(d.get("archive_dirs"))
+            for k in ("obsidian_name", "guide_path", "projects_root", "templates_dir"):  # E91
+                if d.get(k) is not None:
+                    values[k] = str(d[k])
             if "auto_frontmatter" in d:
                 values["auto_frontmatter"] = bool(d["auto_frontmatter"])
             if "trusted_proxies" in d:

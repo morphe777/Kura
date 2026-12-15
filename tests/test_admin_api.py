@@ -680,6 +680,12 @@ async def test_e77_settings_update_and_password_change(env):
         assert r.status_code == 200 and r.json() == {"ok": True, "restart_needed": False}
         r = await a.put("/settings", base | {"archive_dirs": ["**/Vieux/**"]})  # E89
         assert r.status_code == 200 and (await a.get("/settings")).json()["archive_dirs"] == ["**/Vieux/**"]
+        new = {"obsidian_name": "Coffre", "guide_path": "R.md", "projects_root": "P", "templates_dir": "T"}  # E91
+        assert (await a.put("/settings", base | new)).status_code == 200
+        assert (await a.put("/settings", base)).status_code == 200  # champs absents : conservés
+        got = (await a.get("/settings")).json()
+        assert {k: got[k] for k in new} == new
+        assert (await a.put("/settings", base | {"projects_root": "../x"})).status_code == 400
         assert svc.runtime.default_limits().rate_per_min == 30 and "Archive/**" in svc.runtime.excludes()
         for bad in ({"inbox_dir": "../x"}, {"audit_retention_days": "5"}, {"agent_allowed_cidrs": ["pas-un-cidr"]},
                     {"rate_per_min": "0x1"}, {"rate_per_min": ""}):  # fmt: skip

@@ -117,7 +117,7 @@ class Vault:
         excludes: Callable[[], tuple[str, ...]],
         inbox_dir: Callable[[], str],
         guide_file: str = "_Agents.md",
-        guide_path: str = "",
+        guide_path: Callable[[], str] = lambda: "",
         name: str = paths.PRIMARY_SOURCE,
         writable: bool = True,
         default_sensitivity: str | None = None,
@@ -131,7 +131,7 @@ class Vault:
         self._excludes = excludes
         self._inbox_dir = inbox_dir
         self.guide_file = guide_file
-        self.guide_path = guide_path
+        self._guide_path = guide_path
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -231,7 +231,7 @@ class Vault:
         return None
 
     def guide_candidates(self) -> list[str]:
-        return [g for g in dict.fromkeys((self.guide_path, self.guide_file)) if g]
+        return [g for g in dict.fromkeys((self._guide_path(), self.guide_file)) if g]
 
     # -- écriture -----------------------------------------------------------------------
     def atomic_write(self, disk: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:

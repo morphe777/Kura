@@ -51,8 +51,17 @@ EDITABLE_SETTINGS = (
     "ip_controls",
     "trusted_proxies",
     "rescan_seconds",
+    "obsidian_name",
+    "guide_path",
+    "projects_root",
+    "templates_dir",
 )
 
+PATH_SETTINGS = {
+    "guide_path": "guide des agents",
+    "projects_root": "dossier des projets",
+    "templates_dir": "dossier des modèles",
+}
 DEFAULT_INBOX_ALERT = 20
 READS = ("read_note", "get_template")  # outils qui renvoient une note entière (coupe-circuit)
 FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")  # notes en attente dans l'Inbox des agents avant alerte (E56)
@@ -84,6 +93,19 @@ class Runtime:
     def archive_dirs(self) -> tuple[str, ...]:
         """Globs des archives (E89) : réglage de l'admin, sinon ``[vault] archive_dirs``."""
         return tuple(str(x) for x in self.get("archive_dirs", self.settings.vault.archive_dirs))
+
+    def obsidian_name(self) -> str:
+        """Nom du vault dans Obsidian (E86, E91) ; vide = pas de lien ``obsidian://``."""
+        return str(self.get("obsidian_name", self.settings.vault.obsidian_name))
+
+    def guide_path(self) -> str:
+        return str(self.get("guide_path", self.settings.vault.guide_path))
+
+    def projects_root(self) -> str:
+        return str(self.get("projects_root", self.settings.projects.root))
+
+    def templates_dir(self) -> str:
+        return str(self.get("templates_dir", self.settings.projects.templates_dir))
 
     def inbox_dir(self) -> str:
         return str(self.get("inbox_dir", self.settings.vault.inbox_dir))
@@ -144,6 +166,20 @@ class Runtime:
                     raise ValueError("INBOX_DIR invalide") from e
                 if dir_excluded(rel, self.excludes()):
                     raise ValueError("INBOX_DIR est exclu")
+                clean[k] = rel
+            elif k == "obsidian_name":
+                if not isinstance(v, str) or len(v.strip()) > 200 or not v.strip().isprintable():
+                    raise ValueError("nom du vault Obsidian : une ligne, 200 caractères au plus")
+                clean[k] = v.strip()
+            elif k in ("guide_path", "projects_root", "templates_dir"):
+                label = PATH_SETTINGS[k]
+                try:
+                    # Guide vide : repli sur ``guide_file``, à la racine (E79).
+                    rel = validate_rel(v.strip().rstrip("/"), allow_empty=k == "guide_path")
+                except InvalidPath as e:
+                    raise ValueError(f"{label} : chemin invalide ({e.reason})") from e
+                if k == "guide_path" and rel and not rel.endswith(".md"):
+                    raise ValueError(f"{label} : une note .md est attendue")
                 clean[k] = rel
             elif k in ("extra_excludes", "archive_dirs"):
                 if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in v):
@@ -250,7 +286,7 @@ def build_services(settings: Settings) -> Services:
         excludes=runtime.excludes,
         inbox_dir=runtime.inbox_dir,
         guide_file=settings.vault.guide_file,
-        guide_path=settings.vault.guide_path,
+        guide_path=runtime.guide_path,
     )
     vaults = [primary]
     git = GitWriter(settings.git, settings.vault.path, settings.storage.data_dir / "git.lock", db, alerts)

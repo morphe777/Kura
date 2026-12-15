@@ -26,8 +26,7 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-from kura.paths import BAD_NAME_RE, validate_rel
-from kura.policy import DOMAINS
+from kura.paths import validate_rel
 
 DEFAULT_CONFIG_PATH = "/config/config.toml"
 
@@ -65,27 +64,15 @@ class VaultConfig(BaseModel):
 
 
 class ProjectsConfig(BaseModel):
-    """Projets créés par ``create_project`` (E84)."""
+    """Projets créés par ``create_project`` (E84). Les domaines viennent de Memento : aucune liste ici (E92)."""
 
     root: str = "1. Projects"
     templates_dir: str = "9. System/Templates"
-    # Domaines acceptés : dossiers de ``root`` ET valeurs du champ ``domain`` (une seule liste, E88).
-    domains: list[str] = Field(default_factory=lambda: list(DOMAINS))
 
     @field_validator("root", "templates_dir")
     @classmethod
     def _check_dir(cls, v: str) -> str:
         return validate_rel(v.rstrip("/"))
-
-    @field_validator("domains")
-    @classmethod
-    def _check_domains(cls, v: list[str]) -> list[str]:
-        for d in v:
-            if not d.strip() or d != d.strip() or d.startswith(".") or len(d) > 100 or BAD_NAME_RE.search(d):
-                raise ValueError(f"projects.domains : nom de dossier invalide : {d!r}")
-        if len({d.casefold() for d in v}) != len(v):
-            raise ValueError("projects.domains : doublon")
-        return v
 
 
 # Noms de source : minuscules, chiffres, - et _ (2 à 32 caractères). « vault » = vault principal.

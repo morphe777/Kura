@@ -98,8 +98,6 @@ NOTE_TYPES: Final[tuple[str, ...]] = (
 )
 # Types encore lus, cherchés et gardés sur une note existante, mais refusés à la création (E80).
 LEGACY_TYPES: Final[tuple[str, ...]] = ("diagram",)
-# Valeurs par défaut de ``[projects] domains`` (E88).
-DOMAINS: Final[tuple[str, ...]] = ("tech", "securite", "perso", "finance", "sante", "admin")
 
 ALWAYS_TOOLS: Final[frozenset[str]] = frozenset(
     {"whoami", "get_guide", "get_coherence_rules", "list_categories", "list_folders"}
@@ -419,12 +417,11 @@ def frontmatter_update(
     fields: Mapping[str, object],
     extra_protected: Iterable[str] = (),
     *,
-    domains: tuple[str, ...] = DOMAINS,
     types: tuple[str, ...] = NOTE_TYPES + LEGACY_TYPES,
 ) -> Decision:
     """Clés posées par un agent (E70) : toute clé libre hors champs protégés et ``kura_*``.
-    ``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62) ; ``domains`` :
-    domaines configurés (E88) ; ``types`` : types acceptés (création : sans les anciens, E80)."""
+    ``extra_protected`` : champs protégés en plus, réglés dans l'administration (E62) ; ``types`` :
+    types acceptés (création : sans les anciens, E80). ``domain`` est libre : Memento fait foi (E92)."""
     if not fields:
         return Decision.deny(Code.INVALID_ARGUMENT, "aucun champ fourni")
     if len(fields) > MAX_FM_FIELDS:
@@ -436,7 +433,7 @@ def frontmatter_update(
     for k, v in fields.items():
         if not FREE_KEY_RE.match(k):
             return Decision.deny(Code.INVALID_ARGUMENT, f"nom de clé invalide : {k[:64]!r}")
-        err = _check_field_value(k, v, domains, types)
+        err = _check_field_value(k, v, types)
         if err:
             return Decision.deny(Code.INVALID_ARGUMENT, err)
     return Decision.ok()
@@ -445,7 +442,7 @@ def frontmatter_update(
 _SCALAR = (str, int, float, bool)
 
 
-def _check_field_value(key: str, value: object, domains: tuple[str, ...], types: tuple[str, ...]) -> str | None:
+def _check_field_value(key: str, value: object, types: tuple[str, ...]) -> str | None:
     if key in ("projects", "tags"):
         if not isinstance(value, list) or not all(isinstance(x, str) and 0 < len(x) <= 100 for x in value):
             return f"{key} doit être une liste de chaînes (≤ 100 caractères)"
@@ -457,8 +454,6 @@ def _check_field_value(key: str, value: object, domains: tuple[str, ...], types:
             return f"{key} doit être une chaîne"
         if key == "type" and value not in types:
             return f"type inconnu (valeurs : {', '.join(NOTE_TYPES)})"
-        if key == "domain" and value not in domains:
-            return f"domain inconnu (valeurs : {', '.join(domains)})"
     if isinstance(value, list):
         if len(value) > 50 or not all(isinstance(x, _SCALAR) for x in value):
             return f"{key} : liste de 50 valeurs simples au plus"

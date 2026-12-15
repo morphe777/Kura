@@ -242,7 +242,7 @@ TOOLS: tuple[ToolDef, ...] = (
             Param("content", str, "Corps Markdown."),
             Param("type", str, " | ".join(policy.NOTE_TYPES), "note"),
             Param("projects", list[str] | None, "Projets, ex. ['genki'].", None),
-            Param("domain", str | None, "Domaine, de la liste configurée dans Kura (une erreur la rappelle).", None),
+            Param("domain", str | None, "Domaine : nom exact dans Memento, jamais inventé.", None),
             Param("tags", list[str] | None, "Tags.", None),
             Param("folder", str | None, "Dossier cible, ex. '2. Areas/Santé' (voir list_folders).", None),
             Param("source", str | None, "Source où créer (défaut : vault principal ; voir whoami).", None),
@@ -331,10 +331,11 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef(
         "create_project",
         "Crée un projet : son dossier (domaine / nom) et trois notes (page principale, Décisions, Journal) à partir "
-        "des modèles. status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence.",
+        "des modèles. Les domaines viennent de Memento : le dossier du domaine est créé s'il manque (domain_created). "
+        "status = active avec memento_id, idea sans. Demande Création et la capacité Arborescence.",
         lambda o, p, rid, a: o.create_project(p, request_id=rid, **a),
         (
-            Param("domain", str, "Domaine, de la liste configurée dans Kura (une erreur la rappelle)."),
+            Param("domain", str, "Domaine : nom exact lu dans Memento (list_domains), jamais inventé."),
             Param("name", str, "Nom du projet (80 caractères max)."),
             Param("memento_id", str | None, "Identifiant du projet dans Memento.", None),
             Param("areas", list[str] | None, "Areas liées, ex. ['Santé'] (écrites en [[liens]]).", None),

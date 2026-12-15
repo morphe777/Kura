@@ -2,6 +2,17 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.10.0] - 2026-12-15
+
+### Added
+- *Administration › Settings › Vault*: vault name in Obsidian, agents' guide, projects folder and templates folder.
+  Applied without a restart; `config.toml` only gives the starting values.
+
+### Changed
+- **No more list of domains in Kura**: agents take the exact name from Memento. `create_project` reuses the domain's
+  folder even if case or accents differ, or creates it and says so (`domain_created`). The `domain` field of a note is
+  free. `projects.domains` in `config.toml` is ignored and can be removed.
+
 ## [0.9.1] - 2026-12-15
 
 ### Changed

@@ -130,6 +130,21 @@ test('catégories : nom technique proposé depuis le libellé', async ({ page })
   await expect(page.getByRole('cell', { name: 'Sécurité Été', exact: true })).toBeVisible();
 });
 
+test('réglages : nom du vault et dossier des projets enregistrés depuis l’administration (E91)', async ({
+  page,
+}) => {
+  await page.goto('/admin/');
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Administration' }).click();
+  await page.locator('#f-obs').fill('Coffre');
+  await page.locator('#f-proj').fill('2. Areas');
+  await page.getByRole('button', { name: 'Enregistrer' }).first().click();
+  await expect(page.getByText('Enregistré.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#f-obs')).toHaveValue('Coffre');
+  await expect(page.locator('#f-proj')).toHaveValue('2. Areas');
+});
+
 test('réglages : barre Enregistrer, tout ou rien, source à ajouter', async ({ page }) => {
   await loggedIn(page);
   await page.getByRole('link', { name: 'Administration' }).click();

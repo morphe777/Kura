@@ -21,6 +21,19 @@ HELP: dict[str, str] = {
     "- `search_notes` cherche dans les notes actives, `search_archives` dans ces dossiers seulement\n"
     "- Un glob par ligne, ex. `4. Archives/**`, ou `**/Archives/**` pour tous les dossiers de ce nom\n"
     "- Ne change aucun droit",
+    "obsidian_name": "Nom du vault **tel qu'Obsidian l'affiche**.\n"
+    "- Ajoute un lien `obsidian://` aux réponses données aux agents\n"
+    "- Vide : pas de lien",
+    "guide_path": "Note des **règles d'usage** servie aux agents par `get_guide`.\n"
+    "- Chemin depuis la racine du vault, ex. `9. System/_Agents.md`\n"
+    "- **Lisible par tous les jetons**, quels que soient leurs droits\n"
+    "- Vide ou note absente : le guide à la racine est servi",
+    "projects_root": "Dossier où `create_project` range les projets : `dossier / domaine / projet`.\n"
+    "- Il doit **déjà exister** dans le vault\n"
+    "- Les **domaines viennent de Memento** : rien à régler ici\n"
+    "- Un domaine nouveau crée son dossier ; un domaine renommé dans Memento ne renomme pas le dossier",
+    "templates_dir": "Dossier des **modèles** de notes, utilisé par `create_project` et `get_template`.\n"
+    "- Les agents les lisent avec leurs propres droits",
     "inbox_dir": "Dossier où arrivent les notes créées **sans dossier précisé**.\n"
     "- Les agents doivent plutôt choisir le bon dossier (`list_folders`)\n"
     "- Créé s'il manque",
