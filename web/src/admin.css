@@ -75,18 +75,23 @@ footer a.foot-ko:hover { text-decoration: underline; }
 footer .foot-reload { height: auto; min-height: 0; padding: var(--s-1) var(--s-3); border-radius: 999px; font-size: var(--fs-xs);
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); font-weight: 600; cursor: pointer; }
 footer .foot-reload:hover { background: var(--accent); color: var(--surface); }
-.changelog { text-align: left; font-size: .875rem; line-height: 1.45; }
-.changelog .release { padding: var(--s-4) 0; }
+/* Fenêtre « Nouveautés » : mêmes police (Geist), largeur et styles que Classy (E90). */
+.modal.news { max-width: 672px; max-height: 80vh; padding: 16px; font-family: "Geist Variable", sans-serif; font-size: 14px; line-height: 20px; }
+.modal.news h2 { font-size: 16px; line-height: 1; font-weight: 500; margin-bottom: 16px; }
+.modal.news .modal-close { top: 4px; right: 4px; }
+.changelog { text-align: left; }
+.changelog .release { padding: 16px 0; }
 .changelog .release:first-child { padding-top: 0; }
 .changelog .release + .release { border-top: 1px solid var(--line); }
-.changelog h3 { font-size: 1rem; font-weight: 600; margin: 0; }
-.changelog h3 .date { margin-left: var(--s-2); font-size: .875rem; font-weight: 400; color: var(--muted); }
-.changelog h4 { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .025em; margin: var(--s-3) 0 6px; }
+.changelog h3 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
+.changelog h3 .date { margin-left: 8px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.changelog h4 { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .025em; margin: 12px 0 6px; }
 .changelog p { margin: 6px 0 0; }
-.changelog ul { list-style: disc; padding-left: var(--s-4); margin: 0; }
+.changelog ul { list-style: disc; padding-left: 0; margin: 0 0 0 16px; }
 .changelog li { margin: 0; }
 .changelog li + li { margin-top: 2px; }
-.changelog-all { font-size: .875rem; }
+.changelog code { font-size: .85em; padding: 0 4px; }
+.changelog-all { font-size: 14px; }
 @media (max-width: 600px) { main { padding: var(--s-4); } }
 
 /* ---- En-tête : marque à gauche, actions à droite, menu aligné sur le bord des cartes ------- */

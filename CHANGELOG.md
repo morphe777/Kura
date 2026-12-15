@@ -5,7 +5,8 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 ## [0.9.1] - 2026-12-15
 
 ### Changed
-- *What's new*: easier to read. The five latest versions at once, the date next to the version, a narrower window.
+- *What's new*: easier to read. The five latest versions at once, the date next to the version, a narrower window,
+  and the Geist font (SIL Open Font License, bundled: no network call).
 
 ### Fixed
 - *What's new*: code inside bold text showed its backquotes.

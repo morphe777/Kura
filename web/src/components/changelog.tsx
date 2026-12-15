@@ -1,5 +1,6 @@
 // Fenêtre « Nouveautés » (E78) : le CHANGELOG du dépôt, embarqué au build (aucun appel réseau),
 // chargé à la demande. Rendu Markdown minimal en éléments React (aucun HTML injecté).
+import '@fontsource-variable/geist';
 import { useEffect, useState } from 'react';
 import { Modal } from './ui.tsx';
 
@@ -119,7 +120,7 @@ export function ChangelogModal({ onClose }: { onClose: () => void }) {
   }, []);
   const shown = all ? releases : releases?.slice(0, LATEST);
   return (
-    <Modal title="Nouveautés" onClose={onClose}>
+    <Modal title="Nouveautés" className="news" onClose={onClose}>
       <div className="changelog">
         {shown ? (
           shown.map((r) => <ReleaseView key={r.version} r={r} />)

@@ -127,11 +127,13 @@ export function Loading() {
 export function Modal({
   title,
   wide,
+  className,
   onClose,
   children,
 }: {
   title: string;
   wide?: boolean;
+  className?: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -150,7 +152,7 @@ export function Modal({
       }}
     >
       <div
-        className={`modal card${wide ? ' wide' : ''}`}
+        className={`modal card${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
