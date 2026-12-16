@@ -1,9 +1,9 @@
 // Arborescence (E53), notes non classées, conflits signalés par les agents.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { flash } from '../components/flash.ts';
-import { Dt, EmptyState, ErrorBanner, Info, Loading, Status } from '../components/ui.tsx';
+import { Confirm, Dt, EmptyState, ErrorBanner, Info, Loading, Status } from '../components/ui.tsx';
 import { get, patch, put, qs } from '../lib/api.ts';
 import { useCategories, useMeta } from '../lib/hooks.ts';
 
@@ -35,9 +35,18 @@ export function FoldersPage() {
 function Folders({ data }: { data: Any }) {
   const cats = useCatLabels();
   const qc = useQueryClient();
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(data.rows.map((r: Any) => [r.path, ownName(r.own, cats.list)])),
+  // Seuls les choix en attente sont gardés ici : le reste vient toujours du serveur (E93).
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const saved: Record<string, string> = Object.fromEntries(
+    data.rows.map((r: Any) => [r.path, ownName(r.own, cats.list)]),
   );
+  const pending = Object.fromEntries(Object.entries(edits).filter(([p, v]) => v !== (saved[p] ?? '')));
+  const dirty = Object.keys(pending).length > 0;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+    enableBeforeUnload: () => dirty,
+    withResolver: true,
+  });
   const [error, setError] = useState<unknown>(null);
   const inbox = Object.values(data.inbox as Record<string, number>).reduce((a, b) => a + b, 0);
   const an = data.anomalies;
@@ -81,13 +90,15 @@ function Folders({ data }: { data: Any }) {
       </section>
 
       <form
-        className="card flush form"
+        className="form tree-form"
         id="dossiers"
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            await put('/folders', { values });
+            setError(null);
+            await put('/folders', { values: pending });
             await qc.invalidateQueries({ queryKey: ['folders'] });
+            setEdits({});
             flash('Catégories des dossiers enregistrées.', '/folders');
             window.scrollTo(0, 0);
           } catch (err) {
@@ -96,14 +107,14 @@ function Folders({ data }: { data: Any }) {
           }
         }}
       >
-        <div className="card-head">
-          <h2 className="lbl">
-            Dossiers
-            <Info k="folders_table" />
-          </h2>
-        </div>
-        {data.rows.length ? (
-          <>
+        <section className="card flush">
+          <div className="card-head">
+            <h2 className="lbl">
+              Dossiers
+              <Info k="folders_table" />
+            </h2>
+          </div>
+          {data.rows.length ? (
             <div className="scroll">
               <table className="tree fixed">
                 <colgroup>
@@ -146,8 +157,8 @@ function Folders({ data }: { data: Any }) {
                         <select
                           name={`cat:${r.path}`}
                           aria-label={`Catégorie de ${r.path}`}
-                          value={values[r.path] ?? ''}
-                          onChange={(e) => setValues({ ...values, [r.path]: e.target.value })}
+                          value={edits[r.path] ?? saved[r.path] ?? ''}
+                          onChange={(e) => setEdits({ ...edits, [r.path]: e.target.value })}
                         >
                           <option value="">{r.inherited_from ? '(héritée)' : '—'}</option>
                           {cats.list.map((c) => (
@@ -180,16 +191,27 @@ function Folders({ data }: { data: Any }) {
                 </tbody>
               </table>
             </div>
-            <div className="card-body">
-              <div className="form-actions sticky">
-                <button type="submit">Enregistrer</button>
-              </div>
-            </div>
-          </>
-        ) : (
-          <EmptyState title="Aucun dossier">Le prochain scan de l'index les relèvera.</EmptyState>
+          ) : (
+            <EmptyState title="Aucun dossier">Le prochain scan de l'index les relèvera.</EmptyState>
+          )}
+        </section>
+        {data.rows.length > 0 && (
+          <div className={`savebar${dirty ? ' dirty' : ''}`}>
+            <span className="meta">{dirty ? 'Modifications non enregistrées.' : 'Aucune modification.'}</span>
+            <button type="submit">Enregistrer</button>
+          </div>
         )}
       </form>
+      {blocker.status === 'blocked' && (
+        <Confirm
+          title="Quitter sans enregistrer ?"
+          detail="Les catégories choisies ne sont pas enregistrées : elles seront perdues."
+          label="Quitter sans enregistrer"
+          danger
+          onConfirm={async () => blocker.proceed()}
+          onClose={blocker.reset}
+        />
+      )}
 
       <div className="grid split-2-1" id="incoherences">
         <section className="card flush">

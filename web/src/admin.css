@@ -513,6 +513,7 @@ details.menu .menu-list > button { min-width: 120px; }
 .savebar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4);
   margin: 0; padding: var(--s-3) var(--s-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   box-shadow: 0 -4px 16px rgb(0 0 0 / .08); }
+.tree-form { max-width: none; margin-bottom: var(--s-5); }
 .savebar.dirty { border-color: var(--accent); }
 .savebar.dirty [data-dirty-msg] { color: var(--accent); font-weight: 600; }
 .savebar button { min-width: 160px; }

@@ -170,6 +170,61 @@ test('réglages : barre Enregistrer, tout ou rien, source à ajouter', async ({ 
   await expect(page.getByRole('row', { name: /docs:/ })).toContainText('au redémarrage');
 });
 
+test('arborescence : barre Enregistrer visible, rappel, confirmation avant de quitter (E93)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1180, height: 480 });
+  await loggedIn(page);
+  const nav = page.getByRole('navigation', { name: 'Navigation principale' });
+  await nav.getByRole('link', { name: 'Arborescence' }).click();
+  const select = page.locator('table.tree select').first();
+  const save = page.getByRole('button', { name: 'Enregistrer' });
+  // Haut de la page : le bas du tableau est hors de l'écran, la barre reste visible.
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Aucune modification.')).toBeVisible();
+  const before = await select.inputValue();
+  const other = before === 'Health' ? 'Finance' : 'Health';
+  await select.selectOption(other);
+  await expect(page.getByText('Modifications non enregistrées.')).toBeVisible();
+  // Revenir à la valeur d'origine : plus rien à enregistrer.
+  await select.selectOption(before);
+  await expect(page.getByText('Aucune modification.')).toBeVisible();
+  // Quitter avec un choix en attente : Annuler garde la page et le choix.
+  await select.selectOption(other);
+  const dialog = page.getByRole('dialog');
+  await nav.getByRole('link', { name: 'Audit' }).click();
+  await dialog.getByRole('button', { name: 'Annuler' }).click();
+  await expect(page).toHaveURL(/\/admin\/folders$/);
+  await expect(select).toHaveValue(other);
+  // Une ancre de la même page ne demande rien.
+  await page.getByRole('link', { name: 'Incohérences' }).click();
+  await expect(dialog).toHaveCount(0);
+  // Quitter sans enregistrer : le choix est abandonné.
+  await nav.getByRole('link', { name: 'Audit' }).click();
+  await dialog.getByRole('button', { name: 'Quitter sans enregistrer' }).click();
+  await expect(page).toHaveURL(/\/admin\/audit/);
+  await nav.getByRole('link', { name: 'Arborescence' }).click();
+  await expect(select).toHaveValue(before);
+  // Enregistrer, puis quitter sans question ; la valeur est gardée.
+  await select.selectOption(other);
+  await save.click();
+  await expect(page.getByText('Catégories des dossiers enregistrées.')).toBeVisible();
+  await expect(page.getByText('Aucune modification.')).toBeVisible();
+  await nav.getByRole('link', { name: 'Audit' }).click();
+  await expect(page).toHaveURL(/\/admin\/audit/);
+  await nav.getByRole('link', { name: 'Arborescence' }).click();
+  await expect(select).toHaveValue(other);
+  // Recharger l'onglet avec un choix en attente : avertissement du navigateur.
+  await select.selectOption(before);
+  const warned = page.waitForEvent('dialog');
+  const reload = page.reload().catch(() => null);
+  const native = await warned;
+  expect(native.type()).toBe('beforeunload');
+  await native.accept();
+  await reload;
+  await expect(select).toHaveValue(other);
+});
+
 test("audit : actions de l'admin listées, détail et filtre", async ({ page }) => {
   await loggedIn(page);
   await page.getByRole('link', { name: 'Audit' }).click();

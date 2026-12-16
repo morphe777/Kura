@@ -2,6 +2,12 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.10.1] - 2026-12-16
+
+### Fixed
+- *Folders*: the *Save* bar now stays visible at the bottom of the screen, says when changes are not saved, and leaving
+  the page with unsaved changes asks for confirmation. Only the changed folders are sent.
+
 ## [0.10.0] - 2026-12-15
 
 ### Added
