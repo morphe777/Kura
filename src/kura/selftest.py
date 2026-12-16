@@ -1,4 +1,4 @@
-"""``kura selftest fs`` : partie conteneur du test T-FS (docs/specs/06, 07 « Conteneur »).
+"""``kura selftest fs`` : partie conteneur du test T-FS (spec 06, 07 « Conteneur »).
 
 S'exécute sur un DOSSIER DE TEST (jamais le vrai vault) préparé par ``tests/tfs/tfs-host.sh`` :
 le script hôte crée ``<dir>/kura-selftest/.marker`` ; sans ce marqueur le test refuse de

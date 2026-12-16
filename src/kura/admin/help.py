@@ -1,4 +1,4 @@
-"""Bulles d'aide « i » des écrans de configuration (docs/ECARTS.md E58) : SOURCE UNIQUE des textes.
+"""Bulles d'aide « i » des écrans de configuration (E58) : SOURCE UNIQUE des textes.
 
 Mini-syntaxe (le texte est échappé avant mise en forme) :
 - ``**gras**``, ``*italique*``, ``` `code` ``` (police à chasse fixe : formules, valeurs, globs) ;

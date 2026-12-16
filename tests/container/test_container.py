@@ -1,4 +1,4 @@
-"""Tests « Conteneur » (docs/specs/07) : image réelle, options de sécurité du compose, fixtures uniquement.
+"""Tests « Conteneur » (spec 07) : image réelle, options de sécurité du compose, fixtures uniquement.
 
 Lancés par ``make test-container`` (construit l'image ``kura:dev``). Ignorés si Docker est absent
 ou si ``KURA_TEST_IMAGE`` n'est pas défini.

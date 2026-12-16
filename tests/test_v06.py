@@ -1,4 +1,4 @@
-"""Lot 0.6 (docs/ECARTS.md E70) : front matter kura_*, classifier local. Un test par règle, l'ID dans le nom."""
+"""Lot 0.6 (E70) : front matter kura_*, classifier local. Un test par règle, l'ID dans le nom."""
 
 from __future__ import annotations
 

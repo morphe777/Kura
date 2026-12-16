@@ -1,4 +1,4 @@
-"""API centrale des outils (docs/ECARTS.md E55) : UNE définition par outil, servie deux fois.
+"""API centrale des outils (E55) : UNE définition par outil, servie deux fois.
 
 - **REST** : ``GET /api/v1/tools`` (outils autorisés pour le jeton + schéma JSON des arguments),
   ``POST /api/v1/tools/<nom>`` (corps JSON = arguments), sur le port des agents, derrière le même

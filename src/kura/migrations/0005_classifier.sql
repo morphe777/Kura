@@ -1,4 +1,4 @@
--- 0.6 (docs/ECARTS.md E70) : droit « Métadonnées », données du classifier dans l'index.
+-- 0.6 (E70) : droit « Métadonnées », données du classifier dans l'index.
 
 -- Droit « meta » (Métadonnées : front matter hors kura_*) séparé de « write » (corps de la note).
 -- SQLite ne modifie pas une contrainte CHECK : la table est recréée.

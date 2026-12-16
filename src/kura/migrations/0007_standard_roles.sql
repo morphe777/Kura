@@ -1,4 +1,4 @@
--- Rôles standard (docs/ECARTS.md E72), créés UNE fois. Rôles ordinaires ensuite : modifiables,
+-- Rôles standard (E72), créés UNE fois. Rôles ordinaires ensuite : modifiables,
 -- supprimables, jamais recréés. Un rôle du même nom (sans la casse) déjà présent n'est pas touché.
 -- Lecteur, Rédacteur, Rangement : catégories de niveau 1 et 2 (non remplacées) présentes à cette
 -- migration ; jamais les niveaux 3 et 4, jamais la Suppression.

@@ -1,4 +1,4 @@
-"""Authentification des agents : jetons bearer opaques (docs/specs/02 « Authentification »).
+"""Authentification des agents : jetons bearer opaques (spec 02 « Authentification »).
 
 - Format : ``kura_`` + 43 caractères base64url (32 octets de ``secrets.token_bytes``).
 - Stockage : SHA-256 hex uniquement ; comparaison en temps constant.

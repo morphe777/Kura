@@ -1,4 +1,4 @@
--- 0.5 (docs/ECARTS.md E60 à E67) : rôles, journal des changements, liens, dates des notes.
+-- 0.5 (E60 à E67) : rôles, journal des changements, liens, dates des notes.
 
 -- Rôles (E61) : matrice catégorie × droits + capacités. Un jeton porte un ou plusieurs rôles
 -- (union des droits). La catégorie '_unclassified' désigne les notes non classées.

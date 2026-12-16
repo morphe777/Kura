@@ -1,4 +1,4 @@
-"""Étape 7 : sauvegarde / restauration, kura check, CLI de secours, selftest fs (docs/specs/05, 06, 07)."""
+"""Étape 7 : sauvegarde / restauration, kura check, CLI de secours, selftest fs (specs 05, 06, 07)."""
 
 from __future__ import annotations
 

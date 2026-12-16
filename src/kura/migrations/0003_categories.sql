@@ -1,4 +1,4 @@
--- 0.4 (docs/ECARTS.md E50, E53, E55, E57).
+-- 0.4 (E50, E53, E55, E57).
 
 -- Catalogue des catégories : Kura en est propriétaire (E50). Le niveau est VISUEL : il ne donne
 -- aucun droit (un jeton voit les catégories cochées, rien d'autre).

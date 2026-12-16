@@ -1,4 +1,4 @@
-"""Auth / transport (docs/specs/07 « Auth / transport »)."""
+"""Auth / transport (spec 07 « Auth / transport »)."""
 
 from __future__ import annotations
 

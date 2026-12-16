@@ -1,11 +1,10 @@
-"""Cohérence des données (docs/ECARTS.md E66) : SOURCE UNIQUE de ce que Kura fait et ne fait pas.
+"""Cohérence des données (E66) : SOURCE UNIQUE de ce que Kura fait et ne fait pas.
 
 Kura est la porte d'entrée de la donnée : il **autorise, refuse, trace et informe**. Il ne **répare**
 pas la cohérence (liens, classement, rangement) : c'est le travail du **classifier** (ou d'un autre
 outil). Ce module alimente :
 - la description de chaque outil MCP / REST (phrase « Kura ne fait pas … ») ;
-- l'outil ``get_coherence_rules`` (filtré par les outils du jeton) ;
-- ``docs/COHERENCE.md``, GÉNÉRÉ par :func:`markdown` (``make docs`` ; un test vérifie qu'il est à jour).
+- l'outil ``get_coherence_rules`` (filtré par les outils du jeton).
 """
 
 from __future__ import annotations
@@ -190,39 +189,3 @@ def rules(tools: frozenset[str], protected: tuple[str, ...]) -> dict[str, Any]:
         "classifier_queue": [{"id": i, "task": t, "trigger": w} for i, t, w in CLASSIFIER_QUEUE],
         "human": list(HUMAN),
     }
-
-
-def markdown() -> str:
-    """``docs/COHERENCE.md`` (généré : ne pas modifier le fichier à la main)."""
-    lines = [
-        "# Cohérence des données : ce que fait Kura, ce qui doit être fait ailleurs",
-        "",
-        "> Fichier **généré** depuis `src/kura/coherence.py` (`make docs`). Ne pas le modifier à la main.",
-        "> Les agents reçoivent les mêmes informations : description de chaque outil et `get_coherence_rules`.",
-        "",
-        "## Principes",
-        "",
-        *[f"- {p}" for p in PRINCIPLES],
-        "",
-        "## Outil par outil",
-        "",
-        "| Outil | Kura fait | Kura ne fait pas | À faire ailleurs |",
-        "|---|---|---|---|",
-        *[f"| `{n}` | {c.does} | {c.does_not or '—'} | {c.elsewhere or '—'} |" for n, c in TOOLS.items()],
-        "",
-        "## File de travail du classifier",
-        "",
-        "Le classifier passe une fois par jour sur `list_changes(hours=24)`, plus les listes d'anomalies de Kura.",
-        "Droits nécessaires : un rôle avec lecture et écriture sur toutes les catégories **et « Non classée »**,",
-        "capacités Classement et Arborescence.",
-        "",
-        "| # | Tâche | Déclencheur (ce que Kura expose) |",
-        "|---|---|---|",
-        *[f"| {i} | {t} | {w} |" for i, t, w in CLASSIFIER_QUEUE],
-        "",
-        "## Ce qui reste à l'humain",
-        "",
-        *[f"- {h}" for h in HUMAN],
-        "",
-    ]
-    return "\n".join(lines)

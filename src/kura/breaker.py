@@ -1,4 +1,4 @@
-"""Coupe-circuit anti-siphon (docs/specs/02).
+"""Coupe-circuit anti-siphon (spec 02).
 
 Score sur une fenêtre glissante (défaut 15 min) = somme, sur les notes DISTINCTES, du poids
 maximal observé : lecture (``read_note``) = 1, apparition dans un snippet de recherche = 0,2.

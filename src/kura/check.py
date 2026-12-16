@@ -1,4 +1,4 @@
-"""``kura check`` : vérifie config, droits fichiers, accès vault, git, base, cert TLS (docs/specs/05)."""
+"""``kura check`` : vérifie config, droits fichiers, accès vault, git, base, cert TLS (spec 05)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Catalogue des catégories (docs/ECARTS.md E50) et catégories de dossiers (E53).
+"""Catalogue des catégories (E50) et catégories de dossiers (E53).
 
 Règles (simples, à retenir) :
 - Kura est **propriétaire** de la liste : l'admin la crée et la modifie, les agents la lisent

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Kura — image du serveur MCP (docs/specs/06 « Dockerfile »).
+# Kura — image du serveur MCP (spec 06 « Dockerfile »).
 # Construire depuis la racine du dépôt :  docker build -f deploy/Dockerfile -t kura:0.1.0 .
 # Base épinglée par digest (index multi-arch : arm64 pour le Mac mini M1, amd64 pour la CI).
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016

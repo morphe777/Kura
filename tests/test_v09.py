@@ -1,4 +1,4 @@
-"""Lot 0.9 (docs/ECARTS.md E79 à E88) : guide, types, corps entier, renommages, etag, projets, filtres, liens
+"""Lot 0.9 (E79 à E88) : guide, types, corps entier, renommages, etag, projets, filtres, liens
 Obsidian, reprise git. Un test par règle, l'ID dans le nom."""
 
 from __future__ import annotations

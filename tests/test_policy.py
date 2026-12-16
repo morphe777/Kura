@@ -1,4 +1,4 @@
-"""Moteur de politique : matrice (docs/specs/07 « Politique »)."""
+"""Moteur de politique : matrice (spec 07 « Politique »)."""
 
 import itertools
 import json

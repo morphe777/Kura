@@ -1,4 +1,4 @@
-"""API REST des outils (docs/ECARTS.md E55), pour les processus externes.
+"""API REST des outils (E55), pour les processus externes.
 
 Montée sous ``/api`` sur le port des agents, derrière le même portail que ``/mcp`` (:class:`kura.httpsec.McpGate` :
 Host/Origin, jeton hors URL, CIDR, ``Authorization: Bearer``, débit HTTP). Même jeton, mêmes droits, même

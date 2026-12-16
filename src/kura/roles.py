@@ -1,4 +1,4 @@
-"""Rôles (docs/ECARTS.md E61) : ce qu'un jeton a le droit de faire, catégorie par catégorie.
+"""Rôles (E61) : ce qu'un jeton a le droit de faire, catégorie par catégorie.
 
 Règles (simples, à retenir) :
 - Un rôle = une matrice **catégorie × droits** (Lecture, Écriture du corps, Métadonnées du front

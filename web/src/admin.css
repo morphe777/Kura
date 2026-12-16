@@ -1,5 +1,5 @@
 /* Kura — admin. Aucune ressource externe, aucun style inline (CSP style-src 'self').
-   Revue UX : docs/UX-REVUE.md. Couleur signature : orange/brun (#7a3b1d clair, #e0a07a sombre). */
+   Revue UX : E68. Couleur signature : orange/brun (#7a3b1d clair, #e0a07a sombre). */
 
 /* ---- Fondations : thème -------------------------------------------------------------------
    light-dark() suit color-scheme : auto = système ; data-theme (cookie kura_theme, posé par le

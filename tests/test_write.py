@@ -1,4 +1,4 @@
-"""Écriture + git (docs/specs/07 « Écriture »)."""
+"""Écriture + git (spec 07 « Écriture »)."""
 
 from __future__ import annotations
 

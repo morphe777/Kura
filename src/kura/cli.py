@@ -1,4 +1,4 @@
-"""CLI ``kura`` (secours local, cf. docs/specs/05)."""
+"""CLI ``kura`` (secours local, cf. spec 05)."""
 
 from __future__ import annotations
 
@@ -266,7 +266,7 @@ def cmd_selftest_fs(args: argparse.Namespace) -> int:
         print(str(e), file=sys.stderr)
         return 2
     print(rep.text())
-    print("T-FS : ÉCHEC → pas de mise en service (cf. docs/specs/06)" if rep.failed else "T-FS : OK")
+    print("T-FS : ÉCHEC → pas de mise en service (cf. deploy/README.md §4)" if rep.failed else "T-FS : OK")
     return 1 if rep.failed else 0
 
 

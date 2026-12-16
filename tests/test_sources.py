@@ -1,4 +1,4 @@
-"""Sources annexes (docs/ECARTS.md E46) : adressage ``source:chemin``, deny by default par source,
+"""Sources annexes (E46) : adressage ``source:chemin``, deny by default par source,
 lecture seule + default_sensitivity, écriture avec dépôt git dédié."""
 
 from __future__ import annotations

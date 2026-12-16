@@ -1,4 +1,4 @@
-"""Garde de chemin (docs/specs/07 « Garde de chemin »)."""
+"""Garde de chemin (spec 07 « Garde de chemin »)."""
 
 import os
 import unicodedata

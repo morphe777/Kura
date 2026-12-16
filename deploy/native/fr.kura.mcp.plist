@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Repli natif (docs/specs/06 « Repli natif ») : uniquement si le test T-FS échoue avec Docker Desktop ET OrbStack.
+  Repli natif (spec 06 « Repli natif ») : uniquement si le test T-FS échoue avec Docker Desktop ET OrbStack.
   Même code, lancé par launchd sous un utilisateur dédié. Config hôte : watch = true, chemins hôte.
   Installation (LaunchAgent de l'utilisateur dédié, qui a une session ouverte pour iCloud) :
     cp fr.kura.mcp.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/fr.kura.mcp.plist

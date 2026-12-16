@@ -1,4 +1,4 @@
-"""Sauvegarde / restauration (docs/specs/06 « Sauvegardes »).
+"""Sauvegarde / restauration (spec 06 « Sauvegardes »).
 
 ``kura backup`` → ``<backup_dir>/YYYY-MM-DD/`` :
 

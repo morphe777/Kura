@@ -1,4 +1,4 @@
--- Kura V1 — schéma initial (docs/specs/04-modele-donnees.md)
+-- Kura V1 — schéma initial (spec 04)
 
 CREATE TABLE tokens (
     id                 TEXT PRIMARY KEY,

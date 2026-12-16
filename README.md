@@ -4,7 +4,7 @@ Secure MCP gateway, and the **only** way AI agents reach a personal Obsidian vau
 Goal #1: stop an agent from exfiltrating data (deny by default, quotas, circuit breaker, audit).
 
 - Install (Docker Desktop + Portainer, blocking T-FS test): `deploy/README.md`.
-- REST API and admin API: `docs/API.md`.
+- REST API and admin API: `API.md`.
 - Release history: `CHANGELOG.md`.
 
 ## Development

@@ -1,4 +1,4 @@
-"""Génère un vault de test (~40 notes) couvrant tous les cas de docs/specs/07, + un git-dir séparé.
+"""Génère un vault de test (~40 notes) couvrant tous les cas de spec 07, + un git-dir séparé.
 
 Ne touche JAMAIS à un vrai vault : uniquement des dossiers temporaires.
 """

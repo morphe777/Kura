@@ -153,7 +153,7 @@ Keep `trust_source_ip = false` unless the proxy is declared as trusted: with Doc
 1. *Tokens → New token*: one agent + LLM pair per token, with minimal roles and folders. The token is shown **only once**, with the `claude mcp add` and `.mcp.json` snippets.
 2. Check each token's **visibility preview**.
 3. Test from each agent with the `whoami` tool, then `search_notes`.
-4. External processes (without MCP): same token on the **REST API** `https://kura.example.test/api/v1/tools` (see `docs/API.md`).
+4. External processes (without MCP): same token on the **REST API** `https://kura.example.test/api/v1/tools` (see `API.md`).
 5. *Categories*: the category list (`kura_category` in notes) is managed in the admin; the description (10,000 characters) is the definition read by the classifier. *Tree*: give a category to first-level folders so that agents know where to write (`list_folders`).
 
 ### Telegram notifications (optional)

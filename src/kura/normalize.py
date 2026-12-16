@@ -1,4 +1,4 @@
-"""Ajout automatique du front matter (docs/ECARTS.md E70).
+"""Ajout automatique du front matter (E70).
 
 Une note écrite dans Obsidian n'a pas les clés dont Kura a besoin. Quand l'interrupteur
 « Ajout automatique du front matter » est activé (Administration, désactivé par défaut), Kura, à

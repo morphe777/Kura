@@ -1,4 +1,4 @@
-"""Rôles standard créés à l'installation (docs/ECARTS.md E72)."""
+"""Rôles standard créés à l'installation (E72)."""
 
 from __future__ import annotations
 

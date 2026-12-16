@@ -47,7 +47,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 ## Tools (0.6)
 
 Offered according to the token's rights (roles). Exact arguments: `GET /api/v1/tools`. What each tool does
-and does not do: the `get_coherence_rules` tool (also generated as `docs/COHERENCE.md` by `make docs`).
+and does not do: the `get_coherence_rules` tool.
 
 | Group | Tools |
 |---|---|

@@ -1,6 +1,6 @@
-"""Résolution des liens internes (docs/ECARTS.md E65), à la manière d'Obsidian, sur l'index de Kura.
+"""Résolution des liens internes (E65), à la manière d'Obsidian, sur l'index de Kura.
 
-Kura **informe**, il ne **répare** pas (docs/COHERENCE.md) : liens entrants d'une note, liens cassés.
+Kura **informe**, il ne **répare** pas (cf. ``coherence.py``) : liens entrants d'une note, liens cassés.
 Règles (simples) :
 - ``[[Nom]]`` vise la note dont le nom de fichier est ``Nom`` (sans tenir compte de la casse) : un
   déplacement qui garde le nom ne casse pas ce lien.

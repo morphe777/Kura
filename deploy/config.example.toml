@@ -43,7 +43,7 @@ public_hostnames = ["kura.lan", "198.51.100.8"]
 # Rien à faire. Pour un certificat de votre PKI à la place, décommenter les deux lignes :
 # tls_cert = "/config/tls/server.pem"       # certificat + chaîne intermédiaire
 # tls_key = "/config/tls/server-key.pem"    # clé privée PEM sans phrase de passe
-trust_source_ip = false    # true seulement après test (cf. docs/specs/02)
+trust_source_ip = false    # true seulement après test (cf. spec 02)
 agent_allowed_cidrs = ["198.51.100.0/24"]
 admin_allowed_cidrs = ["198.51.100.0/24"]
 

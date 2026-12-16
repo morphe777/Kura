@@ -1,4 +1,4 @@
--- 0.9 (docs/ECARTS.md E82, E87, E88).
+-- 0.9 (E82, E87, E88).
 
 -- Journal des changements : renommages de notes et de dossiers (la contrainte CHECK impose de recréer la table).
 CREATE TABLE change_log_new (

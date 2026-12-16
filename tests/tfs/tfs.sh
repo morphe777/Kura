@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test T-FS (docs/specs/06) en UNE commande, dans le Terminal du Mac mini (là où tournent Docker et iCloud) :
+# Test T-FS (spec 06) en UNE commande, dans le Terminal du Mac mini (là où tournent Docker et iCloud) :
 #
 #   bash <(docker run --rm --entrypoint cat morphe777/kura:<version> /app/tfs.sh)
 #

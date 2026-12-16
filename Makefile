@@ -1,4 +1,4 @@
-.PHONY: test lint typecheck pytest cov test-container image fmt docs web test-web e2e
+.PHONY: test lint typecheck pytest cov test-container image fmt web test-web e2e
 
 UV ?= uv
 
@@ -19,10 +19,6 @@ pytest:
 	$(UV) run pytest -m "not container" --cov=kura --cov-report=term-missing:skip-covered \
 		--cov-report=json:.coverage.json
 	$(UV) run python tests/check_coverage.py .coverage.json
-
-# docs/COHERENCE.md est généré depuis src/kura/coherence.py (hors git).
-docs:
-	$(UV) run python -c "from kura import coherence; open('docs/COHERENCE.md', 'w', encoding='utf-8').write(coherence.markdown())"
 
 image:
 	docker build -f deploy/Dockerfile --build-arg KURA_COMMIT="$$(git rev-parse --short HEAD)" -t kura:dev .

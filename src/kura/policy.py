@@ -306,7 +306,7 @@ def note_key(scope: Scope, category: object) -> str:
 
 def is_agent_editable(value: object) -> bool:
     """``agent_edit`` absent ou ``true`` → modifiable. Toute autre valeur (``false``, ``"non"``,
-    ``0``…) → gel : en cas de doute on gèle (plus strict que « ≠ false », cf. ECARTS)."""
+    ``0``…) → gel : en cas de doute on gèle (plus strict que « ≠ false », cf. E1)."""
     return value is True
 
 

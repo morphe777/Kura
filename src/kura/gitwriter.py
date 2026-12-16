@@ -1,4 +1,4 @@
-"""Écrivain git unique (docs/specs/02 « Git », 04 « Git »).
+"""Écrivain git unique (spec 02 « Git », 04 « Git »).
 
 - Un commit par écriture d'agent, contenant UNIQUEMENT le fichier écrit (``commit -- <path>``).
 - Auteur = jeton ; committer = ``kura`` ; trailers ``KB-Token-Id`` / ``KB-Tool`` / ``KB-Request-Id``.

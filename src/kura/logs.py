@@ -1,6 +1,6 @@
 """Logs applicatifs JSON sur stderr, avec redaction.
 
-Règle (docs/specs/02) : aucun jeton, mot de passe ni contenu de note dans les logs.
+Règle (spec 02) : aucun jeton, mot de passe ni contenu de note dans les logs.
 - Les jetons ``kura_…``, les en-têtes ``Bearer …`` et les valeurs de paramètres de query string
   sensibles sont masqués dans le message ET dans les champs structurés.
 - Les champs ``extra`` dont le nom évoque un secret ou du contenu sont remplacés par ``[REDACTED]``.

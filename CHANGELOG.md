@@ -201,7 +201,7 @@ Local classifier and `kura_*` front matter.
 ## [0.4.0] - 2026-12-03
 
 ### Added
-- **REST API** `/api/v1/tools` (agent port): same tools, rights and audit as MCP, which calls it (`docs/API.md`).
+- **REST API** `/api/v1/tools` (agent port): same tools, rights and audit as MCP, which calls it (`API.md`).
 - **Category catalogue** owned by Kura: Categories screen (create, describe, visual level, "replaced by", delete if unused); `list_categories` tool.
 - **Tree**: inherited folder category, `list_folders` tool, inconsistency report.
 - `create_note(folder=…)`: the agent creates in the folder of its choice, within its rights.

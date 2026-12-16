@@ -1,4 +1,4 @@
-# Règles pf d'exemple pour le Mac mini (docs/specs/02 et 06). À adapter : sous-réseaux, IP Portainer.
+# Règles pf d'exemple pour le Mac mini (specs 02 et 06). À adapter : sous-réseaux, IP Portainer.
 # Installation : copier dans /etc/pf.anchors/kura, ajouter à /etc/pf.conf :
 #     anchor "kura"
 #     load anchor "kura" from "/etc/pf.anchors/kura"

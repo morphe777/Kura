@@ -1,4 +1,4 @@
-"""Notifications Telegram (docs/ECARTS.md E57) et contrôle de l'Inbox des agents (E56).
+"""Notifications Telegram (E57) et contrôle de l'Inbox des agents (E56).
 
 Seul appel réseau SORTANT de Kura, désactivé par défaut, activé depuis l'admin :
 ``POST https://api.telegram.org/bot<jeton>/sendMessage`` (https://core.telegram.org/bots/api#sendmessage),

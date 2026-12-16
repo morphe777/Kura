@@ -1,4 +1,4 @@
-"""Garde de chemin unique (docs/specs/02 « Garde de chemin »).
+"""Garde de chemin unique (spec 02 « Garde de chemin »).
 
 Toute entrée ``path`` venant d'un agent passe par :func:`validate_rel` (syntaxe, sans I/O) puis
 :func:`safe_resolve` (parcours du disque composant par composant, ``lstat`` sur chacun).

@@ -4,7 +4,7 @@ Sources, par priorité décroissante :
 1. arguments explicites (tests) ;
 2. variables d'environnement ``KURA_<SECTION>__<CLE>`` (ex. ``KURA_VAULT__PATH``) ;
 3. fichier TOML désigné par ``KURA_CONFIG`` (défaut ``/config/config.toml``) ;
-4. valeurs par défaut ci-dessous (celles de docs/specs/06).
+4. valeurs par défaut ci-dessous (celles de la spec 06).
 
 Aucun secret ne transite par la configuration : le mot de passe admin, le secret TOTP et
 les jetons vivent dans la base SQLite ; les clés TLS sont des fichiers montés en lecture seule.
@@ -30,7 +30,7 @@ from kura.paths import validate_rel
 
 DEFAULT_CONFIG_PATH = "/config/config.toml"
 
-# Exclusions globales imposées (docs/specs/01, règle non négociable). Elles s'appliquent toujours,
+# Exclusions globales imposées (spec 01, règle non négociable). Elles s'appliquent toujours,
 # même si la configuration ou l'admin fournit une autre liste : celle-ci ne peut qu'en ajouter.
 BUILTIN_EXCLUDES: tuple[str, ...] = (
     ".obsidian/**",
@@ -230,7 +230,7 @@ class BackupConfig(BaseModel):
     time: str = "03:00"  # heure locale du conteneur (variable TZ)
     keep_days: int = 14
     # Clés publiques age (« age1… »). Sans clé, aucune sauvegarde n'est écrite en clair
-    # sauf si allow_unencrypted = true (choix explicite, cf. docs/ECARTS.md).
+    # sauf si allow_unencrypted = true (choix explicite, cf. E26).
     age_recipients: list[str] = Field(default_factory=list)
     allow_unencrypted: bool = False
     include_config: bool = True
