@@ -315,7 +315,7 @@ class Operations:
 
     def get_guide(self, p: Principal) -> OpResult:
         nf = self.svc.vault.read_guide()
-        if nf is None or nf.text is None:
+        if nf is None or nf.text is None or policy.in_hidden_dir(p.scope, nf.rel):  # E94
             where = " ou ".join(f"« {g} »" for g in self.svc.vault.guide_candidates())
             raise OpError("not_found", f"Guide introuvable : note attendue à {where}.")
         return OpResult({"path": nf.rel, "etag": nf.etag, "content": nf.parsed.body if nf.parsed.ok else nf.text})
@@ -324,7 +324,7 @@ class Operations:
         """Catalogue des catégories (E50) : Kura en est propriétaire. ``your_rights`` = droits de ce jeton."""
         cats = [
             c.public() | {"your_rights": [r for r in policy.RIGHTS if p.scope.has(c.name.lower(), r)]}
-            for c in self.svc.categories.list()
+            for c in self.svc.categories.exposed()
         ]
         return OpResult(
             {
@@ -969,8 +969,9 @@ class Operations:
         fields: dict[str, Any] = {"title": t, "type": fields_check["type"]}
         if domain is not None:
             fields["domain"] = domain
+        if projs:  # pas de liste vide : le champ a quitté les règles du vault (guide des agents 0.2)
+            fields["projects"] = projs
         fields |= {
-            "projects": projs,
             "status": "active",
             "tags": list(fields_check["tags"]),  # type: ignore[call-overload]
         }
@@ -1065,8 +1066,14 @@ class Operations:
         return OpResult(out, touched=[nf.rel], commit=commit)
 
     # -- arborescence : déplacement, suppression (E64) --------------------------------------
-    def _resolver(self) -> Resolver:
-        return Resolver(r[0] for r in self.svc.db.fetchall("SELECT path FROM notes"))
+    def _resolver(self, p: Principal | None = None) -> Resolver:
+        """Résolution des liens sur toutes les notes ; avec ``p``, sans celles qui n'existent pas pour ce jeton
+        (catégorie ou dossier jamais exposés aux IA, E94) : un lien vers elles est vu comme cassé."""
+        rows = self.svc.db.fetchall("SELECT path, sensitivity FROM notes")
+        if p is None:
+            return Resolver(r[0] for r in rows)
+        s = p.scope
+        return Resolver(r[0] for r in rows if not (policy.in_hidden_dir(s, r[0]) or policy.is_hidden_category(s, r[1])))
 
     def _incoming(self, p: Principal, rel: str, resolver: Resolver | None = None) -> list[dict[str, Any]]:
         """Liens entrants VISIBLES de ``rel`` (les notes invisibles du jeton ne sont jamais citées)."""
@@ -1286,7 +1293,7 @@ class Operations:
         """Pose le classement (E70) : seules les clés kura_category, kura_confidence, kura_class_source et
         kura_classified_at changent ; ni ``updated`` ni ``kura_last_editor``, et l'empreinte reste la même."""
         cat = _str_arg("category", category, max_len=64, single_line=True)
-        canon = self.svc.categories.canonical(cat)
+        canon = self.svc.categories.canonical_exposed(cat)
         if canon is None:
             raise OpError("invalid_argument", "Catégorie inconnue (voir list_categories).")
         target = next((c for c in self.svc.categories.list() if c.name == canon), None)
@@ -1367,7 +1374,7 @@ class Operations:
         canon: str | None = None
         if category not in (None, ""):
             cat = _str_arg("category", category, max_len=64, single_line=True)
-            canon = self.svc.categories.canonical(cat)
+            canon = self.svc.categories.canonical_exposed(cat)
             if canon is None:
                 raise OpError("invalid_argument", "Catégorie inconnue (voir list_categories).")
         self.svc.folders.set_many({dest: canon})
@@ -1473,7 +1480,7 @@ class Operations:
             "ORDER BY l.src",
             cparams,
         )
-        resolver = self._resolver()
+        resolver = self._resolver(p)
         broken: list[dict[str, Any]] = []
         total = 0
         for src, target, kind in rows:

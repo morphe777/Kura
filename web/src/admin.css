@@ -417,6 +417,10 @@ table.tree td.folder { white-space: nowrap; }
 table.tree .indent { display: inline-block; }
 table.tree select { width: 100%; max-width: 240px; }
 table.tree tr.missing td { color: var(--muted); }
+/* Repli des dossiers : triangle cliquable, même largeur réservée sur les dossiers sans enfant. */
+table.tree button.twisty { height: 24px; min-width: 24px; padding: 0; margin-right: var(--s-1); border: 0; background: transparent; color: var(--muted); font-size: var(--fs-sm); line-height: 1; vertical-align: middle; }
+table.tree button.twisty:hover { color: var(--fg); background: var(--surface-2); }
+table.tree .twisty-gap { display: inline-block; width: 24px; margin-right: var(--s-1); }
 col.w-folder { width: 44%; } col.w-cat { width: 28%; } col.w-eff { width: 18%; } col.w-n { width: 10%; }
 col.w-mnote { width: 46%; } col.w-mcat { width: 18%; } col.w-mfold { width: 18%; } col.w-morig { width: 18%; }
 .stat-row { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: var(--s-5); }
@@ -531,3 +535,4 @@ details.menu .menu-list > button { min-width: 120px; }
 .form .set-body .form-grid > * { margin-bottom: 0; }
 dl.conn { margin: 0; padding: var(--s-3) var(--s-4); background: var(--surface-2); border-radius: var(--r); font-size: var(--fs-sm); }
 dl.conn dd code { font-size: var(--fs-sm); }
+@media (pointer: coarse) { table.tree button.twisty { min-width: 36px; height: 36px; } table.tree .twisty-gap { width: 36px; } }

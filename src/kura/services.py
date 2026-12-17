@@ -244,6 +244,8 @@ class Services:
             "caps": caps,
             "catalog": self.categories.keys(),
             "replaced": self.categories.replacements(),
+            "hidden": self.categories.hidden_keys(),
+            "hidden_dirs": self.folders.hidden_dirs(),
         }
 
     def git_for(self, path: str) -> GitWriter:

@@ -130,6 +130,59 @@ test('catégories : nom technique proposé depuis le libellé', async ({ page })
   await expect(page.getByRole('cell', { name: 'Sécurité Été', exact: true })).toBeVisible();
 });
 
+test('catégories : case « Jamais exposée aux IA », sans ligne dans les droits des rôles (E94)', async ({
+  page,
+}) => {
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Catégories' }).click();
+  await page.getByRole('button', { name: 'Nouvelle catégorie' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('#m-label').fill('Coffre e2e');
+  await dialog.getByRole('checkbox', { name: 'Jamais exposée aux IA' }).check();
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Catégorie enregistrée.')).toBeVisible();
+  const row = page.getByRole('row', { name: /Coffre e2e/ });
+  await expect(row).toContainText('jamais exposée aux IA');
+  // Rouvrir : la case est cochée.
+  await row.getByRole('button', { name: 'Modifier Coffre e2e' }).click();
+  await expect(dialog.getByRole('checkbox', { name: 'Jamais exposée aux IA' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Annuler' }).click();
+  // Rôles : la catégorie n'a pas de ligne dans la matrice.
+  await page.getByRole('link', { name: 'Rôles' }).click();
+  await page.getByRole('button', { name: 'Nouveau rôle' }).click();
+  await expect(dialog.getByRole('checkbox', { name: /^Lecture — / }).first()).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: 'Lecture — Coffre e2e' })).toHaveCount(0);
+});
+
+test('arborescence : dossiers repliés au départ, dépliés au clic, état gardé au rechargement', async ({
+  page,
+}) => {
+  await loggedIn(page);
+  const nav = page.getByRole('navigation', { name: 'Navigation principale' });
+  await nav.getByRole('link', { name: 'Arborescence' }).click();
+  const rows = page.locator('table.tree tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const top = await rows.count();
+  // Au départ, seuls les dossiers du premier niveau.
+  await expect(page.locator('table.tree td.folder:not(.d0)')).toHaveCount(0);
+  const toggle = page.getByRole('button', { name: /^Déplier / }).first();
+  const name = ((await toggle.getAttribute('aria-label')) ?? '').replace('Déplier ', '');
+  await toggle.click();
+  await expect(page.getByRole('button', { name: `Replier ${name}` })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  const opened = await rows.count();
+  expect(opened).toBeGreaterThan(top);
+  await page.reload();
+  await expect(rows).toHaveCount(opened);
+  await page.getByRole('button', { name: 'Tout replier' }).click();
+  await expect(rows).toHaveCount(top);
+  await page.getByRole('button', { name: 'Tout déplier' }).click();
+  await expect(page.getByRole('button', { name: /^Déplier / })).toHaveCount(0);
+  expect(await rows.count()).toBeGreaterThanOrEqual(opened);
+});
+
 test('réglages : nom du vault et dossier des projets enregistrés depuis l’administration (E91)', async ({
   page,
 }) => {

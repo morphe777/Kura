@@ -49,13 +49,17 @@ async def test_invisible_and_missing_are_identical(env):
                 outs.append((r.is_error, r.content[0].text))
             assert len(set(outs)) == 1 and outs[0][0] is True
             assert json.loads(outs[0][1]) == {"error": "not_found", "message": "Note introuvable."}
-            # timing raisonnable : même ordre de grandeur
-            t = []
-            for path in (env.files["health"], "Nope/Inexistant.md"):
-                t0 = time.perf_counter()
-                for _ in range(5):
+            # timing raisonnable : même ordre de grandeur. Échauffement puis appels alternés (un premier appel
+            # plus lent ou une pause de la machine ne pèse plus sur un seul des deux chemins).
+            probes = (env.files["health"], "Nope/Inexistant.md")
+            for path in probes:
+                await c.call_tool("read_note", {"path": path})
+            t = [0.0, 0.0]
+            for _ in range(10):
+                for i, path in enumerate(probes):
+                    t0 = time.perf_counter()
                     await c.call_tool("read_note", {"path": path})
-                t.append(time.perf_counter() - t0)
+                    t[i] += time.perf_counter() - t0
             assert max(t) < 5 * min(t) + 0.05
             r = await c.call_tool("read_note", {"path": "../etc/passwd"})
             assert json.loads(r.content[0].text)["error"] == "invalid_path"

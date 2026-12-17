@@ -2,6 +2,22 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.11.0] - 2026-12-17
+
+### Added
+- *Categories*: **Never shown to AI** checkbox. Such a category does not exist for any token, whatever its roles (the
+  classifier included): not its name, not its notes, not the folders that carry it (with everything inside them).
+  It has no row in the role rights, and no category can be *replaced by* it.
+- *Folders*: folders can be folded and unfolded (all folded at first; the state is kept in the browser), with *Unfold
+  all* and *Fold all*. A *Remove missing folders* button clears the category of folders deleted from the disk: they
+  leave the list once saved.
+
+### Changed
+- `create_note` no longer writes an empty `projects` list.
+
+### Fixed
+- A timing test that failed now and then.
+
 ## [0.10.1] - 2026-12-16
 
 ### Fixed

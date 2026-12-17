@@ -182,10 +182,14 @@ def evaluate(
     caps: frozenset[str] = frozenset(),
     catalog: frozenset[str] = frozenset(),
     replaced: tuple[tuple[str, str], ...] = (),
+    hidden: frozenset[str] = frozenset(),
+    hidden_dirs: tuple[str, ...] = (),
 ) -> AuthOutcome:
     """Décide si la ligne ``tokens`` trouvée pour ``presented_hash`` authentifie la requête.
 
-    ``grants`` / ``caps`` : union des rôles du jeton (E61) ; ``catalog`` : clés des catégories (E60)."""
+    ``grants`` / ``caps`` : union des rôles du jeton (E61) ; ``catalog`` : clés des catégories (E60).
+    ``hidden`` / ``hidden_dirs`` : catégories jamais exposées aux IA et leurs dossiers (E94) : aucun droit
+    n'y est accordé, même par un rôle ou la capacité Classement."""
     if row is None:
         # Comparaison factice pour un temps comparable au cas « jeton connu ».
         hmac.compare_digest(presented_hash, "0" * 64)
@@ -211,10 +215,12 @@ def evaluate(
     pa_raw = row.get("projects_allow")
     projects_allow = None if pa_raw is None else frozenset(_json_list(pa_raw))
     scope = Scope(
-        grants=classifier_grants(grants, caps, catalog),
+        grants=frozenset(g for g in classifier_grants(grants, caps, catalog) if g[0] not in hidden),
         caps=caps,
         catalog=catalog,
         replaced=replaced,
+        hidden=hidden,
+        hidden_dirs=hidden_dirs,
         path_allow=tuple(_json_list(row.get("path_allow"))),
         path_deny=tuple(_json_list(row.get("path_deny"))),
         projects_allow=projects_allow,

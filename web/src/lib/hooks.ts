@@ -53,6 +53,7 @@ export interface Category {
   description: string;
   level: number;
   replaced_by: string | null;
+  ai_hidden: boolean;
 }
 
 export interface Role {

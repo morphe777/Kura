@@ -81,6 +81,13 @@ Front matter:
   never on a classification. Protected fields (`kura_*`, `created`, `updated`, legacy keys, extra fields set
   in the admin) are refused.
 - `read_note` returns `category` (the authoritative category) and the front matter **without** the `kura_*` keys.
+- A note created without `projects` has no `projects` key (0.11).
+
+Categories never shown to AI (0.11): a category marked *never shown to AI* in the admin does not exist for any
+token, whatever its roles (the classifier included). Its name is missing from `list_categories`, `whoami` and every
+answer; its notes and every folder that carries it (with all its content) answer `not_found` like a missing path;
+naming it in `set_classification` or `set_folder_category` gives the same error as an unknown category; a link to one
+of its notes counts as broken in `broken_links`.
 
 Classifier:
 - `list_notes_index(cursor?, limit?)`: per note `path`, `hash`, `category`, `class_source`, `author`, `mtime`,
@@ -119,7 +126,7 @@ Errors: `{"code": "<CODE>", "message": "…", "details": …?}`, e.g. `VALIDATIO
 | Session | `GET /auth/session`, `POST /auth/login`, `POST /auth/totp`, `POST /auth/logout` |
 | Reference | `GET /meta` (version, commit, time zone, help texts, labels), `GET /status` (footer: version, commit, index scan state), `GET /openapi.json` |
 | Dashboard | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack` |
-| Categories | `GET /categories`, `POST /categories`, `PUT /categories/{name}`, `DELETE /categories/{name}` |
+| Categories | `GET /categories`, `POST /categories`, `PUT /categories/{name}` (`ai_hidden`: never shown to AI; absent = unchanged), `DELETE /categories/{name}` |
 | Roles | `GET /roles`, `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` |
 | Tokens | `GET /tokens`, `GET /tokens/form`, `POST /tokens` (secret returned **once**), `GET\|PUT /tokens/{id}`, `POST /tokens/{id}/{suspend\|reactivate\|revoke\|rotate}`, `DELETE /tokens/{id}` (revoked only), `GET /tokens/{id}/preview` |
 | Audit | `GET /audit`, `GET /audit/export.csv`, `GET /audit/{id}`, `GET /commits/{sha}?path=` |

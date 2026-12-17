@@ -1,7 +1,7 @@
 // Arborescence (E53), notes non classées, conflits signalés par les agents.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { flash } from '../components/flash.ts';
 import { Confirm, Dt, EmptyState, ErrorBanner, Info, Loading, Status } from '../components/ui.tsx';
 import { get, patch, put, qs } from '../lib/api.ts';
@@ -32,6 +32,32 @@ export function FoldersPage() {
   return <Folders data={q.data} />;
 }
 
+// Dossier parent d'un chemin canonique ('a/b' → 'a', 'docs:a/b' → 'docs:a', 'a' → null).
+function parentOf(path: string): string | null {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? null : path.slice(0, i);
+}
+
+// Dossiers dépliés de l'Arborescence : gardés dans le navigateur, tout replié au départ.
+const OPEN_KEY = 'kura.tree.open';
+
+function loadOpen(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveOpen(open: Set<string>) {
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...open]));
+  } catch {
+    // Stockage refusé (navigation privée) : le repli reste valable pour cette page seulement.
+  }
+}
+
 function Folders({ data }: { data: Any }) {
   const cats = useCatLabels();
   const qc = useQueryClient();
@@ -48,6 +74,25 @@ function Folders({ data }: { data: Any }) {
     withResolver: true,
   });
   const [error, setError] = useState<unknown>(null);
+  const [open, setOpenState] = useState<Set<string>>(loadOpen);
+  const setOpen = (next: Set<string>) => {
+    setOpenState(next);
+    saveOpen(next);
+  };
+  const parents = useMemo(() => {
+    const out = new Set<string>();
+    for (const r of data.rows as Any[]) {
+      const p = parentOf(r.path);
+      if (p) out.add(p);
+    }
+    return out;
+  }, [data.rows]);
+  // Une ligne se voit si tous ses dossiers parents sont dépliés.
+  const shown = (data.rows as Any[]).filter((r) => {
+    for (let p = parentOf(r.path); p; p = parentOf(p)) if (!open.has(p)) return false;
+    return true;
+  });
+  const missing = (data.rows as Any[]).filter((r) => r.missing && r.own);
   const inbox = Object.values(data.inbox as Record<string, number>).reduce((a, b) => a + b, 0);
   const an = data.anomalies;
   return (
@@ -113,6 +158,26 @@ function Folders({ data }: { data: Any }) {
               Dossiers
               <Info k="folders_table" />
             </h2>
+            <div className="btn-row">
+              {missing.length > 0 && (
+                <button
+                  type="button"
+                  className="small secondary"
+                  title="Retire la catégorie des dossiers absents du disque : ils quittent la liste à l'enregistrement."
+                  onClick={() =>
+                    setEdits({ ...edits, ...Object.fromEntries(missing.map((r: Any) => [r.path, ''])) })
+                  }
+                >
+                  Retirer les dossiers absents ({missing.length})
+                </button>
+              )}
+              <button type="button" className="small secondary" onClick={() => setOpen(new Set(parents))}>
+                Tout déplier
+              </button>
+              <button type="button" className="small secondary" onClick={() => setOpen(new Set())}>
+                Tout replier
+              </button>
+            </div>
           </div>
           {data.rows.length ? (
             <div className="scroll">
@@ -136,9 +201,27 @@ function Folders({ data }: { data: Any }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.rows.map((r: Any) => (
+                  {shown.map((r: Any) => (
                     <tr key={r.path} className={r.missing ? 'missing' : undefined}>
                       <td className={`folder d${Math.min(r.depth, 5)}`} title={r.path}>
+                        {parents.has(r.path) ? (
+                          <button
+                            type="button"
+                            className="twisty"
+                            aria-expanded={open.has(r.path)}
+                            aria-label={`${open.has(r.path) ? 'Replier' : 'Déplier'} ${r.path}`}
+                            onClick={() => {
+                              const next = new Set(open);
+                              if (next.has(r.path)) next.delete(r.path);
+                              else next.add(r.path);
+                              setOpen(next);
+                            }}
+                          >
+                            {open.has(r.path) ? '▾' : '▸'}
+                          </button>
+                        ) : (
+                          <span className="twisty-gap" />
+                        )}
                         {r.name}
                         {r.source && r.depth === 0 && (
                           <>

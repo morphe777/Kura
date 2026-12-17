@@ -155,6 +155,7 @@ class CategoryBody(Body):
     description: str = ""
     level: int | str = 1
     replaced_by: str | None = None
+    ai_hidden: bool | None = Field(None, description="Jamais exposée aux IA (E94) ; absent = inchangé.")
 
 
 class RoleBody(Body):
@@ -187,7 +188,7 @@ def _set_session_cookie(resp: Response, value: str) -> None:
 
 def _category(cat: Any) -> dict[str, Any]:
     return {"name": cat.name, "label": cat.label, "description": cat.description, "level": cat.level,
-            "replaced_by": cat.replaced_by}  # fmt: skip
+            "replaced_by": cat.replaced_by, "ai_hidden": cat.ai_hidden}  # fmt: skip
 
 
 def _role(r: Any) -> dict[str, Any]:
@@ -385,10 +386,10 @@ def build_admin_api(core: AdminCore) -> FastAPI:
         c = ctx(request)
         try:
             level = _level(body.level)
-            name = svc.categories.create(body.name, body.label, body.description, level)
+            name = svc.categories.create(body.name, body.label, body.description, level, bool(body.ai_hidden))
         except CategoryError as e:
             raise AdminError(400, "CATEGORY_INVALID", str(e)) from e
-        core.audit(c.ip, "category_create", name=name)
+        core.audit(c.ip, "category_create", name=name, ai_hidden=bool(body.ai_hidden))
         return {"ok": True, "name": name}
 
     @api.put("/categories/{name}", summary="Modifier une catégorie (nom technique figé)")
@@ -398,10 +399,10 @@ def build_admin_api(core: AdminCore) -> FastAPI:
             raise AdminError(404, "NOT_FOUND", "Catégorie introuvable.")
         repl = (body.replaced_by or "").strip() or None
         try:
-            svc.categories.update(name, body.label, body.description, _level(body.level), repl)
+            svc.categories.update(name, body.label, body.description, _level(body.level), repl, body.ai_hidden)
         except CategoryError as e:
             raise AdminError(400, "CATEGORY_INVALID", f"{name} : {e}") from e
-        core.audit(c.ip, "category_update", name=name, replaced_by=repl)
+        core.audit(c.ip, "category_update", name=name, replaced_by=repl, ai_hidden=body.ai_hidden)
         return {"ok": True}
 
     @api.delete("/categories/{name}", summary="Supprimer une catégorie inutilisée")

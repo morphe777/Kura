@@ -183,6 +183,10 @@ class Scope:
     catalog: frozenset[str] = frozenset(SENSITIVITIES)
     # Catégories remplacées (E70) : ancienne clé → clé qui fait foi (fin de chaîne ; boucle → non classée).
     replaced: tuple[tuple[str, str], ...] = ()
+    # E94 : catégories jamais exposées aux IA (clés) et dossiers qui les portent (chemins canoniques).
+    # Rien de ce qu'elles couvrent n'existe pour un jeton, quels que soient ses rôles.
+    hidden: frozenset[str] = frozenset()
+    hidden_dirs: tuple[str, ...] = ()
 
     def has(self, key: str, right: str) -> bool:
         return (key, right) in self.grants
@@ -206,6 +210,8 @@ class Scope:
                 "src": sorted(self.sources),
                 "cat": sorted(self.catalog),
                 "rep": [list(x) for x in self.replaced],
+                "h": sorted(self.hidden),
+                "hd": list(self.hidden_dirs),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -229,6 +235,8 @@ def _scope_from_json(raw: str) -> Scope:
         sources=frozenset(str(x) for x in d.get("src", [PRIMARY_SOURCE])),
         catalog=frozenset(str(x) for x in d["cat"]),
         replaced=tuple((str(a), str(b)) for a, b in d.get("rep", [])),
+        hidden=frozenset(str(x) for x in d.get("h", [])),
+        hidden_dirs=tuple(str(x) for x in d.get("hd", [])),
     )
 
 
@@ -310,6 +318,25 @@ def is_agent_editable(value: object) -> bool:
     return value is True
 
 
+def in_hidden_dir(scope: Scope, path: str) -> bool:
+    """E94 : ``path`` (chemin canonique de note ou de dossier) est-il dans un dossier d'une catégorie jamais
+    exposée aux IA, ou est-il ce dossier ? Comparaison sans la casse (système de fichiers du Mac)."""
+    low = path.casefold()
+    for d in scope.hidden_dirs:
+        dl = d.casefold()
+        if low == dl or low.startswith(dl if dl.endswith(":") else dl + "/"):
+            return True
+    return False
+
+
+def is_hidden_category(scope: Scope, category: object) -> bool:
+    """E94 : la catégorie de la note (telle qu'écrite, ou celle qui la remplace) est-elle jamais exposée ?"""
+    sens = valid_sensitivity(category)
+    if sens is None or not scope.hidden:
+        return False
+    return category_key(sens) in scope.hidden or note_key(scope, category) in scope.hidden
+
+
 def path_in_scope(scope: Scope, path: str) -> Decision:
     """Source autorisée, exclusions (sur le chemin dans la source), puis ``path_allow`` /
     ``path_deny`` : seuls les globs qui visent la source de la note comptent (un glob sans
@@ -320,6 +347,8 @@ def path_in_scope(scope: Scope, path: str) -> Decision:
         return Decision.deny(Code.NOT_FOUND, "invisible : préfixe de source invalide")
     if source not in scope.sources:
         return Decision.deny(Code.NOT_FOUND, f"invisible : source {source!r} non autorisée pour ce jeton")
+    if in_hidden_dir(scope, path):
+        return Decision.deny(Code.NOT_FOUND, "invisible : dossier jamais exposé aux IA")
     reason = excluded_reason(rel, scope.exclude)
     if reason:
         return Decision.deny(Code.NOT_FOUND, f"invisible : {reason}")
@@ -341,6 +370,8 @@ def visibility(scope: Scope, note: NoteFacts) -> Decision:
     if not note.frontmatter_ok:
         detail = f" ({note.parse_error})" if note.parse_error else ""
         return Decision.deny(Code.NOT_FOUND, f"invisible : front matter absent ou invalide{detail}")
+    if is_hidden_category(scope, note.category):
+        return Decision.deny(Code.NOT_FOUND, "invisible : catégorie jamais exposée aux IA")
     key = note_key(scope, note.category)
     if not scope.has(key, "read"):
         if key == UNCLASSIFIED:

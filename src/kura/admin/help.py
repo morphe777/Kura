@@ -97,6 +97,11 @@ HELP: dict[str, str] = {
     "category_level": "Niveau **visuel** de sensibilité (couleur, tri).\n"
     "- `0` Public → `4` Critique\n"
     "- *Ne donne aucun droit* : les droits viennent des rôles",
+    "category_ai_hidden": "**Aucune IA ne sait que cette catégorie existe**, quels que soient ses rôles "
+    "(Classy compris).\n"
+    "- Ses notes et les dossiers qui la portent (avec tout leur contenu) n'existent pas pour les jetons\n"
+    "- Son nom n'apparaît nulle part côté IA ; elle n'a pas de ligne dans les droits des rôles\n"
+    "- Un secret va d'abord dans un gestionnaire de secrets : cette case n'est qu'un filet",
     "category_replaced_by": "Pour **renommer** : créer la nouvelle catégorie, puis indiquer ici qu'elle remplace "
     "l'ancienne.\n"
     "- L'outil de classement migre les notes (`list_categories` → `replaced_by`)\n"

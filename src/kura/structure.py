@@ -341,6 +341,8 @@ class StructureOps(Operations):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             if paths.dir_excluded(old + sub, excludes) or paths.dir_excluded(new + sub, excludes):
                 raise refused
+            if policy.in_hidden_dir(p.scope, target.canon(old + sub)):  # E94 : même réponse, rien de plus
+                raise refused
             for f in filenames:
                 if f.startswith(".") or not f.lower().endswith(".md"):
                     continue

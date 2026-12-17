@@ -84,6 +84,12 @@ export function CategoriesPage() {
                     <td>
                       <span className="cell-main">
                         <LevelDot level={c.level} /> {c.label}
+                        {c.ai_hidden && (
+                          <>
+                            {' '}
+                            <span className="tag err">jamais exposée aux IA</span>
+                          </>
+                        )}
                       </span>
                       {c.description && <div className="meta clamp">{c.description}</div>}
                     </td>
@@ -150,6 +156,7 @@ function CategoryModal({
     description: cat?.description ?? '',
     level: String(cat?.level ?? 2),
     replaced_by: cat?.replaced_by ?? '',
+    ai_hidden: cat?.ai_hidden ?? false,
   });
   const [nameTouched, setNameTouched] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -190,6 +197,7 @@ function CategoryModal({
                 label: f.label,
                 description: f.description,
                 level: f.level,
+                ai_hidden: f.ai_hidden,
               });
             await done('Catégorie enregistrée.');
           } catch (err) {
@@ -288,7 +296,7 @@ function CategoryModal({
               >
                 <option value="">—</option>
                 {categories
-                  .filter((o) => o.name !== cat.name)
+                  .filter((o) => o.name !== cat.name && !o.ai_hidden)
                   .map((o) => (
                     <option key={o.name} value={o.name}>
                       {o.label}
@@ -297,6 +305,19 @@ function CategoryModal({
               </select>
             </label>
           )}
+        </div>
+        <div className="check-line">
+          <label className="check" htmlFor="m-hidden">
+            <input
+              type="checkbox"
+              id="m-hidden"
+              name="ai_hidden"
+              checked={f.ai_hidden}
+              onChange={(e) => setF({ ...f, ai_hidden: e.target.checked })}
+            />{' '}
+            Jamais exposée aux IA
+          </label>
+          <Info k="category_ai_hidden" uid="m" />
         </div>
         {cat && (
           <p className="meta">
@@ -476,12 +497,15 @@ function RoleModal({
   );
   const [error, setError] = useState<unknown>(null);
   const [confirm, setConfirm] = useState(false);
+  // Une catégorie jamais exposée aux IA n'accorde aucun droit (E94) : pas de ligne dans la matrice.
   const rows: [string, string, string][] = [
-    ...categories.map((c): [string, string, string] => [
-      c.name.toLowerCase(),
-      c.label,
-      m.level_tone[String(c.level)] ?? '',
-    ]),
+    ...categories
+      .filter((c) => !c.ai_hidden)
+      .map((c): [string, string, string] => [
+        c.name.toLowerCase(),
+        c.label,
+        m.level_tone[String(c.level)] ?? '',
+      ]),
     [m.unclassified, 'Non classée', 'warn'],
   ];
   const done = async (msg: string) => {

@@ -10,6 +10,9 @@ Règles (simples, à retenir) :
 - Pas de renommage : on crée la nouvelle catégorie, on marque l'ancienne « remplacée par » ;
   l'outil de classement migre les notes ; on supprime l'ancienne quand plus rien ne l'utilise.
 - La catégorie d'un dossier est héritée par ses sous-dossiers (sauf s'ils en ont une).
+- « Jamais exposée aux IA » (E94) : la catégorie n'existe pas pour les jetons (ni nom, ni notes, ni
+  dossiers : un dossier qui la porte cache tout son sous-arbre, quelles que soient les catégories en
+  dessous). Aucune catégorie ne peut être « remplacée par » elle.
 """
 
 from __future__ import annotations
@@ -60,6 +63,7 @@ class Category:
     description: str
     level: int
     replaced_by: str | None
+    ai_hidden: bool = False
 
     def public(self) -> dict[str, Any]:
         return {
@@ -92,9 +96,23 @@ class CategoryStore:
     # -- lecture ------------------------------------------------------------------------
     def list(self) -> list[Category]:
         rows = self.db.fetchall(
-            "SELECT name, label, description, level, replaced_by FROM categories ORDER BY level, name"
+            "SELECT name, label, description, level, replaced_by, ai_hidden FROM categories ORDER BY level, name"
         )
-        return [Category(r[0], r[1], r[2], int(r[3]), r[4]) for r in rows]
+        return [Category(r[0], r[1], r[2], int(r[3]), r[4], bool(r[5])) for r in rows]
+
+    def exposed(self) -> list[Category]:
+        """Catégories que les IA peuvent connaître (E94) : toutes sauf celles jamais exposées."""
+        return [c for c in self.list() if not c.ai_hidden]
+
+    def hidden_keys(self) -> frozenset[str]:
+        """Clés (minuscules) des catégories jamais exposées aux IA (E94)."""
+        return frozenset(str(r[0]).lower() for r in self.db.fetchall("SELECT name FROM categories WHERE ai_hidden"))
+
+    def canonical_exposed(self, value: str) -> str | None:
+        """Comme :meth:`canonical`, pour un nom donné par une IA : une catégorie jamais exposée y est
+        inconnue (E94), avec le même message qu'un nom hors catalogue."""
+        canon = self.canonical(value)
+        return None if canon is None or canon.lower() in self.hidden_keys() else canon
 
     def get(self, name: str) -> Category | None:
         for c in self.list():
@@ -178,8 +196,10 @@ class CategoryStore:
                 raise CategoryError("une catégorie ne peut pas se remplacer elle-même")
             if self.canonical(replaced_by) is None:
                 raise CategoryError("« remplacée par » doit viser une catégorie existante")
+            if replaced_by.lower() in self.hidden_keys():
+                raise CategoryError("« remplacée par » ne peut pas viser une catégorie jamais exposée aux IA")
 
-    def create(self, name: str, label: str, description: str = "", level: int = 1) -> str:
+    def create(self, name: str, label: str, description: str = "", level: int = 1, ai_hidden: bool = False) -> str:
         """Crée une catégorie ; ``name`` vide = nom technique dérivé du libellé. Renvoie le nom."""
         name = name.strip() or tech_name(label)
         if not NAME_RE.match(name):
@@ -193,14 +213,24 @@ class CategoryStore:
         self._check(label, description, level, None, name)
         now = iso()
         self.db.execute(
-            "INSERT INTO categories (name, label, description, level, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-            (name, label.strip(), description, level, now, now),
+            "INSERT INTO categories (name, label, description, level, ai_hidden, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (name, label.strip(), description, level, int(ai_hidden), now, now),
         )
         self._invalidate()
         return name
 
-    def update(self, name: str, label: str, description: str, level: int, replaced_by: str | None) -> None:
-        """Le libellé, la description, le niveau et « remplacée par » changent ; le nom technique, jamais."""
+    def update(
+        self,
+        name: str,
+        label: str,
+        description: str,
+        level: int,
+        replaced_by: str | None,
+        ai_hidden: bool | None = None,
+    ) -> None:
+        """Le libellé, la description, le niveau, « remplacée par » et « jamais exposée aux IA » changent ;
+        le nom technique, jamais. ``ai_hidden`` None : inchangé."""
         found = self.canonical(name)
         if found is None:
             raise CategoryError("catégorie inconnue")
@@ -209,9 +239,17 @@ class CategoryStore:
         self._check(label, description, level, replaced_by, name)
         if replaced_by is not None:
             replaced_by = self.canonical(replaced_by)
+        if ai_hidden and self.db.scalar("SELECT 1 FROM categories WHERE replaced_by = ?", (name,)):
+            raise CategoryError("une catégorie est « remplacée par » celle-ci : elle ne peut pas être cachée aux IA")
+        hidden = (
+            int(ai_hidden)
+            if ai_hidden is not None
+            else int(bool(self.db.scalar("SELECT ai_hidden FROM categories WHERE name = ?", (name,))))
+        )
         self.db.execute(
-            "UPDATE categories SET label=?, description=?, level=?, replaced_by=?, updated_at=? WHERE name=?",
-            (label.strip(), description, level, replaced_by, iso(), name),
+            "UPDATE categories SET label=?, description=?, level=?, replaced_by=?, ai_hidden=?, updated_at=? "
+            "WHERE name=?",
+            (label.strip(), description, level, replaced_by, hidden, iso(), name),
         )
         self._invalidate()
 
@@ -280,6 +318,14 @@ class FolderStore:
 
     def assigned(self) -> dict[str, str]:
         return {r[0]: r[1] for r in self.db.fetchall("SELECT path, category FROM folder_categories")}
+
+    def hidden_dirs(self) -> tuple[str, ...]:
+        """Dossiers qui portent une catégorie jamais exposée aux IA (E94) : tout leur sous-arbre est caché."""
+        rows = self.db.fetchall(
+            "SELECT f.path FROM folder_categories f JOIN categories c ON lower(c.name) = lower(f.category) "
+            "WHERE c.ai_hidden ORDER BY f.path"
+        )
+        return tuple(str(r[0]) for r in rows)
 
     def rename(self, old: str, new: str) -> None:
         """Un dossier renommé garde sa catégorie et celles de ses sous-dossiers (E82)."""
