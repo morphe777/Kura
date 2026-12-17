@@ -33,3 +33,6 @@ htmlcov/
 
 # Local archives (never pushed)
 /backup/
+
+# Real data and the private list read by .githooks/pre-push (never pushed)
+/data/
