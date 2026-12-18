@@ -10,6 +10,9 @@ import {
 } from '@tanstack/react-router';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+// Police de toute l'admin (E101) : Geist et Geist Mono, embarquées (aucune police d'un autre site).
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import './admin.css';
 import { AppShell } from './components/shell.tsx';
 import { Loading } from './components/ui.tsx';

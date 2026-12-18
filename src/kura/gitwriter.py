@@ -431,6 +431,7 @@ class GitWriter:
                 continue
             if lost:
                 n = sum(lost.values())
+                # Format relu par l'admin (``admin.core.GIT_REVERT_RE``) pour le lien « Voir le diff ».
                 self.alerts.raise_alert(
                     "git_revert",
                     f"retour en arrière possible : {rel} — {n} ligne(s) écrite(s) par {author} (commit {sha[:7]}) "

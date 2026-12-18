@@ -37,6 +37,8 @@ export interface SessionState {
 export interface Status {
   version: string;
   commit: string | null;
+  /** Pastilles de la navigation (E101). */
+  nav: { unclassified: number; conflicts: number };
   index: {
     state: 'ok' | 'ko' | 'pending';
     notes: number;

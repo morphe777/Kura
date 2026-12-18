@@ -635,16 +635,41 @@ async def test_e77_dashboard_unclassified_conflicts_alerts(env):
         a = await logged_in(app)
         for period in ("24h", "7d", "n_importe_quoi"):
             d = (await a.get("/dashboard", params={"p": period})).json()
-            assert d["tiles"][0]["label"] == "Requêtes" and d["tiles"][0]["value"] == 4
-            assert d["callers"][0]["name"] == "agent@test" and d["tools"][0]["label"] == "read_note"
-            assert d["top_notes"][0]["label"] == env.files["genki"] and d["chart"]["bars"]
+            k = d["kpis"]
+            assert k["requests"]["value"] == 4 and sum(k["requests"]["spark"]) == 4
+            assert k["writes"]["value"] == 1 and sum(k["writes"]["spark"]) == 1
+            assert sum(k["bytes"]["spark"]) == k["bytes"]["raw"] > 0
+            assert k["agents"] == {"value": 1, "of": 1, "tokens": [{"name": "agent@test", "called": True}]}
+            assert k["failures"]["value"] == 0 and k["failures"]["rate"] == 0.0
+            assert k["latency"]["scale"] >= 200 and k["latency"]["p95"] >= k["latency"]["p50"]
+            assert len(k["requests"]["spark"]) in (8, 25) and d["now"]
+            c = d["callers"][0]
+            assert c["name"] == "agent@test" and c["recent"] is True and c["fail_alert"] is False
+            assert d["tools"][0]["label"] == "read_note" and d["tools"][0]["pct"] == 50 and d["tools_total"] == 4
+            assert d["top_notes"][0]["label"] == env.files["genki"] and d["top_notes"][0]["title"]
+            ch = d["chart"]
+            assert ch["total"] == 4 and ch["peak"]["value"] == 4 and ch["max"] == 4 and ch["ticks"] == [0, 1, 2, 3, 4]
+            assert any(b["axis"] for b in ch["bars"]) and all(b["label"] for b in ch["bars"])
         assert d["period"]["key"] == "24h" and [p["key"] for p in d["periods"]] == ["24h", "7d"]
+        assert d["read_watch"] is False and d["telegram_alerts"] is False and d["uptime"].endswith("min")
+        assert d["index_missing"] >= 0
         assert d["trust_source_ip"] is False and d["counts"]["notes"] > 0 and d["active_tokens"] == 1
         assert d["version"] == __version__ and d["tz_name"]
         assert any(al["kind"] == "icloud_placeholder" for al in d["alerts"])
         aid = d["alerts"][0]["id"]
         assert (await a.post(f"/alerts/{aid}/ack")).status_code == 200
         assert svc.db.scalar("SELECT acknowledged_at FROM alerts WHERE id=?", (aid,))
+        # E101 : pastilles de la navigation dans /status, acquittement groupé (une ligne d'audit par alerte)
+        nav = (await a.get("/status")).json()["nav"]
+        assert nav["conflicts"] == 1 and nav["unclassified"] >= 4
+        svc.alerts.raise_alert("read_watch", "Jeton x : test", token_id=_tid)
+        svc.alerts.raise_alert("index_error", "test")
+        before = svc.db.scalar("SELECT COUNT(*) FROM audit_log WHERE tool_or_action='alert_ack'")
+        n_open = len(svc.alerts.open_alerts())
+        r = await a.post("/alerts/ack-all")
+        assert r.status_code == 200 and r.json()["count"] == n_open >= 2 and svc.alerts.open_alerts() == []
+        assert svc.db.scalar("SELECT COUNT(*) FROM audit_log WHERE tool_or_action='alert_ack'") == before + n_open
+        assert (await a.post("/alerts/ack-all")).json()["count"] == 0
         u = (await a.get("/unclassified")).json()
         paths = {n["path"] for g in u["groups"] for n in g["notes"]}
         for k in ("nofm", "badyaml", "unknown_sens", "no_sens"):

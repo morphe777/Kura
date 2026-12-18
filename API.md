@@ -129,8 +129,8 @@ Errors: `{"code": "<CODE>", "message": "…", "details": …?}`, e.g. `VALIDATIO
 | Area | Routes |
 |---|---|
 | Session | `GET /auth/session`, `POST /auth/login`, `POST /auth/totp`, `POST /auth/logout` |
-| Reference | `GET /meta` (version, commit, time zone, help texts, labels), `GET /status` (footer: version, commit, index scan state), `GET /openapi.json` |
-| Dashboard | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack` |
+| Reference | `GET /meta` (version, commit, time zone, help texts, labels), `GET /status` (footer: version, commit, index scan state; navigation badges: unclassified notes, open conflicts), `GET /openapi.json` |
+| Dashboard | `GET /dashboard?p=24h\|7d`, `POST /alerts/{id}/ack`, `POST /alerts/ack-all` (one audit line per alert) |
 | Categories | `GET /categories`, `POST /categories`, `PUT /categories/{name}` (`ai_hidden`: never shown to AI; absent = unchanged), `DELETE /categories/{name}` |
 | Roles | `GET /roles`, `POST /roles`, `PUT /roles/{id}`, `DELETE /roles/{id}` |
 | Tokens | `GET /tokens`, `GET /tokens/form`, `POST /tokens` (secret returned **once**), `GET\|PUT /tokens/{id}`, `POST /tokens/{id}/{suspend\|reactivate\|revoke\|rotate}`, `DELETE /tokens/{id}` (revoked only), `GET /tokens/{id}/preview` |

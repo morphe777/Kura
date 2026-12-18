@@ -52,6 +52,23 @@ test('connexion : mauvais mot de passe refusé, puis tableau de bord', async ({ 
   expect(errors.filter((e) => /Content Security Policy|Refused/.test(e))).toEqual([]);
 });
 
+test('tableau de bord (E101) : pastille, tuiles, période, Tout acquitter', async ({ page }) => {
+  await loggedIn(page);
+  // Pastille rouge des notes non classées (le vault de fixture en contient).
+  await expect(page.getByRole('link', { name: /Non classées/ }).locator('.nav-count')).toBeVisible();
+  const tiles = page.getByRole('region', { name: /Indicateurs sur 24 h/ });
+  await expect(tiles.locator('.tile')).toHaveCount(6);
+  await page.getByRole('navigation', { name: 'Période' }).getByRole('link', { name: '7 jours' }).click();
+  await expect(page.locator('.dash-sub')).toContainText('7 derniers jours');
+  // Alerte de fixture (fichier iCloud) : acquittement groupé, confirmé.
+  const alerts = page.getByRole('region', { name: 'Alertes à acquitter' });
+  await expect(alerts).toBeVisible();
+  await alerts.getByRole('button', { name: 'Tout acquitter' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Tout acquitter' }).click();
+  await expect(alerts).toHaveCount(0);
+  await expect(page.getByText('Aucune alerte', { exact: true })).toBeVisible();
+});
+
 test('thème : auto → clair → sombre, gardé au rechargement', async ({ page }) => {
   await loggedIn(page);
   const toggle = page.locator('.theme-toggle');

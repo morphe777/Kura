@@ -10,16 +10,34 @@ import { ChangelogModal } from './changelog.tsx';
 import { clearFlashUnless, useFlash } from './flash.ts';
 import { Banner } from './ui.tsx';
 
-const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
-  { to: '/', label: 'Tableau de bord', match: (p) => p === '/' },
-  { to: '/tokens', label: 'Jetons', match: (p) => p.startsWith('/tokens') },
-  { to: '/roles', label: 'Rôles', match: (p) => p.startsWith('/roles') },
-  { to: '/audit', label: 'Audit', match: (p) => p.startsWith('/audit') || p.startsWith('/commit') },
-  { to: '/categories', label: 'Catégories', match: (p) => p.startsWith('/categories') },
-  { to: '/folders', label: 'Arborescence', match: (p) => p.startsWith('/folders') },
-  { to: '/unclassified', label: 'Non classées', match: (p) => p.startsWith('/unclassified') },
-  { to: '/conflicts', label: 'Conflits', match: (p) => p.startsWith('/conflicts') },
-  { to: '/settings', label: 'Administration', match: (p) => p.startsWith('/settings') },
+type NavItem = {
+  to: string;
+  label: string;
+  match: (p: string) => boolean;
+  count?: 'unclassified' | 'conflicts';
+};
+// Navigation regroupée (E101), groupes séparés par un trait vertical.
+const NAV: NavItem[][] = [
+  [
+    { to: '/', label: 'Tableau de bord', match: (p) => p === '/' },
+    { to: '/audit', label: 'Audit', match: (p) => p.startsWith('/audit') || p.startsWith('/commit') },
+  ],
+  [
+    { to: '/tokens', label: 'Jetons', match: (p) => p.startsWith('/tokens') },
+    { to: '/roles', label: 'Rôles', match: (p) => p.startsWith('/roles') },
+  ],
+  [
+    { to: '/categories', label: 'Catégories', match: (p) => p.startsWith('/categories') },
+    { to: '/folders', label: 'Arborescence', match: (p) => p.startsWith('/folders') },
+    {
+      to: '/unclassified',
+      label: 'Non classées',
+      match: (p) => p.startsWith('/unclassified'),
+      count: 'unclassified',
+    },
+    { to: '/conflicts', label: 'Conflits', match: (p) => p.startsWith('/conflicts'), count: 'conflicts' },
+  ],
+  [{ to: '/settings', label: 'Administration', match: (p) => p.startsWith('/settings') }],
 ];
 
 type Theme = 'auto' | 'light' | 'dark';
@@ -70,7 +88,9 @@ export function FlashBanner() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const meta = useMeta();
+  const status = useStatus();
   const qc = useQueryClient();
+  const nav = status.data?.nav;
   return (
     <>
       <a className="skip" href="#main">
@@ -82,10 +102,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           Kura
         </Link>
         <nav aria-label="Navigation principale">
-          {NAV.map((n) => (
-            <Link key={n.to} to={n.to} aria-current={n.match(pathname) ? 'page' : undefined}>
-              {n.label}
-            </Link>
+          {NAV.map((group, gi) => (
+            <span key={group[0].to} className="nav-group">
+              {gi > 0 && <span className="nav-sep" aria-hidden="true" />}
+              {group.map((n) => {
+                const count = n.count && nav ? nav[n.count] : 0;
+                return (
+                  <Link key={n.to} to={n.to} aria-current={n.match(pathname) ? 'page' : undefined}>
+                    {n.label}
+                    {count > 0 && (
+                      <span className="nav-count">
+                        <span className="visually-hidden"> (</span>
+                        {count}
+                        <span className="visually-hidden">)</span>
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </span>
           ))}
         </nav>
         <div className="top-actions">
@@ -99,7 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               await qc.invalidateQueries({ queryKey: ['session'] });
             }}
           >
-            <button type="submit" className="link">
+            <button type="submit" className="secondary">
               Déconnexion
             </button>
           </form>

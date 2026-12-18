@@ -208,5 +208,37 @@ def test_kpi_helpers():
     assert kpi._delta(15, 10) == {"pct": 50, "sign": "up"} and kpi._delta(10, 10)["sign"] == "flat"
     assert kpi._delta(5, 10)["sign"] == "down"
     assert kpi._percentile([], 0.95) == 0 and kpi._percentile([3, 1, 2], 0.5) == 2
-    assert kpi._nice_max(0) == 4 and kpi._nice_max(7) == 10 and kpi._nice_max(12345) == 20000
+    # E101 : haut d'axe divisible en 4 intervalles entiers (5 lignes de grille)
+    assert kpi._nice_max(0) == 4 and kpi._nice_max(7) == 8 and kpi._nice_max(12345) == 16000
+    assert kpi._nice_max(363) == 400 and kpi._nice_max(81) == 120 and kpi._nice_max(100) == 120
     assert kpi.period_of("7d").key == "7d" and kpi.period_of(None).key == "24h"
+    assert kpi._pct(1, 3) == 33.3 and kpi._pct(1, 0) == 0.0
+
+
+def test_e101_note_title_folder_and_human_duration():
+    from kura.admin import kpi
+    from kura.admin.core import human_duration
+
+    assert kpi.note_title_folder("2. Areas/Apps/Kura/Kura - Admin.md") == ("Kura - Admin", "2. Areas/Apps/Kura")
+    assert kpi.note_title_folder("Racine.md") == ("Racine", "")
+    assert kpi.note_title_folder("docs:guides/x.md") == ("x", "docs:guides")
+    assert kpi.note_title_folder("docs:x.md") == ("x", "docs:")
+    assert human_duration(0) == "0 min" and human_duration(5 * 3600 + 49 * 60 + 12) == "5 h 49 min"
+    assert human_duration(2 * 86400 + 3 * 3600) == "2 j 3 h" and human_duration(-5) == "0 min"
+
+
+def test_e101_alert_view_links():
+    from kura.admin.core import alert_view
+
+    names = {"t1": "Classy"}
+    a = alert_view({"kind": "read_watch", "token_id": "t1", "detail": "x"}, names)
+    assert a["subject"] == "Classy" and a["link"] == {"to": "audit", "token": "t1"}
+    detail = (
+        "retour en arrière possible : 2. Areas/Note — 2 ligne(s) écrite(s) par agent (commit abc1234) "
+        "ont disparu dans une modification faite hors de Kura ; l'ancienne version reste dans git"
+    )
+    a = alert_view({"kind": "git_revert", "token_id": None, "detail": detail.replace("Note", "Note.md")}, names)
+    assert a["subject"] == "Note" and a["link"] == {"to": "commit", "sha": "abc1234", "path": "2. Areas/Note.md"}
+    a = alert_view({"kind": "git_revert", "token_id": None, "detail": "autre texte"}, names)
+    assert a["subject"] is None and a["link"] is None
+    assert alert_view({"kind": "index_error", "token_id": None, "detail": ""}, names)["link"] is None

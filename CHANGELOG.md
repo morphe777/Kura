@@ -2,6 +2,21 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.16.0] - 2026-12-18
+
+### Added
+- Admin dashboard redesign: six tiles (requests, writes and data with an hourly or daily sparkline, active tokens,
+  failures split into refusals / quotas / errors, p50 and p95 latency on a ruler), an activity chart drawn at its real
+  width with a hover tooltip, avatars and failure rate per caller, note titles with their folder, and a status badge
+  on the Index, Git and Server cards.
+- Alerts show an icon and their subject; read-watch alerts link to the audit, `git_revert` alerts to the commit diff.
+  **Acknowledge all** (with confirmation) writes one audit line per alert (`POST /admin/api/v1/alerts/ack-all`).
+- Header: links grouped with separators, a red count on *Unclassified* and *Conflicts* when there are any
+  (`/status` returns `nav`). On iPad the navigation wraps on its own line.
+
+### Changed
+- Whole admin: Geist and Geist Mono fonts (bundled, no external request) and new colour tokens, light and dark.
+
 ## [0.15.0] - 2026-12-18
 
 ### Changed

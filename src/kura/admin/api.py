@@ -379,6 +379,11 @@ def build_admin_api(core: AdminCore) -> FastAPI:
         core.audit(c.ip, "alert_ack", alert_id=alert_id)
         return {"ok": True}
 
+    @api.post("/alerts/ack-all", summary="Acquitter toutes les alertes ouvertes (une ligne d'audit par alerte)")
+    async def ack_all(request: Request) -> dict[str, Any]:
+        c = ctx(request)
+        return {"ok": True, "count": core.ack_all(c.ip)}
+
     # -- référentiels partagés par les écrans ------------------------------------------------------
     @api.get("/categories", summary="Catalogue des catégories et leurs usages")
     async def categories(request: Request) -> dict[str, Any]:

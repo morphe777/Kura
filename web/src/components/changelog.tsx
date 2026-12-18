@@ -1,6 +1,5 @@
 // Fenêtre « Nouveautés » (E78) : le CHANGELOG du dépôt, embarqué au build (aucun appel réseau),
 // chargé à la demande. Rendu Markdown minimal en éléments React (aucun HTML injecté).
-import '@fontsource-variable/geist';
 import { useEffect, useState } from 'react';
 import { Modal } from './ui.tsx';
 

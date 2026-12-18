@@ -16,6 +16,7 @@ import json
 import logging
 import math
 import os
+import re
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -82,6 +83,36 @@ SETTINGS_INTS = (
 )  # fmt: skip
 SETTINGS_OPTIONAL_INTS = ("inbox_alert_threshold", "rescan_seconds", *WATCH)  # absents : valeur actuelle conservée
 LATE_FACTOR, LATE_SLACK_S = 3, 30  # index « en retard » : plus de 3 intervalles (+ 30 s) sans scan (E78)
+
+
+GIT_REVERT_RE = re.compile(r"^retour en arrière possible : (?P<path>.+?) — .*\(commit (?P<sha>[0-9a-f]{7,64})\)")
+
+
+def alert_view(a: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    """Alerte du tableau de bord (E101) : sujet (jeton ou titre de la note) et lien contextuel.
+    ``read_watch`` → audit filtré sur le jeton ; ``git_revert`` → diff du commit de l'agent."""
+    a["subject"] = names.get(str(a.get("token_id") or ""))
+    a["link"] = None
+    if a["kind"] == "read_watch" and a.get("token_id"):
+        a["link"] = {"to": "audit", "token": a["token_id"]}
+    elif a["kind"] == "git_revert":
+        m = GIT_REVERT_RE.match(str(a.get("detail") or ""))
+        if m:
+            a["subject"] = kpi.note_title_folder(m["path"])[0]
+            a["link"] = {"to": "commit", "sha": m["sha"], "path": m["path"]}
+    return a
+
+
+def human_duration(seconds: int) -> str:
+    """« 5 h 49 min », « 2 j 3 h », « 12 min »."""
+    days, rest = divmod(max(0, seconds), 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days:
+        return f"{days} j {hours} h"
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min"
 
 
 def build_commit() -> str | None:
@@ -367,6 +398,11 @@ class AdminCore:
         return {
             "version": __version__,
             "commit": self.build_commit,
+            # Pastilles de la navigation (E101) : notes non classées, conflits ouverts.
+            "nav": {
+                "unclassified": int(svc.db.scalar(f"SELECT COUNT(*) FROM notes WHERE {UNCLASSIFIED_SQL}") or 0),  # noqa: S608
+                "conflicts": int(svc.db.scalar("SELECT COUNT(*) FROM conflicts WHERE status = 'open'") or 0),
+            },
             "index": {
                 "state": state,
                 "notes": svc.indexer.counts()["notes"],
@@ -382,33 +418,53 @@ class AdminCore:
         svc = self.svc
         db = svc.db
         tokens = svc.tokens.list()
+        active = [t for t in tokens if t["status"] == "active"]
         visible_any: set[str] = set()
-        for t in tokens:
-            if t["status"] == "active":
-                visible_any |= set(self.visible_paths(t))
+        for t in active:
+            visible_any |= set(self.visible_paths(t))
         git = svc.git
         data = kpi.compute(db, kpi.period_of(period), utcnow())
         p = data["period"]
         data["period"] = {"key": p.key, "label": p.label}
         data["periods"] = [{"key": x.key, "label": x.label} for x in data["periods"]]
+        # Tuile Agents actifs : un segment par jeton actif, plein s'il a appelé sur la période (E101).
+        called = {c["name"] for c in data["callers"]}
+        data["kpis"]["agents"]["tokens"] = [{"name": t["name"], "called": t["name"] in called} for t in active]
+        data["kpis"]["agents"]["of"] = len(active)
+        names = {t["id"]: t["name"] for t in tokens}
+        tg = self.notifier.config()
+        st = self.status()
         return {
             **data,
-            "active_tokens": sum(1 for t in tokens if t["status"] == "active"),
+            "active_tokens": len(active),
             "sources": self.sources(),
-            "alerts": [dict(a) for a in svc.alerts.open_alerts()],
+            "alerts": [alert_view(dict(a), names) for a in svc.alerts.open_alerts()],
+            "telegram_alerts": tg.enabled and tg.has_token and bool(tg.chat_id) and tg.alerts,
             "counts": svc.indexer.counts(),
             "visible_any": len(visible_any),
             "last_scan": svc.indexer.last_scan,
             "last_stats": svc.indexer.last_stats,
+            "index_missing": st["index"]["missing"],
             "git_last": git.last_commit(),
             "git_error": git.last_error,
             "git_pending": db.scalar("SELECT COUNT(*) FROM git_pending"),
             "inbox": sum(inbox_counts(svc).values()),
             "inbox_threshold": svc.runtime.inbox_alert_threshold(),
-            "uptime": str(dt.timedelta(seconds=int(utcnow().timestamp() - svc.started_at))),
+            "uptime": human_duration(int(utcnow().timestamp() - svc.started_at)),
             "trust_source_ip": svc.runtime.trust_source_ip,
+            "read_watch": any(v > 0 for v in svc.runtime.watch_thresholds().values()),
             "version": __version__,
         }
+
+    def ack_all(self, ip: str | None) -> int:
+        """Acquitte toutes les alertes ouvertes : une ligne d'audit par alerte (E101)."""
+        n = 0
+        for a in self.svc.alerts.open_alerts():
+            aid = int(str(a["id"]))
+            self.svc.alerts.acknowledge(aid)
+            self.audit(ip, "alert_ack", alert_id=aid)
+            n += 1
+        return n
 
     # -- jetons ------------------------------------------------------------------------------
     def scope_of(self, token_row: dict[str, Any]) -> policy.Scope:
