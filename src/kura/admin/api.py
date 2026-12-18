@@ -145,6 +145,10 @@ class SettingsBody(Body):
     breaker_window_min: Num = None
     audit_retention_days: Num = None
     rescan_seconds: Num = None
+    watch_notes_day: Num = None
+    watch_notes_week: Num = None
+    watch_folders_hour: Num = None
+    watch_categories_hour: Num = None
     telegram: TelegramBody | None = None
     new_source: NewSourceBody | None = None
 

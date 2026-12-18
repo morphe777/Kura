@@ -198,6 +198,20 @@ test('réglages : nom du vault et dossier des projets enregistrés depuis l’ad
   await expect(page.locator('#f-proj')).toHaveValue('2. Areas');
 });
 
+test('réglages : surveillance des lectures coupée par défaut, seuil enregistré (E98)', async ({ page }) => {
+  await page.goto('/admin/');
+  await loggedIn(page);
+  await page.getByRole('link', { name: 'Administration' }).click();
+  await page.getByRole('link', { name: 'Surveillance' }).click();
+  await expect(page.locator('#f-wnd')).toHaveValue('0');
+  await page.locator('#f-wfh').fill('6');
+  await page.getByRole('button', { name: 'Enregistrer' }).first().click();
+  await expect(page.getByText('Enregistré.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#f-wfh')).toHaveValue('6');
+  await expect(page.locator('#f-wch')).toHaveValue('0');
+});
+
 test('réglages : barre Enregistrer, tout ou rien, source à ajouter', async ({ page }) => {
   await loggedIn(page);
   await page.getByRole('link', { name: 'Administration' }).click();

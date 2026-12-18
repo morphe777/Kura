@@ -445,6 +445,8 @@ class Operations:
                 f"Note trop volumineuse (> {self.limits.read_max_bytes} octets) : lire par section.",
             )
         out["content"] = content
+        if section is None:  # lecture complète : remplacer tout le corps devient possible (E98)
+            self.svc.full_reads.remember(p.token_id, nf.rel, body_etag(nf.etag))
         return OpResult(out, reads=[nf.rel], touched=[nf.rel])
 
     def search_notes(
@@ -671,6 +673,7 @@ class Operations:
             part = meta_etag if right == "meta" else body_etag
             if check_etag and part(nf.etag) != part(str(expected_etag)):
                 raise OpError("conflict", "La note a changé depuis la lecture : relire puis refaire la modification.")
+            knew_all = self.svc.full_reads.knows(p.token_id, rel, body_etag(nf.etag))
             new_text = mutate(nf)
             try:
                 new_text = fmod.update_text(new_text, {"updated": fm_now(), policy.F_LAST_EDITOR: p.name})
@@ -683,6 +686,8 @@ class Operations:
             self.svc.vault.atomic_write(disk, data)
             written = self.svc.vault.read_disk(rel, disk)
             self.svc.indexer.index_note(written)
+            if knew_all:  # l'agent connaissait tout le corps, plus sa propre modification (E98)
+                self.svc.full_reads.remember(p.token_id, rel, body_etag(written.etag))
             sha, warning = self.svc.git_for(rel).commit_agent_write(
                 disk, token_name=p.name, token_id=p.token_id, tool=tool, request_id=request_id
             )
@@ -726,6 +731,14 @@ class Operations:
                 raise OpError("invalid_argument", "content est vide : pour supprimer la note, utiliser delete_note.")
 
             def replace_all(nf: NoteFile) -> str:
+                # E98 : seul un agent qui a lu tout le corps, dans cette version, peut le remplacer.
+                if not self.svc.full_reads.knows(p.token_id, nf.rel, body_etag(nf.etag)):
+                    raise OpError(
+                        "invalid_argument",
+                        "Remplacer tout le corps exige d'avoir lu la note EN ENTIER dans sa version actuelle "
+                        "(read_note sans section) : relis-la, puis recommence. Pour une modification ciblée : "
+                        "old_text / new_text, replace_section ou append_to_note.",
+                    )
                 # Toujours une ligne vide avant le corps : un corps qui commence par « --- » reste du corps.
                 return f"{nf.parsed.fm_block}\n" + whole.lstrip("\r\n").rstrip("\n") + "\n"
 
@@ -1006,6 +1019,7 @@ class Operations:
                     continue
                 written = self.svc.vault.read_disk(rel, disk)
                 self.svc.indexer.index_note(written)
+                self.svc.full_reads.remember(p.token_id, rel, body_etag(written.etag))  # corps écrit par l'agent
                 sha, warning = self.svc.git_for(rel).commit_agent_write(
                     disk, token_name=p.name, token_id=p.token_id, tool="create_note", request_id=request_id
                 )

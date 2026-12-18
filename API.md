@@ -64,12 +64,17 @@ and does not do: the `get_coherence_rules` tool.
 Searching:
 - `search_notes`: active notes only (archives excluded). `archived_matches` = archived notes that also match.
 - `search_archives`: archives only, same arguments. Archive folders: `vault.archive_dirs` or the admin settings.
+- `list_projects`: archived projects are left out unless `archives=true`; each project carries `archived`.
 - Both, and `list_notes`, take `frontmatter: {key: value}` (exact value, or contained in a list; every key must match).
   Example: find a project folder with `list_notes(recursive=true, frontmatter={"memento_id": "42"})`.
 
 Etag (`expected_etag`): opaque, 64 characters. `edit_note`, `replace_section` and `append_to_note` conflict only if the
 body changed since the read; `update_frontmatter` only if the front matter changed; `move_note` and `delete_note` in both
 cases. The keys written by Kura (`kura_*`, `created`, `updated`) never count.
+
+Whole body (`edit_note(content=…)`): only for a token that read the whole note (`read_note` without `section`) in its
+current body version, or created it. Its own later writes keep that knowledge; a write by anyone else drops it.
+After a restart, read the note again.
 
 Renaming: links are rewritten only in notes the token may write. `links_to_repair` lists the visible notes left as is.
 

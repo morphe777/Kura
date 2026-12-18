@@ -166,6 +166,19 @@ HELP: dict[str, str] = {
     "- Le classifier ne peut pas écrire dans une source en lecture seule\n"
     "- Sans catégorie par défaut, ces notes restent **non classées** (invisibles sauf droit sur « Non classée »)",
     "settings_quotas": "Valeurs **par défaut**, surchargeables jeton par jeton.",
+    "settings_watch": "Repère un agent qui **recoupe** beaucoup d'informations anodines, sous le seuil du "
+    "coupe-circuit.\n"
+    "- Toutes les 10 min, d'après l'audit (lectures de notes entières), pour chaque jeton actif\n"
+    "- Seuil dépassé : **alerte** (et Telegram s'il est activé), jamais de suspension\n"
+    "- Le jeton du classifier est exclu : il lit tout par construction\n"
+    "- **0 = coupé** (défaut)",
+    "watch_notes_day": "Alerte si un jeton lit **plus de** ce nombre de notes différentes en 24 h. 0 = coupé.",
+    "watch_notes_week": "Alerte si un jeton lit **plus de** ce nombre de notes différentes en 7 jours : "
+    "l'aspiration lente. 0 = coupé.",
+    "watch_folders_hour": "Alerte si un jeton lit dans **plus de** ce nombre de dossiers différents en 1 h : "
+    "un agent normal reste dans son domaine. 0 = coupé.",
+    "watch_categories_hour": "Alerte si un jeton lit dans **plus de** ce nombre de catégories différentes "
+    "en 1 h. 0 = coupé.",
     "password_new": "**14 caractères** minimum. Une phrase de passe est plus simple à retenir.",
     # -- Rôles -------------------------------------------------------------------------
     "role_name": "Nom du rôle, ex. *Classifier* ou *Lecteur technique*.",

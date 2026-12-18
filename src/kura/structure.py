@@ -24,7 +24,7 @@ from kura.frontmatter import jsonable
 from kura.links import Resolver, strip_md, target_key
 from kura.operations import MAX_NOTE_BYTES, Operations, OpError, OpResult, _str_arg, not_found, safe_filename
 from kura.services import Services
-from kura.util import fm_now, new_id
+from kura.util import dumps, fm_now, new_id
 from kura.vault import FileTooLarge, NoteFile, Vault
 
 # Notes d'un projet : (suffixe du nom, modèle, type par défaut). La première est la page principale.
@@ -549,17 +549,25 @@ class StructureOps(Operations):
                 out[k] = _flat(out[k])
         return out
 
-    def list_projects(self, p: Principal, area: object = None, status: object = None) -> OpResult:
-        """Projets visibles (notes ``type: project``), filtrés par Area du champ ``areas`` (E88)."""
+    def list_projects(
+        self, p: Principal, area: object = None, status: object = None, archives: object = False
+    ) -> OpResult:
+        """Projets visibles (notes ``type: project``), filtrés par Area du champ ``areas`` (E88). Archives
+        exclues sauf ``archives`` vrai (E98, choix de l'appel) ; chaque projet dit s'il est archivé."""
         want = _str_arg("area", area, max_len=200, required=False, single_line=True).strip()
         st = _str_arg("status", status, max_len=100, required=False, single_line=True).strip()
+        if not isinstance(archives, bool):
+            raise OpError("invalid_argument", "archives : booléen attendu.")
         where, params = self._scope_sql(p)
+        globs = dumps(list(self.svc.runtime.archive_dirs()))
         items = []
-        for path, title, stat, domain, raw in self.svc.db.fetchall(
-            f"SELECT n.path, n.title, n.status, n.domain, n.frontmatter_json FROM notes n "  # noqa: S608
+        for path, title, stat, domain, raw, archived in self.svc.db.fetchall(
+            "SELECT n.path, n.title, n.status, n.domain, n.frontmatter_json, kura_archived(?, n.path) FROM notes n "  # noqa: S608
             f"WHERE n.type = 'project' AND {where} ORDER BY n.path",
-            params,
+            [globs, *params],
         ):
+            if archived and not archives:
+                continue
             fm = json.loads(raw or "{}")
             areas = _flat(fm.get("areas"))
             if (want and _area_key(want) not in {_area_key(a) for a in areas}) or (st and stat != st):
@@ -573,6 +581,7 @@ class StructureOps(Operations):
                     "domain": domain,
                     "memento_id": fm.get("memento_id"),
                     "areas": areas,
+                    "archived": bool(archived),
                 }
             )
         return OpResult({"projects": items[:MAX_PROJECTS], "count": len(items), "truncated": len(items) > MAX_PROJECTS})

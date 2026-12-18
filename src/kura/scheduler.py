@@ -100,6 +100,9 @@ class Scheduler:
 
         notifier = Notifier(self.svc)
         jobs.append(("inbox_check", lambda: 600.0, lambda: check_inbox(self.svc)))
+        from kura.watch import check_reads  # E98 : surveillance des lectures (coupée tant qu'aucun seuil)
+
+        jobs.append(("read_watch", lambda: 600.0, lambda: check_reads(self.svc)))
         jobs.append(("notify_alerts", lambda: 60.0, notifier.push_alerts))
         jobs.append(("weekly_report", lambda: 900.0, notifier.weekly_report))
         for name, iv, fn in jobs:

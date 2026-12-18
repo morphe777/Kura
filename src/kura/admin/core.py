@@ -33,7 +33,7 @@ from kura.normalize import pending_count
 from kura.notify import WEEKDAYS, Notifier, folder_anomalies, inbox_counts
 from kura.roles import CAP_LABEL, RIGHT_LABEL, RIGHT_SHORT
 from kura.scheduler import rescan_interval
-from kura.services import RESCAN_MAX, RESCAN_MIN, Services
+from kura.services import RESCAN_MAX, RESCAN_MIN, WATCH, Services
 from kura.sourcestore import SourceError
 from kura.tokens import TokenError, TokenSpec
 from kura.util import iso, parse_iso, utcnow
@@ -64,16 +64,22 @@ TONES = {
     "revoked": "err", "forbidden": "err", "internal": "err", "failed": "err", "locked": "err",
     "mcp": "info", "security": "err", "api": "accent",
 }  # fmt: skip
-ALERT_TONES = {"icloud_placeholder": "warn", "breaker": "warn", "inbox_backlog": "warn", "notify_failure": "warn"}
+ALERT_TONES = {
+    "icloud_placeholder": "warn",
+    "breaker": "warn",
+    "inbox_backlog": "warn",
+    "notify_failure": "warn",
+    "read_watch": "warn",
+}
 AUDIT_CSV_COLUMNS = (
     "id", "ts", "kind", "token_id", "token_name", "ip", "tool_or_action", "args_json", "status", "notes_json",
     "bytes_out", "duration_ms", "commit_sha", "request_id", "channel",
 )  # fmt: skip
 SETTINGS_INTS = (
     "rate_per_min", "rate_per_day", "bytes_per_hour", "breaker_notes", "breaker_window_min", "audit_retention_days",
-    "inbox_alert_threshold", "rescan_seconds",
+    "inbox_alert_threshold", "rescan_seconds", *WATCH,
 )  # fmt: skip
-SETTINGS_OPTIONAL_INTS = ("inbox_alert_threshold", "rescan_seconds")  # absents : valeur actuelle conservée
+SETTINGS_OPTIONAL_INTS = ("inbox_alert_threshold", "rescan_seconds", *WATCH)  # absents : valeur actuelle conservée
 LATE_FACTOR, LATE_SLACK_S = 3, 30  # index « en retard » : plus de 3 intervalles (+ 30 s) sans scan (E78)
 
 
@@ -729,6 +735,7 @@ class AdminCore:
             "rescan_seconds": rt.rescan_seconds(),
             "rescan_watch": svc.settings.vault.watch,
             "rescan_bounds": [RESCAN_MIN, RESCAN_MAX],
+            **rt.watch_thresholds(),
         }
 
     def save_settings(self, d: dict[str, Any], scope: Any, ip: str | None) -> dict[str, Any]:
@@ -746,7 +753,9 @@ class AdminCore:
                     continue  # champ absent : valeur actuelle conservée
                 v = str(d.get(k) if d.get(k) is not None else "").strip()
                 if not v.isdigit():
-                    raise ValueError(f"{k} doit être un entier > 0")
+                    raise ValueError(
+                        f"{k} doit être un entier ≥ 0 (0 = coupé)" if k in WATCH else f"{k} doit être un entier > 0"
+                    )
                 values[k] = int(v)
             if "protected_fields" in d:
                 values["protected_fields"] = lines(d.get("protected_fields"))

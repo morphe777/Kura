@@ -19,6 +19,7 @@ KINDS = (
     "backup_failure",
     "inbox_backlog",
     "notify_failure",
+    "read_watch",
 )
 
 

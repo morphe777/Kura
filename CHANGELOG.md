@@ -2,6 +2,19 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.13.0] - 2026-12-18
+
+### Added
+- *Settings › Read watch*: alert (admin and Telegram) when a token reads more than N different notes in 24 hours or
+  in 7 days, or reads in more than N folders or N categories in one hour. Checked every 10 minutes from the audit;
+  never suspends; the classifier token is left out. All thresholds are 0 (off) by default.
+- **`list_projects`** takes `archives` (default `false`): archived projects are left out unless asked. Each project
+  says whether it is `archived`.
+
+### Changed
+- `edit_note(content=…)` (whole body) is refused unless the token read the whole note in its current version, or
+  created it. A token that read only one section can no longer overwrite the rest.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

@@ -186,7 +186,13 @@ TOOLS: tuple[ToolDef, ...] = (
             Param("old_text", str | None, "Texte exact à remplacer (doit être unique).", None),
             Param("new_text", str | None, "Nouveau texte.", None),
             _ETAG,
-            Param("content", str | None, "Nouveau corps complet, à la place de old_text / new_text.", None),
+            Param(
+                "content",
+                str | None,
+                "Nouveau corps complet, à la place de old_text / new_text. Exige d'avoir lu la note EN ENTIER "
+                "(read_note sans section) dans sa version actuelle.",
+                None,
+            ),
         ),
         read_only=False,
     ),
@@ -345,11 +351,13 @@ TOOLS: tuple[ToolDef, ...] = (
     ),
     ToolDef(
         "list_projects",
-        "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+        "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre "
+        "par Area. Projets archivés exclus, sauf archives=true.",
         lambda o, p, rid, a: o.list_projects(p, **a),
         (
             Param("area", str | None, "Area citée dans le champ areas, ex. 'Santé' ou '[[Santé]]'.", None),
             Param("status", str | None, "Statut exact, ex. 'active'.", None),
+            Param("archives", bool, "Inclure aussi les projets archivés (défaut : non).", False),
         ),
     ),
     ToolDef(

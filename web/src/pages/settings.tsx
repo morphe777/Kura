@@ -50,6 +50,14 @@ const LIMITS: [string, string, string][] = [
   ['breaker_window_min', 'Coupe-circuit : fenêtre (min)', 'f-win'],
 ];
 
+// Surveillance des lectures (E98) : 0 = coupé.
+const WATCH: [string, string, string][] = [
+  ['watch_notes_day', 'Notes différentes lues en 24 h', 'f-wnd'],
+  ['watch_notes_week', 'Notes différentes lues en 7 jours', 'f-wnw'],
+  ['watch_folders_hour', 'Dossiers différents lus en 1 h', 'f-wfh'],
+  ['watch_categories_hour', 'Catégories différentes lues en 1 h', 'f-wch'],
+];
+
 function initial(d: Any) {
   return {
     inbox_dir: d.inbox_dir,
@@ -69,6 +77,7 @@ function initial(d: Any) {
     admin_allowed_cidrs: d.admin_allowed_cidrs.join('\n'),
     ...Object.fromEntries(LIMITS.map(([k]) => [k, String(d.limits[k])])),
     audit_retention_days: String(d.audit_retention_days),
+    ...Object.fromEntries(WATCH.map(([k]) => [k, String(d[k])])),
     telegram: {
       enabled: d.telegram.enabled,
       alerts: d.telegram.alerts,
@@ -129,6 +138,7 @@ function SettingsForm({ data }: { data: Any }) {
           <a href="#sources">Sources</a>
           <a href="#reseau">Réseau</a>
           <a href="#quotas">Quotas et audit</a>
+          <a href="#surveillance">Surveillance</a>
         </nav>
         <form
           className="form settings-form"
@@ -733,6 +743,24 @@ function SettingsForm({ data }: { data: Any }) {
                   inputMode="numeric"
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="card set" id="surveillance" aria-labelledby="t-w">
+            <div className="set-head">
+              <h2 id="t-w" className="lbl">
+                Surveillance des lectures
+                <Info k="settings_watch" />
+              </h2>
+              <p className="meta">Alerte par jeton au-delà du seuil. 0 = coupé.</p>
+            </div>
+            <div className="form-grid two">
+              {WATCH.map(([k, label, id]) => (
+                <label key={k} htmlFor={id}>
+                  <Lbl text={label} k={k} />
+                  <input id={id} name={k} value={f[k]} onChange={set(k)} inputMode="numeric" />
+                </label>
+              ))}
             </div>
           </section>
 

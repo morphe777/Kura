@@ -1113,9 +1113,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
      "inputSchema": {
       "properties": {
+       "archives": {
+        "default": false,
+        "description": "Inclure aussi les projets archivés (défaut : non).",
+        "title": "Archives",
+        "type": "boolean"
+       },
        "area": {
         "anyOf": [
          {
@@ -1935,10 +1941,16 @@
       "read_only": true
      },
      {
-      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
+        "archives": {
+         "default": false,
+         "description": "Inclure aussi les projets archivés (défaut : non).",
+         "title": "Archives",
+         "type": "boolean"
+        },
         "area": {
          "anyOf": [
           {
@@ -2385,9 +2397,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
      "inputSchema": {
       "properties": {
+       "archives": {
+        "default": false,
+        "description": "Inclure aussi les projets archivés (défaut : non).",
+        "title": "Archives",
+        "type": "boolean"
+       },
        "area": {
         "anyOf": [
          {
@@ -3122,10 +3140,16 @@
       "read_only": true
      },
      {
-      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
+        "archives": {
+         "default": false,
+         "description": "Inclure aussi les projets archivés (défaut : non).",
+         "title": "Archives",
+         "type": "boolean"
+        },
         "area": {
          "anyOf": [
           {
@@ -3464,9 +3488,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
      "inputSchema": {
       "properties": {
+       "archives": {
+        "default": false,
+        "description": "Inclure aussi les projets archivés (défaut : non).",
+        "title": "Archives",
+        "type": "boolean"
+       },
        "area": {
         "anyOf": [
          {
@@ -4451,10 +4481,16 @@
       "read_only": true
      },
      {
-      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
+        "archives": {
+         "default": false,
+         "description": "Inclure aussi les projets archivés (défaut : non).",
+         "title": "Archives",
+         "type": "boolean"
+        },
         "area": {
          "anyOf": [
           {
@@ -4749,7 +4785,7 @@
          }
         ],
         "default": null,
-        "description": "Nouveau corps complet, à la place de old_text / new_text.",
+        "description": "Nouveau corps complet, à la place de old_text / new_text. Exige d'avoir lu la note EN ENTIER (read_note sans section) dans sa version actuelle.",
         "title": "Content"
        },
        "expected_etag": {
@@ -5032,9 +5068,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
      "inputSchema": {
       "properties": {
+       "archives": {
+        "default": false,
+        "description": "Inclure aussi les projets archivés (défaut : non).",
+        "title": "Archives",
+        "type": "boolean"
+       },
        "area": {
         "anyOf": [
          {
@@ -5728,7 +5770,7 @@
           }
          ],
          "default": null,
-         "description": "Nouveau corps complet, à la place de old_text / new_text.",
+         "description": "Nouveau corps complet, à la place de old_text / new_text. Exige d'avoir lu la note EN ENTIER (read_note sans section) dans sa version actuelle.",
          "title": "Content"
         },
         "expected_etag": {
@@ -6146,10 +6188,16 @@
       "read_only": true
      },
      {
-      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
+        "archives": {
+         "default": false,
+         "description": "Inclure aussi les projets archivés (défaut : non).",
+         "title": "Archives",
+         "type": "boolean"
+        },
         "area": {
          "anyOf": [
           {
@@ -6533,7 +6581,7 @@
          }
         ],
         "default": null,
-        "description": "Nouveau corps complet, à la place de old_text / new_text.",
+        "description": "Nouveau corps complet, à la place de old_text / new_text. Exige d'avoir lu la note EN ENTIER (read_note sans section) dans sa version actuelle.",
         "title": "Content"
        },
        "expected_etag": {
@@ -6816,9 +6864,15 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+     "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
      "inputSchema": {
       "properties": {
+       "archives": {
+        "default": false,
+        "description": "Inclure aussi les projets archivés (défaut : non).",
+        "title": "Archives",
+        "type": "boolean"
+       },
        "area": {
         "anyOf": [
          {
@@ -7608,7 +7662,7 @@
           }
          ],
          "default": null,
-         "description": "Nouveau corps complet, à la place de old_text / new_text.",
+         "description": "Nouveau corps complet, à la place de old_text / new_text. Exige d'avoir lu la note EN ENTIER (read_note sans section) dans sa version actuelle.",
          "title": "Content"
         },
         "expected_etag": {
@@ -8165,10 +8219,16 @@
       "read_only": false
      },
      {
-      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas. Filtre par Area.",
+      "description": "Projets visibles (notes type: project) : dossier, statut, domaine, memento_id, areas, archived. Filtre par Area. Projets archivés exclus, sauf archives=true.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
+        "archives": {
+         "default": false,
+         "description": "Inclure aussi les projets archivés (défaut : non).",
+         "title": "Archives",
+         "type": "boolean"
+        },
         "area": {
          "anyOf": [
           {

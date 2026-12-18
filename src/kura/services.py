@@ -11,6 +11,7 @@ import ipaddress
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,6 +33,8 @@ from kura.tokens import TokenStore
 from kura.util import parse_iso, utcnow
 from kura.vault import Sources, Vault
 
+# Surveillance des lectures (E98) : seuils par jeton, 0 = coupé.
+WATCH = ("watch_notes_day", "watch_notes_week", "watch_folders_hour", "watch_categories_hour")
 # Clés éditables depuis l'admin (écran Paramètres).
 EDITABLE_SETTINGS = (
     "extra_excludes",
@@ -55,6 +58,7 @@ EDITABLE_SETTINGS = (
     "guide_path",
     "projects_root",
     "templates_dir",
+    *WATCH,
 )
 
 PATH_SETTINGS = {
@@ -141,6 +145,10 @@ class Runtime:
         """Fréquence du scan de l'index (E78) : réglage de l'admin, sinon ``[vault] rescan_seconds``."""
         return int(self.get("rescan_seconds", self.settings.vault.rescan_seconds))
 
+    def watch_thresholds(self) -> dict[str, int]:
+        """Seuils de surveillance des lectures (E98) ; 0 = surveillance coupée (défaut)."""
+        return {k: int(self.get(k, 0)) for k in WATCH}
+
     def inbox_alert_threshold(self) -> int:
         return int(self.get("inbox_alert_threshold", DEFAULT_INBOX_ALERT))
 
@@ -202,6 +210,10 @@ class Runtime:
                     except ValueError as e:
                         raise ValueError(f"CIDR invalide : {c}") from e
                 clean[k] = v
+            elif k in WATCH:
+                if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+                    raise ValueError(f"{k} doit être un entier ≥ 0 (0 = coupé)")
+                clean[k] = v
             else:
                 if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
                     raise ValueError(f"{k} doit être un entier > 0")
@@ -213,6 +225,29 @@ class Runtime:
         for k, v in clean.items():
             self.db.set_setting(k, v)
         self.reload()
+
+
+class FullReads:
+    """Notes lues EN ENTIER par chaque jeton, dans quelle version du corps (E98). Remplacer tout le corps
+    (``edit_note(content=…)``) l'exige : un agent qui n'a lu qu'une section ne peut pas écraser le reste.
+    En mémoire (un redémarrage oblige seulement à relire), bornée aux ``MAX`` dernières lectures."""
+
+    MAX = 20_000
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seen: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+    def remember(self, token_id: str, path: str, body_etag: str) -> None:
+        with self._lock:
+            self._seen[(token_id, path)] = body_etag
+            self._seen.move_to_end((token_id, path))
+            while len(self._seen) > self.MAX:
+                self._seen.popitem(last=False)
+
+    def knows(self, token_id: str, path: str, body_etag: str) -> bool:
+        with self._lock:
+            return self._seen.get((token_id, path)) == body_etag
 
 
 @dataclass
@@ -235,6 +270,7 @@ class Services:
     gits: dict[str, GitWriter] = field(default_factory=dict)  # tous les dépôts, par source
     started_at: float = field(default_factory=time.time)
     http_limiter: RateLimiter = field(default_factory=RateLimiter)
+    full_reads: FullReads = field(default_factory=FullReads)
 
     def access(self, token_id: str) -> dict[str, Any]:
         """Arguments de droits pour :func:`kura.auth.evaluate` : union des rôles + catalogue (E60, E61)."""
