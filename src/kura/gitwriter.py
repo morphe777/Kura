@@ -7,6 +7,10 @@
   pathspecs littéraux (``GIT_LITERAL_PATHSPECS=1`` : un nom contenant ``*`` n'est pas un glob),
   hooks désactivés, environnement minimal, aucun remote, jamais de ``push``.
 - Verrou : ``threading.Lock`` + ``flock`` sur un fichier du volume de données (partagé avec la CLI).
+- E99 : un changement humain qui retire des lignes écrites par le dernier commit d'agent lève l'alerte
+  ``git_revert`` (le commit se fait quand même) ; une entrée de l'index dont le nom n'existe sur le disque
+  que sous une autre forme Unicode (NFC / NFD) est retirée de l'index au balayage (seul commit sans
+  pathspec : un ``commit -- <chemin>`` relirait l'ancien nom, que le disque du Mac confond avec le vrai).
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -31,6 +37,8 @@ from kura.util import iso
 log = logging.getLogger("kura.git")
 
 SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+_FRONT_MATTER_RE = re.compile(r"\A---\r?\n.*?^---[ \t]*(?:\r?\n|\Z)", re.DOTALL | re.MULTILINE)
+REVERT_CHECK_MAX = 200  # fichiers examinés par commit humain (E99)
 _IDENT_RE = re.compile(r"^\s*(?P<name>[^<>]+?)\s*<(?P<email>[^<>\s]+)>\s*$")
 
 
@@ -321,12 +329,15 @@ class GitWriter:
         self.retry_pending()
         with self.locked():
             self._clear_stale_locks()
+            # Avant le test « rien à commiter » : sur le disque du Mac, git voit un doublon comme propre.
+            self._drop_aliases()
             status = self._run("status", "--porcelain", "-z", "--untracked-files=all").stdout
             if not status.strip("\x00").strip():
                 return None
             self._run("add", "-A")
             if self._has_head() and self._run("diff", "--cached", "--quiet", "HEAD", check=False).returncode == 0:
                 return None
+            self._check_reverts(None)
             self._run("commit", "--no-verify", "--quiet", "-m", "auto: changements humains", author=self.sweep_author)
             sha = self._run("rev-parse", "HEAD").stdout.strip()
         log.info("git_sweep", extra={"commit": sha})
@@ -348,6 +359,7 @@ class GitWriter:
                 and self._run("diff", "--cached", "--quiet", "HEAD", "--", *rels, check=False).returncode == 0
             ):
                 return None
+            self._check_reverts(rels)
             self._run(
                 "commit",
                 "--no-verify",
@@ -359,6 +371,71 @@ class GitWriter:
                 author=self.sweep_author,
             )
             return self._run("rev-parse", "HEAD").stdout.strip()
+
+    # -- E99 : noms Unicode en double, retours en arrière ------------------------------------
+    def _real_rel(self, rel: str) -> str | None:
+        """Nom réel sur le disque d'une entrée de l'index : chaque composant pris tel que le dossier le liste,
+        à défaut le seul dont la forme NFC est la même. ``None`` si absent ou ambigu."""
+        current = os.path.realpath(self.work_tree)
+        out: list[str] = []
+        for part in rel.split("/"):
+            try:
+                entries = os.listdir(current)
+            except OSError:
+                return None
+            if part not in entries:
+                matches = [e for e in entries if unicodedata.normalize("NFC", e) == unicodedata.normalize("NFC", part)]
+                if len(matches) != 1:
+                    return None
+                part = matches[0]
+            out.append(part)
+            current = os.path.join(current, part)
+        return "/".join(out)
+
+    def _drop_aliases(self) -> list[str]:
+        """Retire de l'index les entrées dont le nom n'existe sur le disque que sous une autre forme Unicode :
+        sur un disque du Mac qui confond NFC et NFD, git garderait l'ancien nom ET ajouterait le vrai.
+        Renvoie les entrées retirées. À appeler sous le verrou, avant ``add -A`` du balayage."""
+        if not self._has_head():
+            return []
+        aliases: list[str] = []
+        for entry in self._run("ls-files", "-z").stdout.split("\x00"):
+            if entry and not entry.isascii():
+                real = self._real_rel(entry)
+                if real is not None and real != entry:
+                    aliases.append(entry)
+        if aliases:
+            self._run("rm", "--cached", "--quiet", "--", *aliases)
+            log.info("git_unicode_alias_removed", extra={"count": len(aliases), "source": self.source})
+        return aliases
+
+    def _check_reverts(self, rels: list[str] | None) -> None:
+        """Alerte ``git_revert`` pour chaque note indexée (``git add`` fait) dont la version humaine retire des
+        lignes que le dernier commit d'agent y avait écrites. Le commit se fait quand même. À appeler sous le verrou."""
+        if self.alerts is None or not self._has_head():
+            return
+        args = ["diff", "--cached", "--name-only", "-z", "--diff-filter=M", "HEAD"]
+        changed = self._run(*args, *(["--", *rels] if rels else [])).stdout.split("\x00")
+        for rel in [r for r in changed if r.endswith(".md")][:REVERT_CHECK_MAX]:
+            try:
+                last = self._run("log", "-1", "--format=%H%x1f%an%x1f%s", "HEAD", "--", rel).stdout.strip()
+                sha, author, subject = [*last.split("\x1f"), "", ""][:3]
+                if not subject.startswith("kura(") or subject.startswith("kura(frontmatter)"):
+                    continue
+                before = self._run("show", f"{sha}^:{rel}", check=False).stdout
+                written = Counter(_body_lines(self._run("show", f"{sha}:{rel}").stdout))
+                added = written - Counter(_body_lines(before))
+                lost = added - Counter(_body_lines(self._run("show", f":{rel}").stdout))
+            except (GitError, UnicodeDecodeError) as e:  # fichier non UTF-8 : pas de contrôle, le commit se fait
+                log.warning("git_revert_check_failed", extra={"source": self.source, "error": str(e)[:300]})
+                continue
+            if lost:
+                n = sum(lost.values())
+                self.alerts.raise_alert(
+                    "git_revert",
+                    f"retour en arrière possible : {rel} — {n} ligne(s) écrite(s) par {author} (commit {sha[:7]}) "
+                    "ont disparu dans une modification faite hors de Kura ; l'ancienne version reste dans git",
+                )
 
     # -- lecture --------------------------------------------------------------------------
     def check(self) -> tuple[bool, str]:
@@ -396,3 +473,9 @@ class GitWriter:
     def bundle(self, dest: Path) -> None:
         with self.locked():
             self._run("bundle", "create", str(dest), "--all")
+
+
+def _body_lines(text: str) -> list[str]:
+    """Lignes non vides du corps d'une note, front matter exclu (E99 : dates et clés bougent sans perte)."""
+    body = _FRONT_MATTER_RE.sub("", text, count=1)
+    return [line.strip() for line in body.splitlines() if line.strip()]

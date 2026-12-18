@@ -2,6 +2,19 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.14.0] - 2026-12-18
+
+### Added
+- **`git_revert` alert** (admin, and Telegram when enabled): when a change made outside Kura removes lines that the
+  last agent commit wrote into a note, the human commit is still made but an alert names the note, the token and the
+  commit. Front matter and blank lines are ignored. Checked by the hourly sweep and before Kura dates a note edited
+  outside it.
+
+### Fixed
+- Notes could be tracked twice by git, once per Unicode form of their name (NFC and NFD): on the Mac disk both names
+  open the same file. The sweep now drops any index entry whose name exists on disk only under the other form, which
+  also cleans duplicates already in the repository at the next sweep.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added

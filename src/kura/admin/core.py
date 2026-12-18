@@ -70,6 +70,7 @@ ALERT_TONES = {
     "inbox_backlog": "warn",
     "notify_failure": "warn",
     "read_watch": "warn",
+    "git_revert": "warn",
 }
 AUDIT_CSV_COLUMNS = (
     "id", "ts", "kind", "token_id", "token_name", "ip", "tool_or_action", "args_json", "status", "notes_json",

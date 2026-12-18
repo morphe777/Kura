@@ -20,6 +20,7 @@ KINDS = (
     "inbox_backlog",
     "notify_failure",
     "read_watch",
+    "git_revert",
 )
 
 
