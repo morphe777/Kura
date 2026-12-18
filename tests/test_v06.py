@@ -284,7 +284,8 @@ def test_e70_auto_frontmatter_off_by_default_then_completes_and_migrates(env, mo
         "kura_last_editor": "mehdi",
     }
     nofm = fmod.parse((env.vault / env.files["nofm"]).read_text())
-    assert set(nofm.frontmatter) == {"kura_id"} and nofm.body == nofm_before
+    # 0.12 (E97) : les dates manquantes sont posées aussi
+    assert set(nofm.frontmatter) == {"kura_id", "created", "updated"} and nofm.body == nofm_before
     assert "kura_author" not in nofm.frontmatter  # créée par un humain
     # front matter illisible : jamais réparé
     assert (env.vault / env.files["badyaml"]).read_text().startswith("---\ntitle: [non fermé")

@@ -270,7 +270,8 @@ TOOLS: tuple[ToolDef, ...] = (
     ToolDef(
         "list_changes",
         "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du "
-        "front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+        "front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. "
+        "Entrée quotidienne du classifier.",
         lambda o, p, rid, a: o.list_changes(p, **a),
         (
             Param("hours", int, "Fenêtre en heures (1 à 744).", 24),

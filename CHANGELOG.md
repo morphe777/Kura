@@ -2,6 +2,19 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.12.0] - 2026-12-18
+
+### Added
+- *Automatic front matter* (Settings switch) now keeps the dates of notes edited outside Kura, so an Obsidian plugin
+  is no longer needed: `created` is added when missing, and `updated` is set when missing or when the note changed
+  outside Kura (body or free keys; `kura_*` keys and dates do not count). The date is the file's modification time.
+  The version written outside Kura is committed first (`auto: changements humains`), then the dates. The templates
+  folder is left alone.
+
+### Changed
+- **`list_changes`** also lists notes whose content changed outside Kura, even when `updated` was not updated.
+  A classification alone is not a change.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added

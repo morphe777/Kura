@@ -189,7 +189,9 @@ HELP: dict[str, str] = {
     "- reprend les anciennes clés : `sensitivity` → `kura_category`, `id` → `kura_id`, `agent_edit` → "
     "`kura_agent_edit`, `updated_by` → `kura_last_editor`\n"
     "- seulement les notes **inchangées depuis 5 min**, 50 par minute, un commit git par passage\n"
-    "- ne touche ni au corps, ni à `created` / `updated`\n"
+    "- tient les **dates** : pose `created` s'il manque, et `updated` s'il manque ou si la note a été "
+    "modifiée hors de Kura (date du fichier) ; dossier des modèles exclu\n"
+    "- ne touche jamais au corps\n"
     "- **Prérequis** : T-FS réussi (Kura écrit dans le vault)",
     "protected_fields": "Champs du front matter qu'**aucun agent** ne peut modifier, en plus du noyau fixe.\n"
     "- Un nom de champ par ligne, ex. `status`\n"

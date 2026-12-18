@@ -8,12 +8,18 @@ chaque passage (toutes les minutes) :
 - ne touche qu'aux notes inchangées depuis ``STABLE_SECONDS`` (pas pendant une frappe ou une
   synchronisation iCloud), dans une source inscriptible, au plus ``BATCH`` notes par passage, et
   fait **un commit git par passage** ;
-- ne touche jamais au corps, ni à ``created`` / ``updated`` ; n'écrit pas ``kura_author`` (son
-  absence dit : note créée par un humain) ; une note au front matter illisible n'est pas réparée.
+- tient les dates (E97) : pose ``created`` s'il manque, et ``updated`` s'il manque ou si la note a été
+  modifiée hors de Kura (etag différent de celui de sa dernière écriture, ``notes.dated_etag``). La date
+  posée est celle du fichier (heure de la modification). Avant, l'historique git reçoit la version
+  écrite hors de Kura (« auto: changements humains »). Le dossier des modèles n'est pas daté : une date y
+  serait recopiée dans chaque note créée ;
+- ne touche jamais au corps ; n'écrit pas ``kura_author`` (son absence dit : note créée par un humain) ;
+  une note au front matter illisible n'est pas réparée.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import time
 from dataclasses import dataclass, field
@@ -25,7 +31,7 @@ from kura import paths
 from kura.gitwriter import GitError
 from kura.policy import F_ID, LEGACY_FIELDS
 from kura.services import Services
-from kura.util import new_id
+from kura.util import fm_now, new_id
 from kura.vault import FileTooLarge
 
 log = logging.getLogger("kura.normalize")
@@ -37,6 +43,11 @@ PENDING_SQL = (
     "parse_error IS NULL AND frontmatter_json IS NOT NULL AND (id IS NULL OR EXISTS "
     "(SELECT 1 FROM json_each(notes.frontmatter_json) WHERE json_each.key IN "
     "('id', 'sensitivity', 'agent_edit', 'updated_by')))"
+)
+# Notes à dater (E97) : front matter lisible ET (created ou updated absent OU modifiée hors de Kura).
+DATES_SQL = (
+    "parse_error IS NULL AND frontmatter_json IS NOT NULL AND (json_extract(frontmatter_json, '$.created') IS NULL "
+    "OR json_extract(frontmatter_json, '$.updated') IS NULL OR (dated_etag IS NOT NULL AND etag IS NOT dated_etag))"
 )
 assert set(LEGACY_FIELDS) == {"id", "sensitivity", "agent_edit", "updated_by"}  # PENDING_SQL à tenir à jour
 
@@ -75,18 +86,22 @@ def normalize(svc: Services, *, force: bool = False, now: float | None = None) -
     if not force and not svc.runtime.auto_frontmatter():
         return stats
     limit_ns = int(((now or time.time()) - STABLE_SECONDS) * 1_000_000_000)
+    templates = svc.runtime.templates_dir().strip("/") + "/"
+    # Sources en lecture seule écartées dès la requête : leurs notes ne rempliraient sinon le lot à chaque passage.
+    ro = [f"{v.name}:" for v in svc.vault.all() if not v.writable and v is not svc.vault.primary]
+    ro_sql = "".join(" AND substr(path, 1, ?) != ?" for _ in ro)
+    ro_args = [a for prefix in ro for a in (len(prefix), prefix)]
     rows = svc.db.fetchall(
-        f"SELECT path FROM notes WHERE {PENDING_SQL} AND mtime < ? ORDER BY path LIMIT ?",  # noqa: S608
-        (limit_ns, BATCH * 4),
+        f"SELECT path, dated_etag FROM notes WHERE (({PENDING_SQL}) OR (({DATES_SQL}) "  # noqa: S608
+        f"AND substr(path, 1, ?) != ?)) AND mtime < ?{ro_sql} ORDER BY path LIMIT ?",
+        (len(templates), templates, limit_ns, *ro_args, BATCH * 4),
     )
+    todo = [(rel, dated) for rel, dated in rows if svc.vault.is_writable(rel)][:BATCH]
+    _commit_human(svc, todo, stats)
     written: dict[str, list[Path]] = {}
-    for (rel,) in rows:
-        if len(stats.done) >= BATCH:
-            break
-        if not svc.vault.is_writable(rel):
-            continue
+    for rel, dated in todo:
         try:
-            disk = _one(svc, rel, limit_ns)
+            disk = _one(svc, rel, limit_ns, dated, dated_ok=not rel.startswith(templates))
         except Exception:
             log.exception("frontmatter_normalize_error")
             stats.errors += 1
@@ -117,8 +132,38 @@ def normalize(svc: Services, *, force: bool = False, now: float | None = None) -
     return stats
 
 
-def _one(svc: Services, rel: str, limit_ns: int) -> Path | None:
-    """Complète une note ; renvoie son chemin disque si elle a été écrite."""
+def _commit_human(svc: Services, todo: list[tuple[str, str | None]], stats: NormalizeStats) -> None:
+    """Version écrite hors de Kura commitée avant d'y poser les dates (E97), un commit par source."""
+    by_source: dict[str, list[Path]] = {}
+    for rel, _dated in todo:
+        try:
+            by_source.setdefault(svc.vault.of(rel).name, []).append(svc.vault.disk_of(rel))
+        except paths.PathError:
+            continue
+    for source, disks in by_source.items():
+        git = svc.gits.get(source, svc.git)
+        try:
+            git.commit_human(tuple(disks))
+        except GitError as e:  # le balayage horaire rattrapera le commit
+            git.last_error = str(e)
+            stats.errors += 1
+
+
+def date_updates(data: dict[str, Any], *, changed: bool, mtime_ns: int) -> dict[str, Any]:
+    """Dates à poser (E97) : ``created`` s'il manque, ``updated`` s'il manque ou si la note a changé hors de
+    Kura ; valeur = date du fichier, heure locale, format des notes (E63)."""
+    when = fm_now(dt.datetime.fromtimestamp(mtime_ns / 1e9, dt.UTC))
+    out: dict[str, Any] = {}
+    if data.get("created") in (None, ""):
+        out["created"] = when
+    if changed or data.get("updated") in (None, ""):
+        out["updated"] = when
+    return out
+
+
+def _one(svc: Services, rel: str, limit_ns: int, dated: str | None, *, dated_ok: bool = True) -> Path | None:
+    """Complète une note ; renvoie son chemin disque si elle a été écrite. ``dated`` : etag de référence des
+    dates (E97) ; ``dated_ok`` faux (dossier des modèles) : pas de dates."""
     try:
         disk = svc.vault.disk_of(rel)
     except paths.PathError:
@@ -131,8 +176,11 @@ def _one(svc: Services, rel: str, limit_ns: int) -> Path | None:
         if nf.text is None or not nf.parsed.ok or nf.parsed.frontmatter is None or nf.mtime_ns >= limit_ns:
             return None
         updates, remove = updates_for(nf.parsed.frontmatter)
+        if dated_ok:
+            changed = dated is not None and nf.etag != dated
+            updates |= date_updates(nf.parsed.frontmatter, changed=changed, mtime_ns=nf.mtime_ns)
         if not updates and not remove:
-            svc.indexer.index_note(nf)
+            svc.indexer.index_note(nf, kura_write=False)
             return None
         new_text = fmod.update_text(nf.text, updates, remove=remove)
         if fmod.parse(new_text).body != nf.parsed.body:  # garde-fou : le corps ne bouge jamais

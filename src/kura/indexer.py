@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import threading
@@ -69,7 +70,9 @@ class Indexer:
         self.dirs: frozenset[str] = frozenset()
 
     # -- écriture dans l'index ------------------------------------------------------------
-    def _store(self, nf: NoteFile) -> None:
+    def _store(self, nf: NoteFile, *, kura_write: bool = False) -> None:
+        """``kura_write`` : le fichier vient d'être écrit par Kura ; son etag devient la référence des dates
+        (E97). Sinon la référence ne bouge pas (première lecture : etag courant)."""
         data = nf.parsed.frontmatter if nf.parsed.ok else None
         body = nf.parsed.body if nf.text is not None else ""
         title = note_title(nf.rel, data, body)
@@ -102,15 +105,18 @@ class Indexer:
             "class_hash": nf.class_hash,
             "author": _str_or_none(d.get(F_AUTHOR)),
             "class_source": _str_or_none(d.get(F_CLASS_SOURCE)),
+            "etag": nf.etag,
+            "changed_ts": iso(dt.datetime.fromtimestamp(nf.mtime_ns / 1e9, dt.UTC)),
+            "kura": 1 if kura_write else 0,
         }
         with self.db.tx() as conn:
             conn.execute(
                 "INSERT INTO notes (path, id, title, sensitivity, type, domain, projects, agent_edit, status, "
                 "updated, size, mtime, content_hash, frontmatter_json, parse_error, indexed_at, created_ts, "
-                "updated_ts, updated_by, class_hash, author, class_source) VALUES "
+                "updated_ts, updated_by, class_hash, author, class_source, etag, dated_etag, changed_ts) VALUES "
                 "(:path, :id, :title, :sensitivity, :type, :domain, :projects, :agent_edit, :status, :updated, "
                 ":size, :mtime, :content_hash, :frontmatter_json, :parse_error, :indexed_at, :created_ts, "
-                ":updated_ts, :updated_by, :class_hash, :author, :class_source) "
+                ":updated_ts, :updated_by, :class_hash, :author, :class_source, :etag, :etag, :changed_ts) "
                 "ON CONFLICT(path) DO UPDATE SET id=excluded.id, title=excluded.title, "
                 "sensitivity=excluded.sensitivity, type=excluded.type, domain=excluded.domain, "
                 "projects=excluded.projects, agent_edit=excluded.agent_edit, status=excluded.status, "
@@ -118,7 +124,13 @@ class Indexer:
                 "content_hash=excluded.content_hash, frontmatter_json=excluded.frontmatter_json, "
                 "parse_error=excluded.parse_error, indexed_at=excluded.indexed_at, "
                 "created_ts=excluded.created_ts, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by, "
-                "class_hash=excluded.class_hash, author=excluded.author, class_source=excluded.class_source",
+                "class_hash=excluded.class_hash, author=excluded.author, class_source=excluded.class_source, "
+                # E97 : changed_ts ne bouge que si l'etag change (pas sur un classement ni une date de fichier) ;
+                # ligne d'avant la migration 0010 (etag NULL) : pas de date connue.
+                "changed_ts=CASE WHEN notes.etag IS NULL OR notes.etag = excluded.etag THEN notes.changed_ts "
+                "ELSE excluded.changed_ts END, "
+                "dated_etag=CASE WHEN :kura = 1 THEN excluded.etag ELSE COALESCE(notes.dated_etag, excluded.etag) END, "
+                "etag=excluded.etag",
                 row,
             )
             conn.execute("DELETE FROM links WHERE src = ?", (nf.rel,))
@@ -183,9 +195,9 @@ class Indexer:
                 nf_row,
             )
 
-    def index_note(self, nf: NoteFile) -> None:
-        """Indexe un fichier déjà lu (après une écriture serveur)."""
-        self._store(nf)
+    def index_note(self, nf: NoteFile, *, kura_write: bool = True) -> None:
+        """Indexe un fichier déjà lu, par défaut juste après une écriture de Kura (E97 : ``kura_write``)."""
+        self._store(nf, kura_write=kura_write)
 
     def index_path(self, rel: str) -> None:
         """(Ré)indexe un chemin, ou le retire de l'index s'il n'est plus une note valide."""

@@ -272,7 +272,12 @@
    "is_error": false,
    "shape": {
     "events": [],
-    "folders": [],
+    "folders": [
+     {
+      "notes_changed": "int",
+      "path": "str"
+     }
+    ],
     "hours": "int",
     "notes": [
      {
@@ -282,7 +287,16 @@
       "last_editor": "null",
       "path": "str",
       "title": "str",
-      "updated_at": "null"
+      "updated_at": "str"
+     },
+     {
+      "category": "str",
+      "change": "str",
+      "created_at": "str",
+      "last_editor": "str",
+      "path": "str",
+      "title": "str",
+      "updated_at": "str"
      }
     ],
     "rule": "str",
@@ -954,7 +968,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
      "inputSchema": {
       "properties": {
        "hours": {
@@ -1826,7 +1840,7 @@
       "read_only": false
      },
      {
-      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
@@ -2259,7 +2273,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
      "inputSchema": {
       "properties": {
        "hours": {
@@ -3013,7 +3027,7 @@
       "read_only": false
      },
      {
-      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
@@ -3338,7 +3352,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
      "inputSchema": {
       "properties": {
        "hours": {
@@ -4258,7 +4272,7 @@
       "read_only": false
      },
      {
-      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
@@ -4906,7 +4920,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
      "inputSchema": {
       "properties": {
        "hours": {
@@ -6037,7 +6051,7 @@
       "read_only": false
      },
      {
-      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {
@@ -6690,7 +6704,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
      },
-     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+     "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
      "inputSchema": {
       "properties": {
        "hours": {
@@ -7917,7 +7931,7 @@
       "read_only": false
      },
      {
-      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter + journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
+      "description": "Notes et dossiers créés, modifiés, déplacés ou supprimés depuis X heures (dates created / updated du front matter, modifications du contenu vues par Kura, journal de Kura), filtrés par tes droits. Entrée quotidienne du classifier.",
       "input_schema": {
        "additionalProperties": false,
        "properties": {

@@ -332,6 +332,34 @@ class GitWriter:
         log.info("git_sweep", extra={"commit": sha})
         return sha
 
+    def commit_human(self, disks: tuple[Path, ...]) -> str | None:
+        """Commit des changements humains de ces seuls fichiers (E97), comme le balayage horaire : avant
+        que Kura y pose ses dates, l'historique garde la version écrite hors de Kura, sous son vrai auteur."""
+        if not self.enabled or not disks:
+            return None
+        rels = [self.disk_rel(d) for d in disks]
+        if any(r.startswith("..") for r in rels):
+            raise GitError("chemin hors work-tree")
+        with self.locked():
+            self._clear_stale_locks()
+            self._run("add", "-A", "--", *rels)
+            if (
+                self._has_head()
+                and self._run("diff", "--cached", "--quiet", "HEAD", "--", *rels, check=False).returncode == 0
+            ):
+                return None
+            self._run(
+                "commit",
+                "--no-verify",
+                "--quiet",
+                "-m",
+                "auto: changements humains",
+                "--",
+                *rels,
+                author=self.sweep_author,
+            )
+            return self._run("rev-parse", "HEAD").stdout.strip()
+
     # -- lecture --------------------------------------------------------------------------
     def check(self) -> tuple[bool, str]:
         if not self.enabled:

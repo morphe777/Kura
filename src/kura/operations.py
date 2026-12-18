@@ -1396,10 +1396,14 @@ class Operations:
         since_ns = int(since_dt.timestamp() * 1_000_000_000)
         where, params = self._scope_sql(p)
         rows = self.svc.db.fetchall(
-            "SELECT n.path, n.title, n.sensitivity, n.created_ts, n.updated_ts, n.updated_by FROM notes n "  # noqa: S608
-            f"WHERE {where} AND (n.updated_ts >= ? OR n.created_ts >= ? OR (n.updated_ts IS NULL AND n.mtime >= ?)) "
-            "ORDER BY COALESCE(n.updated_ts, n.created_ts) DESC LIMIT ?",
-            [*params, since, since, since_ns, lim + 1],
+            # Date de modification = la plus récente entre updated et le dernier changement de contenu vu par
+            # l'index (changed_ts, E97) : une note modifiée hors de Kura sans mise à jour de updated compte.
+            "SELECT n.path, n.title, n.sensitivity, n.created_ts, "  # noqa: S608
+            "NULLIF(MAX(COALESCE(n.updated_ts, ''), COALESCE(n.changed_ts, '')), '') AS upd, n.updated_by FROM notes n "
+            f"WHERE {where} AND (n.updated_ts >= ? OR n.changed_ts >= ? OR n.created_ts >= ? "
+            "OR (n.updated_ts IS NULL AND n.changed_ts IS NULL AND n.mtime >= ?)) "
+            "ORDER BY COALESCE(upd, n.created_ts) DESC LIMIT ?",
+            [*params, since, since, since, since_ns, lim + 1],
         )
         notes = [
             {

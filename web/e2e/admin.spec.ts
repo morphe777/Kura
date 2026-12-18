@@ -318,7 +318,7 @@ test('pied de page : version, commit, scan ; Nouveautés ; fréquence ; recharge
   await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Nouveautés');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(5);
   await expect(dialog.getByRole('heading', { level: 3 }).first()).toContainText(version);
-  await expect(dialog.locator('strong code', { hasText: 'rename_note' })).toBeVisible(); // code dans du gras
+  await expect(dialog.locator('strong code', { hasText: 'list_changes' })).toBeVisible(); // code dans du gras
   await dialog.getByRole('button', { name: 'Historique complet' }).click();
   await expect(dialog.getByRole('heading', { level: 3, name: /0\.3\.0/ })).toBeVisible();
   await page.keyboard.press('Escape');
