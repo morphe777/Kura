@@ -2,6 +2,12 @@
 
 Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
+## [0.15.0] - 2026-12-18
+
+### Changed
+- Admin sign-in, two-step verification: the code is sent as soon as 6 digits are typed or pasted, without clicking
+  *Validate*. A code pasted as `123-456` or `123 456` (as some password managers show it) is accepted.
+
 ## [0.14.0] - 2026-12-18
 
 ### Added

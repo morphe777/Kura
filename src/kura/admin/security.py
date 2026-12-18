@@ -119,7 +119,7 @@ class AdminSecurity:
         """Vérifie un code (fenêtre ±30 s) ; refuse la réutilisation d'un pas déjà consommé."""
         if secret is None:
             secret = self.db.scalar("SELECT totp_secret FROM admin WHERE id=1")
-        code = (code or "").strip().replace(" ", "")
+        code = (code or "").strip().replace(" ", "").replace("-", "")  # collé « 123-456 » (Strongbox)
         if not secret or not code.isdigit() or len(code) != 6:
             return False
         totp = pyotp.TOTP(secret)

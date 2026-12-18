@@ -35,8 +35,7 @@ async function login(page: Page, password = PASSWORD) {
 async function loggedIn(page: Page) {
   await login(page);
   if (totpSecret) {
-    await page.getByLabel(/Code à 6 chiffres/).fill(totp(totpSecret, 1));
-    await page.getByRole('button', { name: 'Valider' }).click();
+    await page.getByLabel(/Code à 6 chiffres/).fill(totp(totpSecret, 1)); // validé seul à 6 chiffres
   }
   await expect(page.getByRole('navigation', { name: 'Navigation principale' })).toBeVisible();
 }
@@ -375,10 +374,11 @@ test('compte : activation du TOTP, puis connexion en deux étapes', async ({ pag
   await page.getByRole('button', { name: 'Déconnexion' }).click();
   await login(page);
   await expect(page.getByRole('heading', { name: 'Vérification en deux étapes' })).toBeVisible();
+  // 6 chiffres saisis : validation automatique, sans cliquer sur Valider.
   await page.getByLabel(/Code à 6 chiffres/).fill('000000');
-  await page.getByRole('button', { name: 'Valider' }).click();
   await expect(page.getByRole('alert')).toContainText('Code invalide.');
-  await page.getByLabel(/Code à 6 chiffres/).fill(totp(secret, 1));
-  await page.getByRole('button', { name: 'Valider' }).click();
+  // Code collé tel que Strongbox l'affiche (« 123-456 ») : accepté, validé seul.
+  const code = totp(secret, 1);
+  await page.getByLabel(/Code à 6 chiffres/).fill(`${code.slice(0, 3)}-${code.slice(3)}`);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Tableau de bord');
 });

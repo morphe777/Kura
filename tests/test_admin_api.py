@@ -971,3 +971,14 @@ async def test_e53_folders_page_and_save(env):
         r = await a.put("/folders", {"values": {"2. Perso": "zzz"}})
         assert r.status_code == 400
         await a.aclose()
+
+
+async def test_totp_code_pasted_with_dash_or_spaces(env):
+    # Strongbox affiche le code sous la forme « 123-456 » : collé tel quel, il doit passer.
+    async with running_app(make_settings(env)) as app:
+        secret = pyotp.random_base32()
+        code = pyotp.TOTP(secret).now()
+        for pasted in (f"{code[:3]}-{code[3:]}", f" {code[:3]} {code[3:]} ", code):
+            assert sec(app).verify_totp(pasted, secret, consume=False), pasted
+        assert not sec(app).verify_totp(f"{code[:3]}--{code[3:]}x", secret, consume=False)
+        assert not sec(app).verify_totp(code[:5], secret, consume=False)

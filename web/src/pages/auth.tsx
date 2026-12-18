@@ -1,6 +1,6 @@
 // Connexion et second facteur : même parcours qu'avant (nonce de connexion, TOTP, verrouillage).
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { BareShell } from '../components/shell.tsx';
 import { ErrorBanner } from '../components/ui.tsx';
 import { api, setCsrf } from '../lib/api.ts';
@@ -91,10 +91,34 @@ export function LoginPage({ session, notice }: { session: SessionState; notice?:
   );
 }
 
+// Code collé « 123-456 » ou « 123 456 » (Strongbox copie le code dans le presse-papiers) : chiffres seuls.
+const otpDigits = (value: string) => value.replace(/[\s-]/g, '');
+
 export function TotpPage({ session }: { session: SessionState }) {
   const qc = useQueryClient();
   const [code, setCode] = useState('');
   const [error, setError] = useState<unknown>(null);
+  const busy = useRef(false);
+  const submit = async (value: string) => {
+    if (busy.current) return; // validation automatique + clic : un seul envoi
+    busy.current = true;
+    try {
+      const r = await api<{ csrf: string }>('/auth/totp', {
+        method: 'POST',
+        body: { code: value },
+        csrf: session.csrf,
+      });
+      setCsrf(r.csrf);
+      await qc.invalidateQueries({ queryKey: ['session'] });
+    } catch (err) {
+      setError(err);
+      setCode('');
+      // Verrouillé : la session « totp » est détruite, retour à la connexion.
+      await qc.invalidateQueries({ queryKey: ['session'] });
+    } finally {
+      busy.current = false;
+    }
+  };
   return (
     <BareShell>
       <AuthCard title="Vérification en deux étapes">
@@ -102,22 +126,9 @@ export function TotpPage({ session }: { session: SessionState }) {
         <form
           className="form"
           id="totp-form"
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
-            try {
-              const r = await api<{ csrf: string }>('/auth/totp', {
-                method: 'POST',
-                body: { code },
-                csrf: session.csrf,
-              });
-              setCsrf(r.csrf);
-              await qc.invalidateQueries({ queryKey: ['session'] });
-            } catch (err) {
-              setError(err);
-              setCode('');
-              // Verrouillé : la session « totp » est détruite, retour à la connexion.
-              await qc.invalidateQueries({ queryKey: ['session'] });
-            }
+            void submit(otpDigits(code));
           }}
         >
           {/* Reconnu par les gestionnaires de mots de passe : autocomplete=one-time-code + id/name « totp ». */}
@@ -141,13 +152,18 @@ export function TotpPage({ session }: { session: SessionState }) {
               type="text"
               className="otp"
               inputMode="numeric"
-              pattern="[0-9 ]{6,7}"
+              pattern="[0-9 \-]{6,7}"
               maxLength={7}
               autoComplete="one-time-code"
               required
               autoFocus
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              onChange={(e) => {
+                setCode(e.target.value);
+                // 6 chiffres saisis ou collés : validation automatique, sans cliquer sur Valider.
+                const digits = otpDigits(e.target.value);
+                if (/^\d{6}$/.test(digits)) void submit(digits);
+              }}
             />
           </div>
           <button type="submit" className="block">
